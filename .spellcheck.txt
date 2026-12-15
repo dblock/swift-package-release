@@ -3,3 +3,4 @@ dblock
 js
 maintainer's
 podspec
+SVG

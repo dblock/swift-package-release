@@ -6,4 +6,5 @@
 - [#3](https://github.com/dblock/swift-package-release/pull/3): Added a reusable release workflow and released this package with it - [@dblock](https://github.com/dblock).
 - [#4](https://github.com/dblock/swift-package-release/pull/4): Split the user documentation into commands, changelog, and configuration pages - [@dblock](https://github.com/dblock).
 - [#6](https://github.com/dblock/swift-package-release/pull/6): Added benchmarks for the changelog, tag, reference, and release check phases - [@dblock](https://github.com/dblock).
+- [#7](https://github.com/dblock/swift-package-release/pull/7): Added a logo - [@dblock](https://github.com/dblock).
 - Your contribution here.
