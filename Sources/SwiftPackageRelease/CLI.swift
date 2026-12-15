@@ -1,0 +1,131 @@
+import Foundation
+
+/// The `spr` command line.
+public enum CLI {
+  public static let usage = """
+    Usage: spr <command> [options]
+
+    Commands:
+      release [major|minor|patch|X.Y.Z]  Release the package. Without an argument, release the version in the changelog heading.
+      version                            Print the latest released version.
+
+    Options:
+      --dry-run          Check the release and print its notes, without changing anything.
+      --date YYYY/MM/DD  The release date, today by default.
+      --directory PATH   The package directory, the current directory by default.
+      --version          Print the version of spr.
+      --help             Print this help.
+    """
+
+  /// Runs a command and returns the exit status: 0 for success, 1 when a release step failed, and 64 for a usage error.
+  public static func run(
+    arguments: [String],
+    directory: URL,
+    runner: CommandRunner = ProcessRunner(),
+    now: Date = Date(),
+    output: @escaping Reporter,
+    errorOutput: @escaping Reporter
+  ) -> Int32 {
+    var arguments = arguments
+    var dryRun = false
+    var date: String?
+    var directory = directory
+    var positional: [String] = []
+
+    while !arguments.isEmpty {
+      let argument = arguments.removeFirst()
+      switch argument {
+      case "--help", "-h", "help":
+        output(usage)
+        return 0
+      case "--version":
+        output("spr \(toolVersion)")
+        return 0
+      case "--dry-run":
+        dryRun = true
+      case "--date", "--directory":
+        guard !arguments.isEmpty else {
+          errorOutput("\(argument) needs a value.")
+          return 64
+        }
+        let value = arguments.removeFirst()
+        if argument == "--date" {
+          guard isDate(value) else {
+            errorOutput("--date must look like 2026/12/15.")
+            return 64
+          }
+          date = value
+        } else {
+          directory =
+            (value.hasPrefix("/") ? URL(fileURLWithPath: value) : directory.appendingPathComponent(value)).standardizedFileURL
+        }
+      default:
+        guard !argument.hasPrefix("-") else {
+          errorOutput("Unknown option \(argument).\n\(usage)")
+          return 64
+        }
+        positional.append(argument)
+      }
+    }
+
+    guard let command = positional.first else {
+      errorOutput(usage)
+      return 64
+    }
+    let rest = Array(positional.dropFirst())
+
+    do {
+      let configuration = try Configuration.load(from: directory)
+      switch command {
+      case "version":
+        guard rest.isEmpty else { return usageError("version takes no arguments.", errorOutput) }
+        let workflow = ReleaseWorkflow(root: directory, configuration: configuration, runner: runner, host: nil)
+        if let latest = try workflow.latestVersion() {
+          output(latest.description)
+        } else {
+          output("No releases yet.")
+        }
+        return 0
+      case "release":
+        guard rest.count <= 1 else { return usageError("release takes at most one argument.", errorOutput) }
+        var bump: Bump?
+        if let argument = rest.first {
+          guard let parsed = Bump(argument: argument) else {
+            return usageError("\"\(argument)\" is not major, minor, patch, or a version such as 1.2.3.", errorOutput)
+          }
+          bump = parsed
+        }
+        let host = configuration.githubRelease ? GitHubCLIHost(runner: runner, root: directory) : nil
+        let workflow = ReleaseWorkflow(root: directory, configuration: configuration, runner: runner, host: host, report: output)
+        try workflow.run(bump: bump, date: date ?? today(now), dryRun: dryRun)
+        return 0
+      default:
+        return usageError("Unknown command \(command).", errorOutput)
+      }
+    } catch let failure as ReleaseError {
+      errorOutput(failure.message)
+      return 1
+    } catch {
+      errorOutput("\(error.localizedDescription)")
+      return 1
+    }
+  }
+
+  private static func usageError(_ message: String, _ errorOutput: Reporter) -> Int32 {
+    errorOutput("\(message)\n\(usage)")
+    return 64
+  }
+
+  private static func isDate(_ value: String) -> Bool {
+    let parts = value.split(separator: "/", omittingEmptySubsequences: false)
+    return parts.count == 3 && parts[0].count == 4 && parts[1].count == 2 && parts[2].count == 2
+      && parts.allSatisfy { $0.allSatisfy(\.isASCII) && Int($0) != nil }
+  }
+
+  private static func today(_ now: Date) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyy/MM/dd"
+    return formatter.string(from: now)
+  }
+}

@@ -1,9 +1,10 @@
 import Foundation
 import SwiftPackageRelease
 
-if CommandLine.arguments.dropFirst().contains("--version") {
-  print("spr \(toolVersion)")
-} else {
-  FileHandle.standardError.write(Data("spr: not implemented yet.\n".utf8))
-  exit(1)
-}
+let status = CLI.run(
+  arguments: Array(CommandLine.arguments.dropFirst()),
+  directory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+  output: { print($0) },
+  errorOutput: { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
+)
+exit(status)

@@ -1,0 +1,330 @@
+import Foundation
+import Testing
+
+@testable import SwiftPackageRelease
+
+@Suite struct ReleaseWorkflowTests {
+  static let configuration = """
+    {
+      "versionReferences": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
+      "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
+      "validate": [["true"]]
+    }
+    """
+
+  static let files = [
+    "X.podspec": "s.version = \"1.2.0\"\n",
+    "README.md": "pod \"X\", :tag => \"1.2.0\"\n.package(from: \"1.2.0\")\n",
+  ]
+
+  let date = "2026/12/15"
+
+  private func repository() throws -> TestRepository {
+    try TestRepository(files: Self.files, configuration: Self.configuration)
+  }
+
+  // MARK: Releasing
+
+  @Test func releasesAVersionedChangelog() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let host = FakeHost()
+    let capture = Capture()
+    let plan = try repository.workflow(host: host, capture: capture).run(bump: nil, date: date, dryRun: false)
+
+    #expect(plan.version == Version(major: 1, minor: 3, patch: 0))
+    #expect(plan.next == Version(major: 1, minor: 3, patch: 1))
+    #expect(plan.tag == "1.3.0")
+    #expect(plan.latest == Version(major: 1, minor: 2, patch: 0))
+
+    // The remote has the release commit, the tag on it, and the next development commit on top.
+    let releaseCommit = try repository.gitRemote("rev-parse", "master~1")
+    #expect(try repository.gitRemote("rev-list", "-n", "1", "1.3.0") == releaseCommit)
+    #expect(
+      try repository.gitRemote("log", "--format=%s", "-3", "master")
+        == "Preparing next development iteration, 1.3.1.\nRelease 1.3.0\nInitial commit")
+
+    // The release commit is dated, has no placeholder, and pins and follows the version.
+    let changelog = try repository.gitRemote("show", "1.3.0:CHANGELOG.md")
+    #expect(changelog.contains("## 1.3.0 (2026/12/15)"))
+    #expect(!changelog.contains("Your contribution here."))
+    #expect(try repository.gitRemote("show", "1.3.0:X.podspec") == "s.version = \"1.3.0\"")
+    #expect(try repository.gitRemote("show", "1.3.0:README.md").contains("from: \"1.3.0\""))
+
+    // The next development commit starts the next version, and leaves pinned references alone.
+    #expect(
+      try repository.read("CHANGELOG.md").hasPrefix(
+        "# Changelog\n\n## 1.3.1 (Next)\n\n- Your contribution here.\n\n## 1.3.0 (2026/12/15)\n"))
+    #expect(try repository.read("X.podspec") == "s.version = \"1.3.1\"\n")
+    #expect(try repository.read("README.md").contains("from: \"1.3.0\""))
+
+    #expect(host.releases == [FakeHost.Release(tag: "1.3.0", title: "1.3.0", notes: "- Added a thing.")])
+    #expect(try repository.git.isClean())
+    let actual = try repository.git.head()
+    let expected = try repository.gitRemote("rev-parse", "master")
+    #expect(actual == expected)
+    #expect(capture.text.contains("Released 1.3.0."))
+    #expect(capture.text.contains("Verified the tag, the branch, and the GitHub Release."))
+  }
+
+  @Test func releasesAPlainChangelogWithABump() throws {
+    let repository = try TestRepository(changelog: "# Changelog\n\n## Next\n\n- Fixed it.\n\n## 1.2.0 (2026/01/01)\n\n- Old.\n")
+    defer { repository.remove() }
+    let plan = try repository.workflow().run(bump: .minor, date: date, dryRun: false)
+    #expect(plan.version == Version(major: 1, minor: 3, patch: 0))
+    #expect(try repository.read("CHANGELOG.md").hasPrefix("# Changelog\n\n## Next\n\n## 1.3.0 (2026/12/15)\n\n- Fixed it.\n"))
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") != nil)
+  }
+
+  @Test(arguments: [
+    (Bump.major, "2.0.0"), (Bump.minor, "1.3.0"), (Bump.patch, "1.2.1"), (Bump.exact(Version(major: 4, minor: 0, patch: 0)), "4.0.0"),
+  ])
+  func choosesTheVersion(_ bump: Bump, _ expected: String) throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    #expect(try repository.workflow().plan(bump: bump, date: date).version.description == expected)
+  }
+
+  @Test func usesATagPrefix() throws {
+    let repository = try TestRepository(configuration: #"{ "tagPrefix": "v" }"#, tags: ["v1.2.0", "1.9.0", "not-a-version"])
+    defer { repository.remove() }
+    let plan = try repository.workflow().run(bump: .patch, date: date, dryRun: false)
+    #expect(plan.latest == Version(major: 1, minor: 2, patch: 0))
+    #expect(plan.tag == "v1.2.1")
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "v1.2.1") != nil)
+  }
+
+  @Test func releasesTheFirstVersionExplicitly() throws {
+    let repository = try TestRepository(tags: [])
+    defer { repository.remove() }
+    let plan = try repository.workflow().run(bump: .exact(Version(major: 1, minor: 3, patch: 0)), date: date, dryRun: false)
+    #expect(plan.latest == nil)
+    #expect(plan.tag == "1.3.0")
+  }
+
+  @Test func skipsTheGitHubReleaseWhenNotConfigured() throws {
+    let repository = try TestRepository(configuration: #"{ "githubRelease": false }"#)
+    defer { repository.remove() }
+    let host = FakeHost()
+    let capture = Capture()
+    try repository.workflow(host: host, capture: capture).run(bump: nil, date: date, dryRun: false)
+    #expect(host.releases.isEmpty)
+    #expect(capture.text.contains("Verified the tag and the branch."))
+  }
+
+  @Test func usesAConfiguredBranchAndRemote() throws {
+    let repository = try TestRepository(configuration: #"{ "branch": "master", "remote": "origin" }"#)
+    defer { repository.remove() }
+    #expect(try repository.workflow().plan(bump: nil, date: date).branch == "master")
+  }
+
+  // MARK: Dry run
+
+  @Test func aDryRunChangesNothing() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let host = FakeHost()
+    let capture = Capture()
+    let head = try repository.git.head()
+    let plan = try repository.workflow(host: host, capture: capture).run(bump: nil, date: date, dryRun: true)
+    #expect(plan.version == Version(major: 1, minor: 3, patch: 0))
+    #expect(try repository.git.head() == head)
+    #expect(try repository.git.isClean())
+    #expect(try !repository.git.localTagExists("1.3.0"))
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") == nil)
+    #expect(host.releases.isEmpty)
+    #expect(capture.lines.last == "- Added a thing.")
+    #expect(capture.text.contains("Dry run: nothing was changed."))
+  }
+
+  // MARK: Checks
+
+  @Test func requiresEntries() throws {
+    let repository = try TestRepository(
+      changelog: "# Changelog\n\n## 1.3.0 (Next)\n\n- Your contribution here.\n\n## 1.2.0 (2026/01/01)\n\n- Old.\n")
+    defer { repository.remove() }
+    #expect(throws: ReleaseError("The next section of CHANGELOG.md has no entries.")) {
+      try repository.workflow().plan(bump: nil, date: date)
+    }
+  }
+
+  @Test func requiresAChangelog() throws {
+    let repository = try TestRepository(configuration: #"{ "changelog": "MISSING.md" }"#)
+    defer { repository.remove() }
+    #expect(throws: ReleaseError("Cannot read MISSING.md.")) { try repository.workflow().plan(bump: nil, date: date) }
+  }
+
+  @Test func requiresACleanCheckout() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.write("untracked.txt", "x")
+    #expect(throws: ReleaseError("The checkout has uncommitted changes.")) { try repository.workflow().plan(bump: nil, date: date) }
+  }
+
+  @Test func requiresTheReleaseBranch() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.gitWork("checkout", "--quiet", "-b", "feature")
+    #expect(throws: ReleaseError("Releases are made from master, but the checkout is on feature.")) {
+      try repository.workflow().plan(bump: nil, date: date)
+    }
+  }
+
+  @Test func requiresTheBranchToExistOnTheRemote() throws {
+    let repository = try TestRepository(configuration: #"{ "branch": "main" }"#)
+    defer { repository.remove() }
+    try repository.gitWork("checkout", "--quiet", "-b", "main")
+    #expect(throws: ReleaseError("origin has no branch main.")) { try repository.workflow().plan(bump: nil, date: date) }
+  }
+
+  @Test func requiresTheTipOfTheRemote() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.write("a.txt", "a")
+    try repository.commit("Unpushed", push: false)
+    #expect(throws: ReleaseError("The checkout is not at the tip of origin/master. Push or pull first.")) {
+      try repository.workflow().plan(bump: nil, date: date)
+    }
+  }
+
+  @Test func requiresAVersionGreaterThanTheLatest() throws {
+    let repository = try TestRepository(tags: ["1.2.0", "1.4.0"])
+    defer { repository.remove() }
+    #expect(throws: ReleaseError("Version 1.3.0 must be greater than the latest release, 1.4.0.")) {
+      try repository.workflow().plan(bump: nil, date: date)
+    }
+  }
+
+  @Test func rejectsATagThatExistsOnlyOnTheRemote() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    // Someone tags a commit that this checkout has not fetched.
+    let other = repository.directory.appendingPathComponent("other")
+    try repository.git(in: repository.directory, "clone", "--quiet", repository.remote.path, other.path)
+    try repository.git(in: other, "tag", "1.3.0")
+    try repository.git(in: other, "push", "--quiet", "origin", "1.3.0")
+    #expect(throws: ReleaseError("The tag 1.3.0 already exists.")) { try repository.workflow().plan(bump: nil, date: date) }
+  }
+
+  @Test func requiresAVersionForAPlainChangelog() throws {
+    let repository = try TestRepository(changelog: "# Changelog\n\n## Next\n\n- One.\n")
+    defer { repository.remove() }
+    #expect(throws: ReleaseError("Give major, minor, patch, or a version, since the changelog heading does not name one.")) {
+      try repository.workflow().plan(bump: nil, date: date)
+    }
+  }
+
+  @Test func requiresAnExplicitFirstVersion() throws {
+    let repository = try TestRepository(tags: [])
+    defer { repository.remove() }
+    #expect(throws: ReleaseError("There is no release to bump yet. Give the first version, such as 1.0.0.")) {
+      try repository.workflow().plan(bump: .minor, date: date)
+    }
+  }
+
+  @Test func requiresReferencesToMatch() throws {
+    let repository = try TestRepository(
+      files: ["X.podspec": "nothing here\n"],
+      configuration: #"{ "versionReferences": [{ "file": "X.podspec", "pattern": "version = \"([^\"]+)\"" }] }"#)
+    defer { repository.remove() }
+    #expect(throws: ReleaseError.self) { try repository.workflow().plan(bump: nil, date: date) }
+  }
+
+  @Test func requiresAHostForTheGitHubRelease() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    #expect(throws: ReleaseError("A GitHub Release is configured but there is no host to create it.")) {
+      try repository.workflow(host: nil).plan(bump: nil, date: date)
+    }
+  }
+
+  // MARK: Failures
+
+  @Test func putsFilesBackWhenValidationFails() throws {
+    let repository = try TestRepository(
+      files: Self.files,
+      configuration: """
+        {
+          "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
+          "validate": [["true"], ["sh", "-c", "echo broken >&2; exit 1"]]
+        }
+        """)
+    defer { repository.remove() }
+    let head = try repository.git.head()
+    #expect(throws: ReleaseError.self) { try repository.workflow().run(bump: nil, date: date, dryRun: false) }
+    #expect(try repository.git.head() == head)
+    #expect(try repository.git.isClean())
+    #expect(try !repository.git.localTagExists("1.3.0"))
+  }
+
+  @Test func rejectsAnEmptyValidateCommand() throws {
+    let repository = try TestRepository(configuration: #"{ "validate": [[]] }"#)
+    defer { repository.remove() }
+    #expect(throws: ReleaseError("A validate command in spr.json is empty.")) {
+      try repository.workflow().run(bump: nil, date: date, dryRun: false)
+    }
+    #expect(try repository.git.isClean())
+  }
+
+  @Test func explainsAFailedPush() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "push"]) })
+    let error = thrownError { try repository.workflow(runner: runner).run(bump: nil, date: date, dryRun: false) }
+    #expect(error?.message.contains("see RELEASING for recovery") == true)
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") == nil)
+  }
+
+  @Test func explainsAFailedHostAfterThePush() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    let host = FakeHost()
+    host.failToCreate = true
+    let error = thrownError { try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false) }
+    #expect(error?.message.hasPrefix("Creating the release failed.") == true)
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") != nil)
+  }
+
+  @Test func reportsAFailedNextVersionPush() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    // The atomic push of the release succeeds, and the later push of the next development commit fails.
+    let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "push", "--quiet"]) && !$0.contains("--atomic") })
+    #expect(throws: ReleaseError.self) { try repository.workflow(runner: runner).run(bump: nil, date: date, dryRun: false) }
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") != nil)
+  }
+
+  @Test func verifiesTheGitHubRelease() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    let host = FakeHost()
+    host.hidesReleases = true
+    #expect(throws: (any Error).self) { try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false) }
+  }
+
+  @Test func verifiesWhereTheTagLanded() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    // A runner that makes `git ls-remote` for the tag report a different commit than the one released.
+    struct LyingRunner: CommandRunner {
+      func run(_ executable: String, _ arguments: [String], in directory: URL) throws -> CommandResult {
+        let result = try ProcessRunner().run(executable, arguments, in: directory)
+        if arguments.first == "ls-remote", arguments.contains(where: { $0.hasPrefix("refs/tags/") }), !result.output.isEmpty {
+          return CommandResult(status: 0, output: "0000000000000000000000000000000000000000\trefs/tags/1.3.0\n", error: "")
+        }
+        return result
+      }
+    }
+    let error = thrownError { try repository.workflow(runner: LyingRunner()).run(bump: nil, date: date, dryRun: false) }
+    #expect(error?.message.contains("does not point at the release commit") == true)
+  }
+
+  @Test func readsTheLatestVersion() throws {
+    let repository = try TestRepository(tags: ["0.9.0", "1.10.0", "1.9.0", "latest"])
+    defer { repository.remove() }
+    #expect(try repository.workflow().latestVersion() == Version(major: 1, minor: 10, patch: 0))
+    let none = try TestRepository(tags: [])
+    defer { none.remove() }
+    #expect(try none.workflow().latestVersion() == nil)
+  }
+}

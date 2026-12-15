@@ -11,6 +11,6 @@ let package = Package(
   targets: [
     .target(name: "SwiftPackageRelease"),
     .executableTarget(name: "spr", dependencies: ["SwiftPackageRelease"]),
-    .testTarget(name: "SwiftPackageReleaseTests", dependencies: ["SwiftPackageRelease"]),
+    .testTarget(name: "SwiftPackageReleaseTests", dependencies: ["SwiftPackageRelease", "spr"]),
   ]
 )

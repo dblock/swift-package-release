@@ -1,0 +1,88 @@
+import Foundation
+
+/// The Git operations a release needs, over the command line `git`.
+public struct Git: Sendable {
+  public let runner: CommandRunner
+  public let root: URL
+
+  public init(runner: CommandRunner, root: URL) {
+    self.runner = runner
+    self.root = root
+  }
+
+  @discardableResult
+  public func run(_ arguments: [String]) throws -> String {
+    try runner.output("git", arguments, in: root)
+  }
+
+  public func head() throws -> String { try run(["rev-parse", "HEAD"]) }
+
+  public func currentBranch() throws -> String {
+    let branch = try run(["rev-parse", "--abbrev-ref", "HEAD"])
+    guard branch != "HEAD" else { throw ReleaseError("The checkout has a detached HEAD.") }
+    return branch
+  }
+
+  /// Whether there are no tracked changes and no untracked files that are not ignored.
+  public func isClean() throws -> Bool {
+    try run(["status", "--porcelain"]).isEmpty
+  }
+
+  /// The branch the remote's `HEAD` points at, from the remote itself.
+  public func defaultBranch(remote: String) throws -> String {
+    let output = try run(["ls-remote", "--symref", remote, "HEAD"])
+    for line in output.split(separator: "\n") where line.hasPrefix("ref: refs/heads/") {
+      let name = line.dropFirst("ref: refs/heads/".count).split(separator: "\t").first ?? ""
+      if !name.isEmpty { return String(name) }
+    }
+    throw ReleaseError("Cannot determine the default branch of \(remote).")
+  }
+
+  /// The commit a branch points at on the remote, or nil when the remote has no such branch.
+  public func remoteBranchTip(remote: String, branch: String) throws -> String? {
+    let output = try run(["ls-remote", remote, "refs/heads/\(branch)"])
+    return output.split(separator: "\t").first.map(String.init)
+  }
+
+  /// The commit a tag points at on the remote, dereferencing annotated tags, or nil when there is no such tag.
+  public func remoteTag(remote: String, tag: String) throws -> String? {
+    let output = try run(["ls-remote", remote, "refs/tags/\(tag)", "refs/tags/\(tag)^{}"])
+    var found: String?
+    for line in output.split(separator: "\n") {
+      let fields = line.split(separator: "\t").map(String.init)
+      guard fields.count == 2 else { continue }
+      // The peeled line, when present, is the commit.
+      if fields[1].hasSuffix("^{}") || found == nil { found = fields[0] }
+    }
+    return found
+  }
+
+  public func tags() throws -> [String] {
+    try run(["tag", "--list"]).split(separator: "\n").map(String.init)
+  }
+
+  public func localTagExists(_ tag: String) throws -> Bool {
+    try tags().contains(tag)
+  }
+
+  /// Commits the given files, and nothing else, with the message.
+  public func commit(paths: [String], message: String) throws {
+    try run(["add", "--"] + paths)
+    try run(["commit", "--quiet", "-m", message, "--"] + paths)
+  }
+
+  public func tag(_ name: String) throws {
+    try run(["tag", name])
+  }
+
+  /// Pushes the refs together, so that the remote gets all of them or none.
+  public func pushAtomically(remote: String, refspecs: [String]) throws {
+    try run(["push", "--atomic", "--quiet", remote] + refspecs)
+  }
+
+  /// Discards uncommitted changes to the given files.
+  public func restore(_ paths: [String]) throws {
+    guard !paths.isEmpty else { return }
+    try run(["checkout", "--"] + paths)
+  }
+}
