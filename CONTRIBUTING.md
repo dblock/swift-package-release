@@ -21,6 +21,17 @@ Coverage is reported to Coveralls from the macOS Test job. Aim for close to 100 
 
 Tests live in `Tests/SwiftPackageReleaseTests` and use Swift Testing. `ExecutableTests` run the built `.build/debug/spr`, which `swift test` builds. Release tests run real `git` against temporary repositories with a local bare remote, so they exercise commits, tags, and pushes. The GitHub host is replaced by a recording fake, and no test uses the network or a real registry. Use `example.com` addresses in fixtures.
 
+## Benchmarks
+
+Benchmarks live in `Benchmarks/`, a separate package that uses [package-benchmark](https://github.com/ordo-one/package-benchmark), so the main package keeps no dependencies. They need Swift 6.3 or newer.
+
+```sh
+scripts/benchmark run
+SPR_BENCHMARK_QUICK=1 scripts/benchmark run
+```
+
+The full run measures changelog rewriting, version tag scanning, reference updates, and the release checks of a real checkout, with 100, 1,000, and 5,000 items each. The quick profile skips 5,000. Inputs are generated from a fixed seed, and every benchmark checks its result in `setup` before it is timed. The `Benchmarks` workflow runs the quick profile on demand and posts it to the job summary without thresholds, since shared runners vary. Report before and after numbers from the same machine for performance changes.
+
 ## Pull Requests
 
 - Branch from `master` as `<github-login>/<topic>`, and keep each PR to one coherent commit that describes its own change.

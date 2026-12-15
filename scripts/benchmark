@@ -1,0 +1,6 @@
+#!/bin/bash
+# Runs the benchmarks in Benchmarks/. Set SPR_BENCHMARK_QUICK=1 for the quick profile. Extra arguments go to `swift package benchmark`.
+set -euo pipefail
+
+cd "$(dirname "$0")/../Benchmarks"
+swift package --allow-writing-to-package-directory benchmark "$@"

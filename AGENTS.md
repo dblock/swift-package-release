@@ -29,6 +29,10 @@ README holds installation and the smallest working release. `docs/commands.md`, 
 
 `.github/workflows/release.yml` is the reusable release workflow and `self-release.yml` releases this package with it. Both only run when dispatched on the default branch, and they push to `master` directly. Do not dispatch, tag, or create a release without the maintainer's authorization. See [RELEASING](RELEASING.md).
 
+## Benchmarks
+
+`Benchmarks/` is a separate package so the library stays free of dependencies. Keep it building when the public API changes, keep each benchmark's result check, and report measured before and after numbers for performance changes. See CONTRIBUTING.
+
 ## Validation
 
 Run `swift test` and `npm run lint`, and `swift build -c release` when packaging changes. Add behavior tests for every change, including errors and edge cases, and inspect coverage with `swift test --enable-code-coverage`.

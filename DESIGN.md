@@ -20,6 +20,10 @@ Swift Package Manager resolves versions from Git tags and has no registry, so th
 - Git and `gh` run through one injectable command runner, so tests substitute a failing or recording runner and everything else runs real Git against a local bare remote.
 - The GitHub Release goes through a `ReleaseHost` protocol, so another host could be added without touching the workflow.
 
+## Benchmarks
+
+Benchmarks use [package-benchmark](https://github.com/ordo-one/package-benchmark) in a nested `Benchmarks/` package, instead of timers in the tests, so the library keeps no dependencies and the results carry allocation counts and percentiles. They measure the pure phases separately, the changelog rewrite, the tag scan, and the reference update, and the release checks end to end against a real checkout, because the checks run several Git commands and dominate a real release.
+
 ## Release Sequence
 
 1. **Plan.** Without side effects, check that the changelog has entries, the checkout is clean, it is on the release branch at the tip of the remote, the tag is free locally and remotely, the version is greater than every version tag, and every reference pattern matches. A dry run stops here.

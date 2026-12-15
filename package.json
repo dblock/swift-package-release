@@ -6,7 +6,7 @@
     "node": ">=22.13.0"
   },
   "scripts": {
-    "lint": "swift format lint --strict --recursive Package.swift Sources Tests && eslint .",
+    "lint": "swift format lint --strict --recursive Package.swift Sources Tests Benchmarks && eslint .",
     "lint:fix": "swift format format --in-place --recursive Package.swift Sources Tests && eslint --fix ."
   },
   "devDependencies": {
