@@ -21,6 +21,10 @@ Read [CONTRIBUTING](CONTRIBUTING.md) and [DESIGN](DESIGN.md) before changing any
 - Tests never touch the network, the real GitHub, a registry, or the checkout under test. Use temporary repositories and a local bare remote.
 - Never tag, push a tag, create a GitHub Release, or change the version of this repository without the maintainer's authorization.
 
+## Releases
+
+`.github/workflows/release.yml` is the reusable release workflow and `self-release.yml` releases this package with it. Both only run when dispatched on the default branch, and they push to `master` directly. Do not dispatch, tag, or create a release without the maintainer's authorization. See [RELEASING](RELEASING.md).
+
 ## Validation
 
 Run `swift test` and `npm run lint`, and `swift build -c release` when packaging changes. Add behavior tests for every change, including errors and edge cases, and inspect coverage with `swift test --enable-code-coverage`.

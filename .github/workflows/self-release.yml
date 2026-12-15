@@ -1,0 +1,20 @@
+name: Release This Package
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: major, minor, patch, or an exact version. Empty uses the version in the changelog heading.
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/release.yml
+    with:
+      bump: ${{ inputs.bump }}
+      spr-repository: ${{ github.repository }}
+      spr-ref: ${{ github.sha }}

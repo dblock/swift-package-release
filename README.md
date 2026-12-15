@@ -72,6 +72,10 @@ The heading names the version. With a plain `## Next` heading, or to override th
 - `validate` is a list of commands, each an array of arguments, run after the files are updated and before anything is committed. If one fails, the files are put back.
 - `changelog` is the changelog path, `CHANGELOG.md` by default. `tagPrefix` is prepended to the tag, empty by default. `remote` is `origin` by default, and `branch` is the remote's default branch. `githubRelease` is true by default, and creates a GitHub Release with the changelog entries as its notes.
 
+## Releasing From GitHub Actions
+
+Call the reusable workflow from a manually dispatched workflow, so releases run from a clean checkout with a bot identity. See [RELEASING](RELEASING.md) for a complete example and for recovering a release that stopped part way.
+
 ## Contributing
 
 See [CONTRIBUTING](CONTRIBUTING.md), [DESIGN](DESIGN.md), [RELEASING](RELEASING.md), [SECURITY](SECURITY.md), and the [CHANGELOG](CHANGELOG.md).
