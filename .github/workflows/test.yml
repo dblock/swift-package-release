@@ -1,0 +1,51 @@
+name: Test
+on:
+  push:
+    branches: [master]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    name: Test (${{ matrix.entry.name }})
+    runs-on: ${{ matrix.entry.os }}
+    container: ${{ matrix.entry.swift && format('swift:{0}', matrix.entry.swift) || null }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          - { name: macOS, os: macos-26 }
+          - { name: Linux Swift 6.0, os: ubuntu-latest, swift: '6.0' }
+          - { name: Linux Swift 6.4, os: ubuntu-latest, swift: '6.4' }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: .build
+          key: build-${{ matrix.entry.name }}-${{ hashFiles('Package.swift', 'Sources/**', 'Tests/**') }}
+          restore-keys: build-${{ matrix.entry.name }}-
+      - name: Configure Git
+        run: |
+          git config --global user.name "Test"
+          git config --global user.email "test@example.com"
+          git config --global init.defaultBranch master
+      - name: Test
+        run: swift test --enable-code-coverage
+      - name: Export coverage
+        if: runner.os == 'macOS'
+        run: |
+          bin="$(swift build --show-bin-path)"
+          xcrun llvm-cov export -format=lcov \
+            -instr-profile "$bin/codecov/default.profdata" \
+            "$bin/swift-package-releasePackageTests.xctest/Contents/MacOS/swift-package-releasePackageTests" \
+            -ignore-filename-regex='(\.build|Tests)/' > coverage.lcov
+      - uses: coverallsapp/github-action@v2
+        if: runner.os == 'macOS'
+        with:
+          file: coverage.lcov
+          # The scaffold has no executable library code yet, so there is nothing to report.
+          allow-empty: true

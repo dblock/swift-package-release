@@ -1,0 +1,33 @@
+# Working on swift-package-release
+
+Read [CONTRIBUTING](CONTRIBUTING.md) and [DESIGN](DESIGN.md) before changing anything.
+
+## Purpose and Non-goals
+
+`spr` releases a Swift package: changelog, version references, commit, tag, push, GitHub Release, verification. It is not a registry client, a build system, or a CocoaPods publisher. See DESIGN for the full list of non-goals.
+
+## Layout
+
+- `Sources/SwiftPackageRelease` is the library with all behavior, and `Sources/spr` is a thin command line wrapper.
+- `Tests/SwiftPackageReleaseTests` holds Swift Testing tests that run real Git against temporary repositories.
+- Supported toolchains are Swift 6.0 and newer on macOS and Linux. Use only Foundation, Git, and the GitHub CLI; do not add third-party dependencies without discussing it.
+
+## Invariants
+
+- Release side effects happen only after every check has passed, in the documented order, and never from a dry run.
+- Git and the GitHub CLI are called through the injectable command runner, never directly with `Process` elsewhere.
+- Tests never touch the network, the real GitHub, a registry, or the checkout under test. Use temporary repositories and a local bare remote.
+- Never tag, push a tag, create a GitHub Release, or change the version of this repository without the maintainer's authorization.
+
+## Validation
+
+Run `swift test` and `npm run lint`, and `swift build -c release` when packaging changes. Add behavior tests for every change, including errors and edge cases, and inspect coverage with `swift test --enable-code-coverage`.
+
+## Workflow
+
+Follow the branch, stacked PR, rebase-merge, force-with-lease, and changelog rules in CONTRIBUTING. `master` has no pull request requirement so that release automation can push to it; ordinary development still uses PRs.
+
+## Prohibited Shortcuts
+
+- No skipped or weakened tests to make CI pass, and no broad suppressions of lint or spelling.
+- No hand-edited release tags, and no real registry or release in tests.

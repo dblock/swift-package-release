@@ -1,0 +1,25 @@
+name: Package
+on:
+  push:
+    branches: [master]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  package:
+    name: Package (${{ matrix.entry.name }})
+    runs-on: ${{ matrix.entry.os }}
+    container: ${{ matrix.entry.swift && format('swift:{0}', matrix.entry.swift) || null }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        entry:
+          - { name: macOS, os: macos-26 }
+          - { name: Linux Swift 6.4, os: ubuntu-latest, swift: '6.4' }
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/validate-package
