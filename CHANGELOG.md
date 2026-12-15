@@ -3,4 +3,5 @@
 ## 0.1.0 (Next)
 
 - [#2](https://github.com/dblock/swift-package-release/pull/2): Added `spr release` and `spr version` - [@dblock](https://github.com/dblock).
+- [#3](https://github.com/dblock/swift-package-release/pull/3): Added a reusable release workflow and released this package with it - [@dblock](https://github.com/dblock).
 - Your contribution here.

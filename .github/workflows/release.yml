@@ -1,0 +1,70 @@
+name: Release Swift Package
+
+on:
+  workflow_call:
+    inputs:
+      bump:
+        description: major, minor, patch, or an exact version. Empty uses the version in the changelog heading.
+        type: string
+        default: ''
+      runs-on:
+        description: Runner that builds spr and runs the validation commands.
+        type: string
+        default: macos-26
+      spr-repository:
+        description: Repository that spr is built from.
+        type: string
+        default: dblock/swift-package-release
+      spr-ref:
+        description: Tag, branch, or commit of spr to build. Pin a release tag.
+        type: string
+        default: master
+      directory:
+        description: Directory of the package in the calling repository.
+        type: string
+        default: .
+
+permissions:
+  contents: write
+
+concurrency:
+  group: swift-package-release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release Swift Package
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ${{ inputs.runs-on }}
+    environment: release
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SPR_BUMP: ${{ inputs.bump }}
+      SPR_DIRECTORY: ${{ inputs.directory }}
+    steps:
+      - name: Check Out Default Branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - name: Fetch spr
+        env:
+          SPR_REPOSITORY: ${{ inputs.spr-repository }}
+          SPR_REF: ${{ inputs.spr-ref }}
+        run: |
+          # Outside the workspace, so the checkout being released stays clean.
+          git init --quiet "$RUNNER_TEMP/spr"
+          git -C "$RUNNER_TEMP/spr" fetch --quiet --depth 1 "https://github.com/$SPR_REPOSITORY.git" "$SPR_REF"
+          git -C "$RUNNER_TEMP/spr" checkout --quiet FETCH_HEAD
+      - name: Build spr
+        working-directory: ${{ runner.temp }}/spr
+        run: swift build -c release --product spr
+      - name: Configure Git Identity
+        run: |
+          git config --local user.name 'github-actions[bot]'
+          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+      - name: Release
+        run: |
+          spr="$RUNNER_TEMP/spr/.build/release/spr"
+          "$spr" release ${SPR_BUMP:+"$SPR_BUMP"} --directory "$SPR_DIRECTORY"
