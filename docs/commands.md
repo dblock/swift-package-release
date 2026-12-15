@@ -1,0 +1,30 @@
+# Commands
+
+## Release
+
+`spr release [major|minor|patch|X.Y.Z] [--dry-run] [--date YYYY/MM/DD] [--directory PATH]`
+
+Without a version argument, the release is the version in the changelog heading, such as `## 1.3.0 (Next)`. With a plain `## Next` heading, give an argument. `major`, `minor`, and `patch` bump the latest released version, and `X.Y.Z` is exact. An argument overrides the heading.
+
+The latest released version is the highest `MAJOR.MINOR.PATCH` tag, after the `tagPrefix`. Tags that do not look like that are ignored. The first release of a package with no tags needs an exact version.
+
+`spr release` stops before it changes anything unless all of these hold.
+
+- The changelog has an unreleased section with at least one entry besides the placeholder.
+- The checkout has no uncommitted or untracked files.
+- It is on the release branch, which is the remote's default branch unless `branch` says otherwise, and at the tip of that branch on the remote.
+- The new version is greater than the latest released version, and its tag does not exist locally or on the remote.
+- Every reference pattern in `spr.json` matches its file.
+
+`--dry-run` stops after those checks and prints the release notes. `--date` sets the date in the changelog, today by default, and `--directory` sets the package directory, the current one by default.
+
+The exit status is 0 on success, 1 when a check or a step failed, and 64 for a usage error. Errors go to standard error.
+
+## Version
+
+`spr version` prints the latest released version, or `No releases yet.`.
+
+## Options
+
+- `--version` prints the version of `spr`.
+- `--help` prints the usage.

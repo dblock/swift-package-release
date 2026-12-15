@@ -13,6 +13,10 @@ Read [CONTRIBUTING](CONTRIBUTING.md) and [DESIGN](DESIGN.md) before changing any
 - `spr.json` configures releases of this repository itself. `scripts/validate-package` builds the release binary and releases a throwaway package with it.
 - Supported toolchains are Swift 6.0 and newer on macOS and Linux. Use only Foundation, Git, and the GitHub CLI; do not add third-party dependencies without discussing it.
 
+## Documentation
+
+README holds installation and the smallest working release. `docs/commands.md`, `docs/changelog.md`, and `docs/configuration.md` describe behavior users must predict, and must match the code. Change them with the behavior, and keep DESIGN to the design and its rationale.
+
 ## Invariants
 
 - Release side effects happen only after every check has passed, in the order DESIGN documents, and never from a dry run. The tool never moves or deletes a tag.
