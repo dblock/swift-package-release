@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (Next)
+## 0.1.0 (2026/12/15)
 
 - [#2](https://github.com/dblock/swift-package-release/pull/2): Added `spr release` and `spr version` - [@dblock](https://github.com/dblock).
 - [#3](https://github.com/dblock/swift-package-release/pull/3): Added a reusable release workflow and released this package with it - [@dblock](https://github.com/dblock).
@@ -8,4 +8,3 @@
 - [#6](https://github.com/dblock/swift-package-release/pull/6): Added benchmarks for the changelog, tag, reference, and release check phases - [@dblock](https://github.com/dblock).
 - [#7](https://github.com/dblock/swift-package-release/pull/7): Added a logo - [@dblock](https://github.com/dblock).
 - [#8](https://github.com/dblock/swift-package-release/pull/8): Added the `destinations` option, with the `github` and `swift-package-index` destinations, and `spr index` - [@dblock](https://github.com/dblock).
-- Your contribution here.
