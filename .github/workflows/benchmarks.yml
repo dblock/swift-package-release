@@ -1,0 +1,34 @@
+name: Benchmarks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmarks:
+    name: Quick Benchmarks
+    runs-on: ubuntu-latest
+    container: swift:6.4
+    timeout-minutes: 30
+    env:
+      SPR_BENCHMARK_QUICK: '1'
+    steps:
+      - name: Check Out
+        uses: actions/checkout@v7
+      - name: Install Git
+        run: apt-get update && apt-get install --yes --no-install-recommends git ca-certificates
+      - name: Run Benchmarks
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          scripts/benchmark run --no-progress | tee "$RUNNER_TEMP/benchmarks.txt"
+          {
+            echo '### Benchmarks'
+            echo
+            echo 'Quick profile on a shared runner. The numbers vary from run to run and are not checked against thresholds.'
+            echo
+            echo '```text'
+            cat "$RUNNER_TEMP/benchmarks.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
