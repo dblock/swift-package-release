@@ -19,7 +19,7 @@ Coverage is reported to Coveralls from the macOS Test job. Aim for close to 100 
 
 ## Tests
 
-Tests live in `Tests/SwiftPackageReleaseTests` and use Swift Testing. Release tests run real `git` against temporary repositories with a local bare remote, so they exercise commits, tags, and pushes. The GitHub host is replaced by a recording fake, and no test uses the network or a real registry. Use `example.com` addresses in fixtures.
+Tests live in `Tests/SwiftPackageReleaseTests` and use Swift Testing. `ExecutableTests` run the built `.build/debug/spr`, which `swift test` builds. Release tests run real `git` against temporary repositories with a local bare remote, so they exercise commits, tags, and pushes. The GitHub host is replaced by a recording fake, and no test uses the network or a real registry. Use `example.com` addresses in fixtures.
 
 ## Pull Requests
 

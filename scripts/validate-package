@@ -17,6 +17,29 @@ if [ "$actual" != "spr $expected" ]; then
   exit 1
 fi
 
+# A release of a throwaway package with a local bare remote, from the dry run to the pushed tag.
+git init --quiet --bare --initial-branch=master "$work/remote.git"
+git clone --quiet "$work/remote.git" "$work/package" 2>/dev/null
+(
+  cd "$work/package"
+  git config user.name "Package Validation"
+  git config user.email "validation@example.com"
+  git config commit.gpgsign false
+  git config tag.gpgsign false
+  printf '# Changelog\n\n## 1.0.0 (Next)\n\n- First release.\n- Your contribution here.\n' > CHANGELOG.md
+  printf '{ "githubRelease": false }\n' > spr.json
+  git add --all
+  git commit --quiet -m "Initial commit"
+  git push --quiet origin HEAD:master
+  git branch --quiet --set-upstream-to=origin/master
+  git remote set-head origin master >/dev/null
+  "$binary" release --dry-run | grep -q "Dry run: nothing was changed."
+  "$binary" release --date 2026/12/15 | grep -q "Released 1.0.0."
+  test "$("$binary" version)" = "1.0.0"
+  git --git-dir="$work/remote.git" rev-parse --verify --quiet refs/tags/1.0.0 >/dev/null
+  grep -q "## 1.0.1 (Next)" CHANGELOG.md
+)
+
 # A separate package that depends on this checkout by path and imports the library.
 mkdir -p "$work/consumer/Sources/consumer"
 cat > "$work/consumer/Package.swift" <<MANIFEST
