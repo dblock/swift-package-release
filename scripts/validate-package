@@ -1,0 +1,44 @@
+#!/bin/bash
+# Builds the release binary and checks it and the library as a consumer would use them.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+cd "$root"
+swift build -c release --product spr
+binary="$(swift build -c release --show-bin-path)/spr"
+
+expected="$(sed -n 's/.*toolVersion = "\(.*\)"/\1/p' Sources/SwiftPackageRelease/ToolVersion.swift)"
+actual="$("$binary" --version)"
+if [ "$actual" != "spr $expected" ]; then
+  echo "Expected 'spr $expected' but got '$actual'." >&2
+  exit 1
+fi
+
+# A separate package that depends on this checkout by path and imports the library.
+mkdir -p "$work/consumer/Sources/consumer"
+cat > "$work/consumer/Package.swift" <<MANIFEST
+// swift-tools-version:6.0
+import PackageDescription
+
+let package = Package(
+  name: "consumer",
+  platforms: [.macOS(.v13)],
+  dependencies: [.package(path: "$root")],
+  targets: [
+    .executableTarget(
+      name: "consumer",
+      dependencies: [.product(name: "SwiftPackageRelease", package: "swift-package-release")])
+  ]
+)
+MANIFEST
+cat > "$work/consumer/Sources/consumer/main.swift" <<'SOURCE'
+import SwiftPackageRelease
+
+print(toolVersion)
+SOURCE
+cd "$work/consumer"
+swift run consumer | grep -qx "$expected"
+echo "Package validated: spr $expected."

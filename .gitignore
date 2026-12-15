@@ -1,0 +1,19 @@
+# SwiftPM and Xcode
+.build/
+.swiftpm/
+*.xcodeproj
+xcuserdata/
+DerivedData/
+Package.resolved
+
+# Coverage and packaging output
+coverage/
+*.lcov
+*.profdata
+*.tar.gz
+
+# Node, for documentation lint
+node_modules/
+
+# macOS
+.DS_Store
