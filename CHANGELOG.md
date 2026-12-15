@@ -4,4 +4,5 @@
 
 - [#2](https://github.com/dblock/swift-package-release/pull/2): Added `spr release` and `spr version` - [@dblock](https://github.com/dblock).
 - [#3](https://github.com/dblock/swift-package-release/pull/3): Added a reusable release workflow and released this package with it - [@dblock](https://github.com/dblock).
+- [#4](https://github.com/dblock/swift-package-release/pull/4): Split the user documentation into commands, changelog, and configuration pages - [@dblock](https://github.com/dblock).
 - Your contribution here.

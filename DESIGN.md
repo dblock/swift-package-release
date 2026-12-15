@@ -2,7 +2,7 @@
 
 ## Purpose and Scope
 
-`spr` releases a Swift package from a clean checkout. It is the Swift sibling of [ruby-gem-release](https://github.com/dblock/ruby-gem-release) and [npm-package-release](https://github.com/dblock/npm-package-release), and follows the release sequence of the latter. README describes how to use it and `spr.json`.
+`spr` releases a Swift package from a clean checkout. It is the Swift sibling of [ruby-gem-release](https://github.com/dblock/ruby-gem-release) and [npm-package-release](https://github.com/dblock/npm-package-release), and follows the release sequence of the latter. README and the pages in `docs/` describe how to use it, the changelog styles, and `spr.json`.
 
 Swift Package Manager resolves versions from Git tags and has no registry, so there is nothing to upload. A release is a changelog edit, a commit, a tag, a push, and a GitHub Release. CocoaPods trunk is read-only, so `spr` never pushes a podspec. A podspec is a file whose version a reference keeps in step.
 
