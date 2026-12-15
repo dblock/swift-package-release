@@ -24,6 +24,10 @@ The exit status is 0 on success, 1 when a check or a step failed, and 64 for a u
 
 `spr version` prints the latest released version, or `No releases yet.`.
 
+## Index
+
+`spr index [--dry-run]` shows where the package stands on the [Swift Package Index](https://swiftpackageindex.com) and opens a request to list it when it is not listed. `--dry-run` only reports. It needs a GitHub remote and the GitHub CLI, and does not need the `swift-package-index` destination in `spr.json`, which only controls whether a release does the same afterwards. See [Configuration](configuration.md).
+
 ## Options
 
 - `--version` prints the version of `spr`.

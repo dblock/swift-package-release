@@ -27,7 +27,7 @@ README holds installation and the smallest working release. `docs/commands.md`, 
 
 ## Releases
 
-`.github/workflows/release.yml` is the reusable release workflow and `self-release.yml` releases this package with it. Both only run when dispatched on the default branch, and they push to `master` directly. Do not dispatch, tag, or create a release without the maintainer's authorization. See [RELEASING](RELEASING.md).
+`.github/workflows/release.yml` is the reusable release workflow and `self-release.yml` releases this package with it. Both only run when dispatched on the default branch, and they push to `master` directly. Do not dispatch, tag, or create a release without the maintainer's authorization. Do not store a personal access token for the Swift Package Index step. Swift has no trusted publishing, and `spr` prints a prefilled link for the one-time listing instead. See RELEASING. See [RELEASING](RELEASING.md).
 
 ## Benchmarks
 

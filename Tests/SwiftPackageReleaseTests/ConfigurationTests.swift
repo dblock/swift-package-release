@@ -18,7 +18,9 @@ import Testing
     #expect(configuration.tagPrefix == "")
     #expect(configuration.remote == "origin")
     #expect(configuration.branch == nil)
-    #expect(configuration.githubRelease)
+    #expect(configuration.destinations == [.github])
+    #expect(configuration.publishes(to: .github))
+    #expect(!configuration.publishes(to: .swiftPackageIndex))
     #expect(configuration.validate.isEmpty)
   }
 
@@ -32,7 +34,7 @@ import Testing
         "versionReferences": [{ "file": "X.podspec", "pattern": "version = \\"(.*)\\"" }],
         "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"(.*)\\"" }],
         "validate": [["swift", "test"]],
-        "githubRelease": false
+        "destinations": ["swift-package-index"]
       }
       """
     let configuration = try Configuration.load(from: directory(with: json))
@@ -43,7 +45,8 @@ import Testing
     #expect(configuration.versionReferences == [Configuration.Reference(file: "X.podspec", pattern: "version = \"(.*)\"")])
     #expect(configuration.releaseReferences == [Configuration.Reference(file: "README.md", pattern: "from: \"(.*)\"")])
     #expect(configuration.validate == [["swift", "test"]])
-    #expect(!configuration.githubRelease)
+    #expect(configuration.destinations == [.swiftPackageIndex])
+    #expect(!configuration.publishes(to: .github))
   }
 
   @Test func rejectsUnknownKeys() throws {
@@ -58,9 +61,36 @@ import Testing
     }
   }
 
+  @Test func readsAnEmptyListOfDestinations() throws {
+    let configuration = try Configuration.load(from: directory(with: #"{ "destinations": [] }"#))
+    #expect(configuration.destinations.isEmpty)
+  }
+
+  @Test func readsBothDestinationsInOrder() throws {
+    let configuration = try Configuration.load(from: directory(with: #"{ "destinations": ["swift-package-index", "github"] }"#))
+    #expect(configuration.destinations == [.swiftPackageIndex, .github])
+  }
+
+  @Test func rejectsAnUnknownDestination() throws {
+    #expect(throws: ReleaseError("Invalid spr.json: unknown destination \"npm\". Use github, swift-package-index.")) {
+      try Configuration.load(from: directory(with: #"{ "destinations": ["github", "npm"] }"#))
+    }
+  }
+
+  @Test func rejectsADuplicateDestination() throws {
+    #expect(throws: ReleaseError("Invalid spr.json: destination \"github\" is listed twice.")) {
+      try Configuration.load(from: directory(with: #"{ "destinations": ["github", "github"] }"#))
+    }
+  }
+
+  @Test(arguments: [#"{ "githubRelease": true }"#, #"{ "packageIndex": true }"#])
+  func rejectsTheOldBooleanKeys(_ json: String) throws {
+    #expect(throws: ReleaseError.self) { try Configuration.load(from: directory(with: json)) }
+  }
+
   @Test func rejectsTheWrongType() throws {
     #expect(throws: ReleaseError.self) {
-      try Configuration.load(from: directory(with: #"{ "githubRelease": "yes" }"#))
+      try Configuration.load(from: directory(with: #"{ "destinations": "github" }"#))
     }
   }
 

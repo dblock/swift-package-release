@@ -18,7 +18,7 @@ Swift Package Manager resolves versions from Git tags and has no registry, so th
 - A Swift library, `SwiftPackageRelease`, holds all behavior, and the `spr` executable only passes the arguments and the output streams to it.
 - No third-party dependencies, only Foundation, Git, and the GitHub CLI. The command line is small enough not to need an argument parser.
 - Git and `gh` run through one injectable command runner, so tests substitute a failing or recording runner and everything else runs real Git against a local bare remote.
-- The GitHub Release goes through a `ReleaseHost` protocol, so another host could be added without touching the workflow.
+- A release is a tag plus a list of `destinations`, `github` and `swift-package-index`, instead of one boolean per service, so a new place to publish is one more name. The GitHub Release goes through a `ReleaseHost` protocol, and the index through a `PackageIndex` protocol, so tests and other hosts can replace them.
 
 ## Benchmarks
 
@@ -42,9 +42,13 @@ swift scripts/generate-logo.swift > assets/logo.svg
 6. **Start the next version.** Add a new unreleased section, set the version references to the next patch version, commit, and push.
 7. **Verify.** Check that the remote tag points at the release commit, the remote branch is at the next development commit, and the GitHub Release exists.
 
+8. **Package index.** When the `swift-package-index` destination is listed, check the Swift Package Index and ask it to list the package if it does not. This runs last, since the release is already public, and its problems are warnings.
+
 Failures after the push say so and point to RELEASING, since the release is public and the tool never moves or deletes a tag.
 
 ## Choices
+
+- **A registry is not an upload here.** npm and RubyGems publish an artifact to a registry as part of the release. The Swift Package Index only lists repositories and discovers versions from their tags, so the equivalent step is a one-time request to list the package, plus a status report on later releases. Listing is a public issue on `SwiftPackageIndex/PackageList`, which an automated check turns into a pull request, so it is opt-in per package and never fails a release.
 
 - **The latest release is the highest semantic version tag**, not the newest tag or a version in a file, because tags are what Swift Package Manager resolves. Tags that are not exactly `MAJOR.MINOR.PATCH` after the prefix are ignored.
 - **The changelog heading may name the version.** `## 1.3.0 (Next)` records the intended version as contributors work, and `## Next` leaves it to the release command. Both keep a `- Your contribution here.` placeholder, which is removed from the release and restored in the next section.

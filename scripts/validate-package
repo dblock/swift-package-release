@@ -27,7 +27,7 @@ git clone --quiet "$work/remote.git" "$work/package" 2>/dev/null
   git config commit.gpgsign false
   git config tag.gpgsign false
   printf '# Changelog\n\n## 1.0.0 (Next)\n\n- First release.\n- Your contribution here.\n' > CHANGELOG.md
-  printf '{ "githubRelease": false }\n' > spr.json
+  printf '{ "destinations": [] }\n' > spr.json
   git add --all
   git commit --quiet -m "Initial commit"
   git push --quiet origin HEAD:master

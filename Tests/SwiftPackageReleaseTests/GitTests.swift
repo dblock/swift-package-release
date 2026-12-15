@@ -103,10 +103,7 @@ import Testing
     let repository = try TestRepository()
     defer { repository.remove() }
     // Someone else moves master, so pushing from this clone is no longer a fast-forward.
-    let other = repository.directory.appendingPathComponent("other")
-    try repository.git(in: repository.directory, "clone", "--quiet", repository.remote.path, other.path)
-    try repository.git(in: other, "config", "user.name", "Other")
-    try repository.git(in: other, "config", "user.email", "other@example.com")
+    let other = try repository.clone()
     try "x".write(to: other.appendingPathComponent("x.txt"), atomically: true, encoding: .utf8)
     try repository.git(in: other, "add", "x.txt")
     try repository.git(in: other, "commit", "--quiet", "-m", "Other")

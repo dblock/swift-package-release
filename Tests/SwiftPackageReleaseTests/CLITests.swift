@@ -81,7 +81,7 @@ import Testing
   }
 
   @Test func releasesForReal() throws {
-    let repository = try TestRepository(configuration: #"{ "githubRelease": false }"#)
+    let repository = try TestRepository(configuration: #"{ "destinations": [] }"#)
     defer { repository.remove() }
     let result = run(["release", "minor"], in: repository.work)
     #expect(result.status == 0)
@@ -90,7 +90,7 @@ import Testing
   }
 
   @Test func usesTheGivenDateAndDirectory() throws {
-    let repository = try TestRepository(configuration: #"{ "githubRelease": false }"#)
+    let repository = try TestRepository(configuration: #"{ "destinations": [] }"#)
     defer { repository.remove() }
     let result = run(["--directory", repository.work.path, "release", "1.3.0", "--date", "2030/01/02"], in: nowhere)
     #expect(result.status == 0)
@@ -145,5 +145,107 @@ import Testing
     let result = run(["version"], in: FileManager.default.temporaryDirectory.appendingPathComponent("spr-missing-\(UUID().uuidString)"))
     #expect(result.status == 1)
     #expect(!result.error.isEmpty)
+  }
+}
+
+@Suite struct IndexCommandTests {
+  private func run(_ arguments: [String], in repository: TestRepository, route: @escaping @Sendable (String, [String]) -> CommandResult?)
+    -> (Int32, String, String, RoutedRunner)
+  {
+    let runner = RoutedRunner(route: route)
+    let output = Capture()
+    let error = Capture()
+    let status = CLI.run(
+      arguments: arguments, directory: repository.work, runner: runner, indexAttempts: 1, indexInterval: 0, output: output.reporter,
+      errorOutput: error.reporter)
+    return (status, output.text, error.text, runner)
+  }
+
+  private func route(page: String = "404", existing: String = "") -> @Sendable (String, [String]) -> CommandResult? {
+    { executable, arguments in
+      if executable == "curl", arguments.contains("--write-out") { return RoutedRunner.ok(page) }
+      if executable == "curl" { return RoutedRunner.ok("[]") }
+      if executable == "gh", arguments.starts(with: ["issue", "list"]) { return RoutedRunner.ok(existing) }
+      if executable == "gh", arguments.starts(with: ["issue", "create"]) {
+        return RoutedRunner.ok("https://github.com/SwiftPackageIndex/PackageList/issues/3")
+      }
+      if executable == "gh", arguments.starts(with: ["issue", "view"]) { return RoutedRunner.ok("An automated check is validating it.") }
+      return nil
+    }
+  }
+
+  @Test func showsAnIndexedPackage() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    let result = run(["index"], in: repository, route: route(page: "200"))
+    #expect(result.0 == 0)
+    #expect(result.1 == "Indexed: https://swiftpackageindex.com/example/example")
+  }
+
+  @Test func showsAnOpenRequest() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    let result = run(["index"], in: repository, route: route(existing: "https://github.com/SwiftPackageIndex/PackageList/issues/2"))
+    #expect(
+      result.1
+        == "A request to list https://github.com/example/example.git is open: https://github.com/SwiftPackageIndex/PackageList/issues/2")
+  }
+
+  @Test func asksToListAnUnlistedPackage() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    let result = run(["index"], in: repository, route: route())
+    #expect(result.0 == 0)
+    #expect(
+      result.1
+        == "Asked the Swift Package Index to list https://github.com/example/example.git: https://github.com/SwiftPackageIndex/PackageList/issues/3"
+    )
+    #expect(result.3.calls.contains { $0.arguments.starts(with: ["issue", "create"]) })
+  }
+
+  @Test func aDryRunDoesNotAsk() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    let result = run(["index", "--dry-run"], in: repository, route: route())
+    #expect(result.1.hasPrefix("Not listed. Without --dry-run, this would ask"))
+    #expect(
+      result.1.contains(
+        "To do it by hand instead, open: https://github.com/SwiftPackageIndex/PackageList/issues/new?template=add_package.yml"))
+    #expect(!result.3.calls.contains { $0.arguments.starts(with: ["issue", "create"]) })
+  }
+
+  @Test func offersAPrefilledLinkWhenAskingFails() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    let result = run(["index"], in: repository) { executable, arguments in
+      if executable == "gh", arguments.starts(with: ["issue", "create"]) {
+        return RoutedRunner.failure("Resource not accessible by integration")
+      }
+      return route()(executable, arguments)
+    }
+    #expect(result.0 == 1)
+    #expect(
+      result.1.contains(
+        "To list it by hand instead, open: https://github.com/SwiftPackageIndex/PackageList/issues/new?template=add_package.yml"))
+    #expect(result.2.contains("Resource not accessible by integration"))
+  }
+
+  @Test func rejectsARemoteThatIsNotOnGitHub() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    let result = run(["index"], in: repository, route: route())
+    #expect(result.0 == 1)
+    #expect(result.2 == "origin is not a GitHub repository.")
+  }
+
+  @Test func rejectsArguments() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    #expect(run(["index", "extra"], in: repository, route: route()).0 == 64)
   }
 }

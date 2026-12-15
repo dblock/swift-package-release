@@ -7,4 +7,5 @@
 - [#4](https://github.com/dblock/swift-package-release/pull/4): Split the user documentation into commands, changelog, and configuration pages - [@dblock](https://github.com/dblock).
 - [#6](https://github.com/dblock/swift-package-release/pull/6): Added benchmarks for the changelog, tag, reference, and release check phases - [@dblock](https://github.com/dblock).
 - [#7](https://github.com/dblock/swift-package-release/pull/7): Added a logo - [@dblock](https://github.com/dblock).
+- [#8](https://github.com/dblock/swift-package-release/pull/8): Added the `destinations` option, with the `github` and `swift-package-index` destinations, and `spr index` - [@dblock](https://github.com/dblock).
 - Your contribution here.

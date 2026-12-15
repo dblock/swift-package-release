@@ -33,7 +33,7 @@ import Testing
   }
 
   @Test func checksAReleaseInARealCheckout() throws {
-    let repository = try TestRepository(configuration: #"{ "githubRelease": false }"#)
+    let repository = try TestRepository(configuration: #"{ "destinations": [] }"#)
     defer { repository.remove() }
     let version = try run(["version"], in: repository.work)
     #expect(version.output == "1.2.0\n")
@@ -45,7 +45,7 @@ import Testing
   }
 
   @Test func releasesInARealCheckout() throws {
-    let repository = try TestRepository(configuration: #"{ "githubRelease": false }"#)
+    let repository = try TestRepository(configuration: #"{ "destinations": [] }"#)
     defer { repository.remove() }
     let result = try run(["release", "--date", "2026/12/15"], in: repository.work)
     #expect(result.status == 0)
