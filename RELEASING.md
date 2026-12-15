@@ -2,13 +2,47 @@
 
 Nothing in this repository authorizes publishing. Releasing, tagging, and creating a GitHub Release need the maintainer's explicit authorization each time.
 
+## Where a Release Goes
+
+A release of a Swift package is a Git tag and a GitHub Release. Swift Package Manager resolves versions from tags, and there is no registry to upload to. The [Swift Package Index](https://swiftpackageindex.com) is a discovery site, not a registry. It lists a repository once and then finds new tags by itself, so only the first publication needs an extra step.
+
+## First Publication
+
+Do this once for 0.1.0, in order. Every step that publishes needs the maintainer's explicit authorization.
+
+1. Check the requirements of the index: the repository is public, `Package.swift` is in its root, at least one product can be used from other packages, and the package builds with the latest toolchain. `spr.json` lists `swift-package-index` in `destinations`, and the changelog heading names the version, as in `## 0.1.0 (Next)`.
+2. Merge the pull requests that make up the release, and check that `master` is green.
+3. Create the `release` environment, limited to the default branch. See Workflow Setup.
+4. Run the `Release This Package` workflow on `master`, from the Actions tab or with `gh workflow run self-release.yml`. It makes the release commit, the `0.1.0` tag, and the GitHub Release, and ends with the index step.
+5. List the package on the index, which needs the tag from step 4. The workflow's `GITHUB_TOKEN` cannot open an issue on another project's repository, so its log warns and prints a link that opens the index's form with this package filled in. Open it and submit, or run `spr index` once on a machine where `gh` is signed in.
+6. The index's automated check replies on the issue, validates the package, and opens a pull request that adds it to the package list. Check that the reply arrives. A failed check says what to fix.
+7. After the pull request is merged, the index builds the package. Check that `https://swiftpackageindex.com/dblock/swift-package-release` loads, which can take a few hours, and that a new package can depend on the tag.
+
+```swift
+.package(url: "https://github.com/dblock/swift-package-release.git", from: "0.1.0")
+```
+
+Optionally, add the index's compatibility badges to the README once the page exists, and a `.spi.yml` to have it build the documentation.
+
+## Publishing With Trusted Publishing
+
+Trusted publishing lets a registry accept a release from a workflow's short-lived OIDC token, so no long-lived secret exists. It is how the Ruby and npm release tools publish to RubyGems and npm. Swift Package Manager has no such registry, and the Swift Package Index accepts requests to list a package but no uploads, so there is nothing to set up.
+
+The automated release is already free of stored credentials.
+
+- The tag, the commits, and the GitHub Release use the workflow's `GITHUB_TOKEN` with `contents: write`, which GitHub creates for each run.
+- The index finds later releases from their tags, so releases after the first need no request and no token.
+- Only the first listing needs a credential that the workflow does not have, and `spr` replaces it with a prefilled link or a one-time `spr index`, instead of a stored personal access token.
+
+If a public Swift package registry that accepts workflow identity appears, publishing to it would be one more step after the tag, and this document would describe its trusted publisher setup. Do not add a personal access token to the `release` environment for the index.
+
 ## Releasing This Package
 
 This package releases itself with `spr`. The version lives in the git tag, in `toolVersion` in `Sources/SwiftPackageRelease/ToolVersion.swift`, and in the `## <version> (Next)` heading of the [CHANGELOG](CHANGELOG.md), and `spr.json` keeps them in step.
 
 1. Check that `master` is green and the changelog lists everything that changed, with the version that should be released in the heading.
 2. Run the `Release This Package` workflow from the Actions tab on `master`, or `gh workflow run self-release.yml`. Give `bump` as `major`, `minor`, `patch`, or an exact version only to override the heading.
-3. The workflow builds `spr` from the commit it runs on, then follows the sequence in [DESIGN](DESIGN.md): it dates the changelog, runs `scripts/validate-package`, commits "Release X.Y.Z", tags it, pushes the branch and the tag together, creates the GitHub Release, and starts the next patch version.
+3. The workflow builds `spr` from the commit it runs on, then follows the sequence in [DESIGN](DESIGN.md): it dates the changelog, runs `scripts/validate-package`, commits "Release X.Y.Z", tags it, pushes the branch and the tag together, creates the GitHub Release, starts the next patch version, and checks the package on the Swift Package Index.
 4. Check that the tag exists on GitHub and points at the release commit, that the GitHub Release lists the changelog entries, that `master` ends with the "Preparing next development iteration" commit, and that a package that depends on the tag resolves it.
 
 The workflow pushes straight to `master`. The branch ruleset forbids force pushes and deletion, and has no pull request requirement for this reason, so every writer can push directly. Ordinary development still goes through pull requests.

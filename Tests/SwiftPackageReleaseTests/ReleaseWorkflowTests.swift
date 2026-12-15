@@ -103,7 +103,7 @@ import Testing
   }
 
   @Test func skipsTheGitHubReleaseWhenNotConfigured() throws {
-    let repository = try TestRepository(configuration: #"{ "githubRelease": false }"#)
+    let repository = try TestRepository(configuration: #"{ "destinations": [] }"#)
     defer { repository.remove() }
     let host = FakeHost()
     let capture = Capture()
@@ -199,8 +199,7 @@ import Testing
     let repository = try TestRepository()
     defer { repository.remove() }
     // Someone tags a commit that this checkout has not fetched.
-    let other = repository.directory.appendingPathComponent("other")
-    try repository.git(in: repository.directory, "clone", "--quiet", repository.remote.path, other.path)
+    let other = try repository.clone()
     try repository.git(in: other, "tag", "1.3.0")
     try repository.git(in: other, "push", "--quiet", "origin", "1.3.0")
     #expect(throws: ReleaseError("The tag 1.3.0 already exists.")) { try repository.workflow().plan(bump: nil, date: date) }
@@ -233,7 +232,7 @@ import Testing
   @Test func requiresAHostForTheGitHubRelease() throws {
     let repository = try TestRepository()
     defer { repository.remove() }
-    #expect(throws: ReleaseError("A GitHub Release is configured but there is no host to create it.")) {
+    #expect(throws: ReleaseError("The github destination is configured but there is no host to create the release.")) {
       try repository.workflow(host: nil).plan(bump: nil, date: date)
     }
   }
@@ -326,5 +325,147 @@ import Testing
     let none = try TestRepository(tags: [])
     defer { none.remove() }
     #expect(try none.workflow().latestVersion() == nil)
+  }
+}
+
+@Suite struct PackageIndexReleaseTests {
+  let date = "2026/12/15"
+
+  private func repository(enabled: Bool = true) throws -> TestRepository {
+    let repository = try TestRepository(
+      configuration: enabled ? #"{ "destinations": ["github", "swift-package-index"] }"# : #"{ "destinations": ["github"] }"#)
+    try repository.pretendToBeOnGitHub()
+    return repository
+  }
+
+  @Test func submitsAnUnlistedPackageAfterTheRelease() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let index = FakeIndex()
+    let capture = Capture()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index,
+      report: capture.reporter)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    #expect(index.submissions == [PackageRepository(owner: "example", name: "example")])
+    #expect(
+      capture.text.contains(
+        "Asked the Swift Package Index to list https://github.com/example/example.git: https://github.com/SwiftPackageIndex/PackageList/issues/1"
+      ))
+    #expect(capture.lines.last == "Released 1.3.0.")
+  }
+
+  @Test(arguments: [
+    (PackageIndexStatus.indexed, "picks up new tags by itself"),
+    (PackageIndexStatus.listed, "package list has https://github.com/example/example.git"),
+    (
+      PackageIndexStatus.submitted("https://github.com/SwiftPackageIndex/PackageList/issues/5"),
+      "already open: https://github.com/SwiftPackageIndex/PackageList/issues/5"
+    ),
+  ])
+  func doesNotSubmitAKnownPackage(_ status: PackageIndexStatus, _ expected: String) throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let index = FakeIndex()
+    index.status = status
+    let capture = Capture()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index,
+      report: capture.reporter)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    #expect(index.submissions.isEmpty)
+    #expect(capture.text.contains(expected))
+  }
+
+  @Test func warnsWhenTheIndexDoesNotReply() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let index = FakeIndex()
+    index.acknowledged = false
+    let capture = Capture()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index,
+      report: capture.reporter)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    #expect(capture.text.contains("Warning: opened https://github.com/SwiftPackageIndex/PackageList/issues/1"))
+  }
+
+  @Test func doesNothingWhenNotConfigured() throws {
+    let repository = try repository(enabled: false)
+    defer { repository.remove() }
+    let index = FakeIndex()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    #expect(index.submissions.isEmpty)
+  }
+
+  @Test func neverFailsAPublishedRelease() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let index = FakeIndex()
+    index.failure = ReleaseError("offline")
+    let capture = Capture()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index,
+      report: capture.reporter)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    #expect(capture.text.contains("Warning: the Swift Package Index step failed: offline"))
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") != nil)
+  }
+
+  @Test func offersAPrefilledLinkWhenSubmittingFails() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let index = FakeIndex()
+    index.submitFailure = ReleaseError("Resource not accessible by integration")
+    let capture = Capture()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index,
+      report: capture.reporter)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    #expect(
+      capture.text.contains(
+        "Warning: could not ask the Swift Package Index to list https://github.com/example/example.git: Resource not accessible by integration"
+      ))
+    #expect(
+      capture.text.contains(
+        "List it once by hand, with the form filled in: https://github.com/SwiftPackageIndex/PackageList/issues/new?template=add_package.yml"
+      ))
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") != nil)
+  }
+
+  @Test func warnsWithoutAClient() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let capture = Capture()
+    try repository.workflow(capture: capture).run(bump: nil, date: date, dryRun: false)
+    #expect(capture.text.contains("Warning: the swift-package-index destination is configured but there is no client for it."))
+  }
+
+  @Test func warnsForARemoteThatIsNotOnGitHub() throws {
+    let repository = try TestRepository(configuration: #"{ "destinations": ["github", "swift-package-index"] }"#)
+    defer { repository.remove() }
+    let index = FakeIndex()
+    let capture = Capture()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index,
+      report: capture.reporter)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    #expect(index.submissions.isEmpty)
+    #expect(capture.text.contains("Warning: origin is not a GitHub repository"))
+  }
+
+  @Test func aDryRunSaysWhatWouldHappen() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let index = FakeIndex()
+    let capture = Capture()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index,
+      report: capture.reporter)
+    try workflow.run(bump: nil, date: date, dryRun: true)
+    #expect(index.submissions.isEmpty)
+    #expect(capture.text.contains("After the release, the package would be checked on the Swift Package Index"))
   }
 }

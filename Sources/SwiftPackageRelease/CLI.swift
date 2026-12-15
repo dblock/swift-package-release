@@ -8,9 +8,10 @@ public enum CLI {
     Commands:
       release [major|minor|patch|X.Y.Z]  Release the package. Without an argument, release the version in the changelog heading.
       version                            Print the latest released version.
+      index                              Show where the package stands on the Swift Package Index, and ask to list it if it is not.
 
     Options:
-      --dry-run          Check the release and print its notes, without changing anything.
+      --dry-run          Check the release and print its notes, or the index status, without changing anything.
       --date YYYY/MM/DD  The release date, today by default.
       --directory PATH   The package directory, the current directory by default.
       --version          Print the version of spr.
@@ -23,6 +24,8 @@ public enum CLI {
     directory: URL,
     runner: CommandRunner = ProcessRunner(),
     now: Date = Date(),
+    indexAttempts: Int = 6,
+    indexInterval: TimeInterval = 10,
     output: @escaping Reporter,
     errorOutput: @escaping Reporter
   ) -> Int32 {
@@ -86,6 +89,37 @@ public enum CLI {
           output("No releases yet.")
         }
         return 0
+      case "index":
+        guard rest.isEmpty else { return usageError("index takes no arguments.", errorOutput) }
+        let git = Git(runner: runner, root: directory)
+        guard let repository = PackageRepository(remoteURL: try git.remoteURL(configuration.remote)) else {
+          throw ReleaseError("\(configuration.remote) is not a GitHub repository.")
+        }
+        let client = SwiftPackageIndexClient(runner: runner, root: directory, attempts: indexAttempts, interval: indexInterval)
+        switch try client.status(of: repository) {
+        case .indexed:
+          output("Indexed: \(repository.pageURL)")
+        case .listed:
+          output("Listed in the package list, and not indexed yet: \(repository.pageURL)")
+        case .submitted(let url):
+          output("A request to list \(repository.cloneURL) is open: \(url)")
+        case .unknown:
+          if dryRun {
+            output("Not listed. Without --dry-run, this would ask the Swift Package Index to list \(repository.cloneURL).")
+            output("To do it by hand instead, open: \(repository.submissionURL)")
+          } else {
+            let submission: PackageSubmission
+            do {
+              submission = try client.submit(repository)
+            } catch let failure as ReleaseError {
+              output("To list it by hand instead, open: \(repository.submissionURL)")
+              throw failure
+            }
+            output("Asked the Swift Package Index to list \(repository.cloneURL): \(submission.url)")
+            if !submission.acknowledged { output("Its automated check has not replied yet. Check that issue.") }
+          }
+        }
+        return 0
       case "release":
         guard rest.count <= 1 else { return usageError("release takes at most one argument.", errorOutput) }
         var bump: Bump?
@@ -95,8 +129,12 @@ public enum CLI {
           }
           bump = parsed
         }
-        let host = configuration.githubRelease ? GitHubCLIHost(runner: runner, root: directory) : nil
-        let workflow = ReleaseWorkflow(root: directory, configuration: configuration, runner: runner, host: host, report: output)
+        let host = configuration.publishes(to: .github) ? GitHubCLIHost(runner: runner, root: directory) : nil
+        let index =
+          configuration.publishes(to: .swiftPackageIndex)
+          ? SwiftPackageIndexClient(runner: runner, root: directory, attempts: indexAttempts, interval: indexInterval) : nil
+        let workflow = ReleaseWorkflow(
+          root: directory, configuration: configuration, runner: runner, host: host, index: index, report: output)
         try workflow.run(bump: bump, date: date ?? today(now), dryRun: dryRun)
         return 0
       default:

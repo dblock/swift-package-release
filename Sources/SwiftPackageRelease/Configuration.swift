@@ -13,6 +13,14 @@ public struct Configuration: Equatable, Sendable {
     }
   }
 
+  /// A place a release is published to, besides the Git tag itself.
+  public enum Destination: String, CaseIterable, Sendable {
+    /// A GitHub Release with the changelog entries as its notes.
+    case github
+    /// The Swift Package Index, which lists the package once and finds new tags by itself.
+    case swiftPackageIndex = "swift-package-index"
+  }
+
   public static let fileName = "spr.json"
 
   /// The changelog, relative to the root.
@@ -29,8 +37,11 @@ public struct Configuration: Equatable, Sendable {
   public var releaseReferences: [Reference] = []
   /// Commands run in the root after the release edits and before anything is committed, such as `["swift", "test"]`.
   public var validate: [[String]] = []
-  /// Whether to create a GitHub Release from the changelog notes.
-  public var githubRelease = true
+  /// Where a release is announced after the tag is pushed. A release is always a tag, so an empty list only tags.
+  public var destinations: [Destination] = [.github]
+
+  /// Whether a release is published to the destination.
+  public func publishes(to destination: Destination) -> Bool { destinations.contains(destination) }
 
   public init() {}
 
@@ -67,7 +78,7 @@ extension Configuration: Decodable {
   }
 
   private static let knownKeys: Set<String> = [
-    "changelog", "tagPrefix", "remote", "branch", "versionReferences", "releaseReferences", "validate", "githubRelease",
+    "changelog", "tagPrefix", "remote", "branch", "versionReferences", "releaseReferences", "validate", "destinations",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -85,6 +96,19 @@ extension Configuration: Decodable {
     versionReferences = try container.decodeIfPresent([Reference].self, forKey: key("versionReferences")) ?? []
     releaseReferences = try container.decodeIfPresent([Reference].self, forKey: key("releaseReferences")) ?? []
     validate = try container.decodeIfPresent([[String]].self, forKey: key("validate")) ?? []
-    githubRelease = try container.decodeIfPresent(Bool.self, forKey: key("githubRelease")) ?? githubRelease
+    if let names = try container.decodeIfPresent([String].self, forKey: key("destinations")) {
+      var destinations: [Destination] = []
+      for name in names {
+        guard let destination = Destination(rawValue: name) else {
+          let known = Destination.allCases.map(\.rawValue).joined(separator: ", ")
+          throw ReleaseError("Invalid \(Configuration.fileName): unknown destination \"\(name)\". Use \(known).")
+        }
+        guard !destinations.contains(destination) else {
+          throw ReleaseError("Invalid \(Configuration.fileName): destination \"\(name)\" is listed twice.")
+        }
+        destinations.append(destination)
+      }
+      self.destinations = destinations
+    }
   }
 }

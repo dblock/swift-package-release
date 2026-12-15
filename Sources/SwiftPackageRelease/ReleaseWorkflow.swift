@@ -20,13 +20,18 @@ public struct ReleaseWorkflow: Sendable {
   public let configuration: Configuration
   public let runner: CommandRunner
   public let host: ReleaseHost?
+  public let index: PackageIndex?
   public let report: Reporter
 
-  public init(root: URL, configuration: Configuration, runner: CommandRunner, host: ReleaseHost?, report: @escaping Reporter = { _ in }) {
+  public init(
+    root: URL, configuration: Configuration, runner: CommandRunner, host: ReleaseHost?, index: PackageIndex? = nil,
+    report: @escaping Reporter = { _ in }
+  ) {
     self.root = root
     self.configuration = configuration
     self.runner = runner
     self.host = host
+    self.index = index
     self.report = report
   }
 
@@ -67,8 +72,8 @@ public struct ReleaseWorkflow: Sendable {
     for reference in configuration.versionReferences + configuration.releaseReferences {
       _ = try References.updated(try read(reference.file), for: reference, version: version)
     }
-    if configuration.githubRelease && host == nil {
-      throw ReleaseError("A GitHub Release is configured but there is no host to create it.")
+    if configuration.publishes(to: .github) && host == nil {
+      throw ReleaseError("The github destination is configured but there is no host to create the release.")
     }
 
     return ReleasePlan(
@@ -82,6 +87,9 @@ public struct ReleaseWorkflow: Sendable {
     let plan = try plan(bump: bump, date: date)
     report("Releasing \(plan.version) as tag \(plan.tag) from \(plan.branch)" + (plan.latest.map { ", after \($0)." } ?? "."))
     if dryRun {
+      if configuration.publishes(to: .swiftPackageIndex) {
+        report("After the release, the package would be checked on the Swift Package Index and submitted if it is not listed.")
+      }
       report("Dry run: nothing was changed.")
       report(plan.notes)
       return plan
@@ -119,7 +127,7 @@ public struct ReleaseWorkflow: Sendable {
     do {
       try git.pushAtomically(remote: configuration.remote, refspecs: ["HEAD:refs/heads/\(plan.branch)", "refs/tags/\(plan.tag)"])
       report("Pushed \(plan.branch) and \(plan.tag) to \(configuration.remote).")
-      if configuration.githubRelease, let host {
+      if configuration.publishes(to: .github), let host {
         try host.createRelease(tag: plan.tag, title: plan.tag, notes: plan.notes)
         report("Created the GitHub Release \(plan.tag).")
       }
@@ -128,8 +136,52 @@ public struct ReleaseWorkflow: Sendable {
     } catch let error as ReleaseError {
       throw ReleaseError("\(error.message) The release commit may already be pushed, see RELEASING for recovery.")
     }
+    submitToPackageIndex()
     report("Released \(plan.version).")
     return plan
+  }
+
+  /// Makes sure the package is listed. The release is already public, so a problem here is reported, never thrown.
+  private func submitToPackageIndex() {
+    guard configuration.publishes(to: .swiftPackageIndex) else { return }
+    guard let index else {
+      report("Warning: the swift-package-index destination is configured but there is no client for it.")
+      return
+    }
+    do {
+      guard let repository = PackageRepository(remoteURL: try git.remoteURL(configuration.remote)) else {
+        report("Warning: \(configuration.remote) is not a GitHub repository, so it cannot be submitted to the Swift Package Index.")
+        return
+      }
+      switch try index.status(of: repository) {
+      case .indexed:
+        report("The Swift Package Index lists \(repository.pageURL) and picks up new tags by itself.")
+      case .listed:
+        report("The Swift Package Index package list has \(repository.cloneURL), and its page appears after the next index run.")
+      case .submitted(let url):
+        report("A request to list \(repository.cloneURL) is already open: \(url)")
+      case .unknown:
+        let submission: PackageSubmission
+        do {
+          submission = try index.submit(repository)
+        } catch let error as ReleaseError {
+          report("Warning: could not ask the Swift Package Index to list \(repository.cloneURL): \(error.message)")
+          report("List it once by hand, with the form filled in: \(repository.submissionURL)")
+          return
+        }
+        if submission.acknowledged {
+          report("Asked the Swift Package Index to list \(repository.cloneURL): \(submission.url)")
+        } else {
+          report(
+            "Warning: opened \(submission.url) to list \(repository.cloneURL), but the index's automated check has not replied yet. Check that issue."
+          )
+        }
+      }
+    } catch let error as ReleaseError {
+      report("Warning: the Swift Package Index step failed: \(error.message)")
+    } catch {
+      report("Warning: the Swift Package Index step failed: \(error.localizedDescription)")
+    }
   }
 
   private func startNextVersion(plan: ReleasePlan, like section: Changelog.Section) throws {
@@ -151,10 +203,11 @@ public struct ReleaseWorkflow: Sendable {
     guard try git.remoteBranchTip(remote: configuration.remote, branch: plan.branch) == git.head() else {
       throw ReleaseError("\(configuration.remote)/\(plan.branch) does not point at the next development commit.")
     }
-    if configuration.githubRelease, let host, try !host.releaseExists(tag: plan.tag) {
+    if configuration.publishes(to: .github), let host, try !host.releaseExists(tag: plan.tag) {
       throw ReleaseError("The GitHub Release \(plan.tag) does not exist.")
     }
-    report(configuration.githubRelease ? "Verified the tag, the branch, and the GitHub Release." : "Verified the tag and the branch.")
+    report(
+      configuration.publishes(to: .github) ? "Verified the tag, the branch, and the GitHub Release." : "Verified the tag and the branch.")
   }
 
   /// The highest version among the tags that carry the configured prefix.

@@ -57,6 +57,9 @@ public struct Git: Sendable {
     return found
   }
 
+  /// The URL a remote is configured with, as written, before any `insteadOf` rewriting.
+  public func remoteURL(_ remote: String) throws -> String { try run(["config", "--get", "remote.\(remote).url"]) }
+
   public func tags() throws -> [String] {
     try run(["tag", "--list"]).split(separator: "\n").map(String.init)
   }

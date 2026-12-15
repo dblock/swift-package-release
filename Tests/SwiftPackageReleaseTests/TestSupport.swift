@@ -194,6 +194,17 @@ struct TestRepository {
       root: work, configuration: try configuration ?? Configuration.load(from: work), runner: runner, host: host, report: capture.reporter)
   }
 
+  /// A second clone of the remote, as another contributor would have, that never signs.
+  func clone(named name: String = "other") throws -> URL {
+    let other = directory.appendingPathComponent(name)
+    try git(in: directory, "clone", "--quiet", remote.path, other.path)
+    try git(in: other, "config", "user.name", "Other")
+    try git(in: other, "config", "user.email", "other@example.com")
+    try git(in: other, "config", "commit.gpgsign", "false")
+    try git(in: other, "config", "tag.gpgsign", "false")
+    return other
+  }
+
   func remove() {
     try? FileManager.default.removeItem(at: directory)
   }
@@ -206,5 +217,77 @@ func thrownError(_ body: () throws -> Void) -> ReleaseError? {
     return nil
   } catch {
     return error as? ReleaseError
+  }
+}
+
+/// Routes chosen commands to canned results and records every command, and runs the rest, such as `git`, for real.
+final class RoutedRunner: CommandRunner, @unchecked Sendable {
+  struct Call: Equatable {
+    let executable: String
+    let arguments: [String]
+    /// The contents of the file given with `--body-file`, which is deleted after the call.
+    let body: String?
+  }
+
+  private let lock = NSLock()
+  private var storage: [Call] = []
+  private let route: @Sendable (String, [String]) -> CommandResult?
+
+  init(route: @escaping @Sendable (String, [String]) -> CommandResult?) { self.route = route }
+
+  var calls: [Call] {
+    lock.lock()
+    defer { lock.unlock() }
+    return storage
+  }
+
+  func run(_ executable: String, _ arguments: [String], in directory: URL) throws -> CommandResult {
+    guard let result = route(executable, arguments) else { return try ProcessRunner().run(executable, arguments, in: directory) }
+    var body: String?
+    if let index = arguments.firstIndex(of: "--body-file") { body = try String(contentsOfFile: arguments[index + 1], encoding: .utf8) }
+    lock.lock()
+    storage.append(Call(executable: executable, arguments: arguments, body: body))
+    lock.unlock()
+    return result
+  }
+
+  static func ok(_ output: String = "") -> CommandResult { CommandResult(status: 0, output: output, error: "") }
+  static func failure(_ error: String = "boom") -> CommandResult { CommandResult(status: 1, output: "", error: error) }
+}
+
+/// A package index that records requests.
+final class FakeIndex: PackageIndex, @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: [PackageRepository] = []
+  var status = PackageIndexStatus.unknown
+  var acknowledged = true
+  var failure: ReleaseError?
+  var submitFailure: ReleaseError?
+
+  var submissions: [PackageRepository] {
+    lock.lock()
+    defer { lock.unlock() }
+    return storage
+  }
+
+  func status(of repository: PackageRepository) throws -> PackageIndexStatus {
+    if let failure { throw failure }
+    return status
+  }
+
+  func submit(_ repository: PackageRepository) throws -> PackageSubmission {
+    if let submitFailure { throw submitFailure }
+    lock.lock()
+    storage.append(repository)
+    lock.unlock()
+    return PackageSubmission(url: "https://github.com/SwiftPackageIndex/PackageList/issues/1", acknowledged: acknowledged)
+  }
+}
+
+extension TestRepository {
+  /// Makes the checkout's remote look like a GitHub repository, while fetches and pushes still go to the local bare remote.
+  func pretendToBeOnGitHub(_ url: String = "https://github.com/example/example.git") throws {
+    try gitWork("config", "remote.origin.url", url)
+    try gitWork("config", "url.\(remote.path).insteadOf", url)
   }
 }

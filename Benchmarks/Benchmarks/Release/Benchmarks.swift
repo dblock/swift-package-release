@@ -16,7 +16,7 @@ final class Repositories: @unchecked Sendable {
 
 func quietConfiguration() -> Configuration {
   var configuration = Configuration()
-  configuration.githubRelease = false
+  configuration.destinations = []
   return configuration
 }
 
