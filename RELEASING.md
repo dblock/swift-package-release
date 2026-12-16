@@ -51,7 +51,7 @@ To try a release without changing anything, run `swift run spr release --dry-run
 
 ## Workflow Setup
 
-The `release` job runs in the `release` environment. Limit that environment to the default branch in the repository's settings, without required reviewers unless wanted. `spr` needs no secrets, since Swift Package Manager has no registry, and the job uses the workflow's `GITHUB_TOKEN` with `contents: write`. Setting up the environment is a repository setting that needs the maintainer's authorization.
+The `release` job runs in the `release` environment. Limit that environment to the default branch in the repository's settings, and to the maintenance branches that may release, without required reviewers unless wanted. `spr` needs no secrets, since Swift Package Manager has no registry, and the job uses the workflow's `GITHUB_TOKEN` with `contents: write`. Setting up the environment is a repository setting that needs the maintainer's authorization.
 
 ## Releasing Another Package
 
@@ -75,12 +75,24 @@ jobs:
       spr-ref: master
 ```
 
-Pin both the workflow and `spr-ref` to a release tag of this repository once one exists. The job refuses to run unless it was dispatched on the default branch.
+Pin both the workflow and `spr-ref` to a release tag of this repository once one exists. The job checks out the branch it was dispatched on, and `spr` refuses to release from a branch other than the default branch unless `branches` in `spr.json` lists it.
+
+## Releasing a Patch From a Maintenance Branch
+
+To patch an older version, such as 1.2 after 2.0 is out, release from a maintenance branch.
+
+1. Create the branch from the last tag of that version, as in `git switch -c 1-2-stable 1.2.3`.
+2. On that branch, add its name to `branches` in `spr.json`, as in `{ "branches": ["master", "1-2-stable"] }`. See [Configuration](docs/configuration.md#maintenance-branches).
+3. Make the fixes on that branch, with their changelog entries under a heading such as `## 1.2.4 (Next)`, and push.
+4. Allow the branch in the `release` environment, next to the default branch.
+5. Dispatch the workflow on that branch, as in `gh workflow run release.yml --ref 1-2-stable`.
+
+The release commit, the tag, and the next version go to the maintenance branch, and the default branch is not touched. The GitHub Release is not marked as the latest.
 
 ## Recovery
 
 `spr` never moves or deletes a tag. If a release stops after the push, read the last line it printed, check what exists on the remote, and finish only the missing steps by hand.
 
-- **No tag on the remote.** Nothing was published. Fix the cause and run the release again. If the release commit was made locally but not pushed, reset to `origin/master` first.
+- **No tag on the remote.** Nothing was published. Fix the cause and run the release again. If the release commit was made locally but not pushed, reset to the release branch on the remote first, such as `origin/master`.
 - **Tag pushed, no GitHub Release.** Create it with `gh release create <tag> --verify-tag --notes-file <notes>`, using the dated changelog entries for the notes.
 - **Release created, no next development commit.** Add the next `## <version> (Next)` section with a `- Your contribution here.` line, set the version references, and push.

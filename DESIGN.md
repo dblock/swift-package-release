@@ -34,7 +34,7 @@ swift scripts/generate-logo.swift > assets/logo.svg
 
 ## Release Sequence
 
-1. **Plan.** Without side effects, check that the changelog has entries, the checkout is clean, it is on the release branch at the tip of the remote, the tag is free locally and remotely, the version is greater than every version tag, and every reference pattern matches. A dry run stops here.
+1. **Plan.** Without side effects, check that the changelog has entries, the checkout is clean, it is on a release branch at the tip of the remote, the tag is free locally and remotely, the version is greater than the latest release, and every reference pattern matches. A dry run stops here.
 2. **Prepare.** Date the changelog section, set the references, and run the `validate` commands. If anything fails, restore the files, since nothing has been committed.
 3. **Commit and tag.** Commit only the files `spr` changed as "Release X.Y.Z", and tag that commit.
 4. **Push.** Push the branch and the tag in one atomic push, so the remote has both or neither.
@@ -51,6 +51,7 @@ Failures after the push say so and point to RELEASING, since the release is publ
 - **A registry is not an upload here.** npm and RubyGems publish an artifact to a registry as part of the release. The Swift Package Index only lists repositories and discovers versions from their tags, so the equivalent step is a one-time request to list the package, plus a status report on later releases. Listing is a public issue on `SwiftPackageIndex/PackageList`, which an automated check turns into a pull request, so it is opt-in per package and never fails a release.
 
 - **The latest release is the highest semantic version tag**, not the newest tag or a version in a file, because tags are what Swift Package Manager resolves. Tags that are not exactly `MAJOR.MINOR.PATCH` after the prefix are ignored.
+- **Maintenance branches are listed by exact name.** `branches` in `spr.json` replaces the default of releasing only from the main release branch, and names are not patterns, so a new branch cannot release by matching one. On a listed branch other than the main one, the latest release is the highest version tag in the history of that branch, because a patch to 1.2 is not expected to be greater than 2.0, and the GitHub Release is created with `--latest=false`, so it does not replace the latest release. Everything is pushed to that branch, and the main branch is not touched.
 - **The changelog heading may name the version.** `## 1.3.0 (Next)` records the intended version as contributors work, and `## Next` leaves it to the release command. Both keep a `- Your contribution here.` placeholder, which is removed from the release and restored in the next section.
 - **References are regular expressions with one capture group**, not templates, so a podspec, a README snippet, and a Swift constant are handled the same way, and a pattern that matches nothing is an error instead of a silent skip.
 - **The next version is always a patch.** `spr` does not guess whether the next release is a feature, so a contributor who adds one renames the heading.

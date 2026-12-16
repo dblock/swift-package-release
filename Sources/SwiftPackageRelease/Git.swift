@@ -60,8 +60,9 @@ public struct Git: Sendable {
   /// The URL a remote is configured with, as written, before any `insteadOf` rewriting.
   public func remoteURL(_ remote: String) throws -> String { try run(["config", "--get", "remote.\(remote).url"]) }
 
-  public func tags() throws -> [String] {
-    try run(["tag", "--list"]).split(separator: "\n").map(String.init)
+  /// The tags of the repository, or only those reachable from a commit when one is given.
+  public func tags(mergedInto commit: String? = nil) throws -> [String] {
+    try run(["tag", "--list"] + (commit.map { ["--merged", $0] } ?? [])).split(separator: "\n").map(String.init)
   }
 
   public func localTagExists(_ tag: String) throws -> Bool {

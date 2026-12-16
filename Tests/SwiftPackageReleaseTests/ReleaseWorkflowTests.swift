@@ -328,6 +328,171 @@ import Testing
   }
 }
 
+@Suite struct MaintenanceBranchTests {
+  let date = "2026/12/15"
+
+  static let changelog = """
+    # Changelog
+
+    ## 1.2.1 (Next)
+
+    - Fixed a thing.
+    - Your contribution here.
+
+    ## 1.2.0 (2026/01/01)
+
+    - Old thing.
+
+    """
+
+  /// A repository whose `master` has moved on to 2.0.0, checked out on a pushed `1-2-stable` that continues 1.2.0.
+  private func repository(branches: String = #"["master", "1-2-stable"]"#) throws -> TestRepository {
+    let repository = try TestRepository(
+      files: ["X.podspec": "s.version = \"1.2.0\"\n"],
+      configuration: """
+        {
+          "versionReferences": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
+          "branches": \(branches)
+        }
+        """)
+    try repository.gitWork("branch", "--quiet", "1-2-stable")
+    try repository.write("feature.txt", "new")
+    try repository.commit("A feature for 2.0.0")
+    try repository.gitWork("tag", "2.0.0")
+    try repository.gitWork("push", "--quiet", "origin", "2.0.0")
+    try repository.gitWork("checkout", "--quiet", "1-2-stable")
+    try repository.write("CHANGELOG.md", Self.changelog)
+    try repository.gitWork("commit", "--quiet", "--all", "-m", "Fixed a thing")
+    try repository.gitWork("push", "--quiet", "--set-upstream", "origin", "1-2-stable")
+    return repository
+  }
+
+  @Test func releasesAPatchFromAListedBranch() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let host = FakeHost()
+    let capture = Capture()
+    let master = try repository.gitRemote("rev-parse", "master")
+    let plan = try repository.workflow(host: host, capture: capture).run(bump: nil, date: date, dryRun: false)
+
+    #expect(plan.branch == "1-2-stable")
+    #expect(plan.maintenance)
+    #expect(plan.latest == Version(major: 1, minor: 2, patch: 0))
+    #expect(plan.version == Version(major: 1, minor: 2, patch: 1))
+    #expect(plan.next == Version(major: 1, minor: 2, patch: 2))
+    #expect(capture.text.contains("Releasing 1.2.1 as tag 1.2.1 from 1-2-stable, after 1.2.0."))
+    #expect(capture.text.contains("Pushed 1-2-stable and 1.2.1 to origin."))
+
+    // The release, the tag, and the next version land on the maintenance branch.
+    #expect(
+      try repository.gitRemote("log", "--format=%s", "-3", "1-2-stable")
+        == "Preparing next development iteration, 1.2.2.\nRelease 1.2.1\nFixed a thing")
+    let releaseCommit = try repository.gitRemote("rev-parse", "1-2-stable~1")
+    #expect(try repository.gitRemote("rev-list", "-n", "1", "1.2.1") == releaseCommit)
+    #expect(try repository.gitRemote("show", "1.2.1:X.podspec") == "s.version = \"1.2.1\"")
+    #expect(try repository.gitRemote("show", "1-2-stable:X.podspec") == "s.version = \"1.2.2\"")
+    #expect(try repository.gitRemote("show", "1-2-stable:CHANGELOG.md").hasPrefix("# Changelog\n\n## 1.2.2 (Next)\n"))
+
+    // The main release branch is untouched.
+    #expect(try repository.gitRemote("rev-parse", "master") == master)
+    #expect(try repository.gitRemote("tag", "--list", "--merged", "master", "1.2.1").isEmpty)
+
+    // The patch does not replace the latest GitHub Release.
+    #expect(host.releases == [FakeHost.Release(tag: "1.2.1", title: "1.2.1", notes: "- Fixed a thing.", latest: false)])
+    #expect(try repository.git.isClean())
+  }
+
+  @Test func bumpsTheLatestVersionOfTheBranch() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let plan = try repository.workflow().plan(bump: .patch, date: date)
+    #expect(plan.latest == Version(major: 1, minor: 2, patch: 0))
+    #expect(plan.version == Version(major: 1, minor: 2, patch: 1))
+  }
+
+  @Test func requiresAVersionGreaterThanTheLatestOfTheBranch() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    #expect(throws: ReleaseError("Version 1.2.0 must be greater than the latest release, 1.2.0.")) {
+      try repository.workflow().plan(bump: .exact(Version(major: 1, minor: 2, patch: 0)), date: date)
+    }
+  }
+
+  @Test func rejectsAVersionReleasedFromAnotherBranch() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    #expect(throws: ReleaseError("The tag 2.0.0 already exists.")) {
+      try repository.workflow().plan(bump: .exact(Version(major: 2, minor: 0, patch: 0)), date: date)
+    }
+  }
+
+  @Test func requiresTheTipOfTheMaintenanceBranch() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    try repository.write("a.txt", "a")
+    try repository.commit("Unpushed", push: false)
+    #expect(throws: ReleaseError("The checkout is not at the tip of origin/1-2-stable. Push or pull first.")) {
+      try repository.workflow().plan(bump: nil, date: date)
+    }
+  }
+
+  @Test func rejectsABranchThatIsNotListed() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    try repository.gitWork("checkout", "--quiet", "-b", "1-1-stable")
+    try repository.gitWork("push", "--quiet", "--set-upstream", "origin", "1-1-stable")
+    let host = FakeHost()
+    #expect(throws: ReleaseError("Releases are made from master, 1-2-stable, but the checkout is on 1-1-stable.")) {
+      try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false)
+    }
+    #expect(host.releases.isEmpty)
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.2.1") == nil)
+  }
+
+  @Test func doesNotTreatNamesAsPatterns() throws {
+    let repository = try repository(branches: #"["master", "*-stable", "1-2"]"#)
+    defer { repository.remove() }
+    #expect(throws: ReleaseError("Releases are made from master, *-stable, 1-2, but the checkout is on 1-2-stable.")) {
+      try repository.workflow().plan(bump: nil, date: date)
+    }
+  }
+
+  @Test func theListReplacesTheMainBranch() throws {
+    let repository = try repository(branches: #"["1-2-stable"]"#)
+    defer { repository.remove() }
+    #expect(try repository.workflow().plan(bump: nil, date: date).maintenance)
+    try repository.gitWork("checkout", "--quiet", "master")
+    #expect(throws: ReleaseError("Releases are made from 1-2-stable, but the checkout is on master.")) {
+      try repository.workflow().plan(bump: nil, date: date)
+    }
+  }
+
+  @Test func releasesFromTheMainBranchAsBefore() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    try repository.gitWork("checkout", "--quiet", "master")
+    let host = FakeHost()
+    // The main branch still compares with every tag.
+    #expect(throws: ReleaseError("Version 1.3.0 must be greater than the latest release, 2.0.0.")) {
+      try repository.workflow(host: host).plan(bump: nil, date: date)
+    }
+    let plan = try repository.workflow(host: host).run(bump: .minor, date: date, dryRun: false)
+    #expect(plan.branch == "master")
+    #expect(!plan.maintenance)
+    #expect(plan.version == Version(major: 2, minor: 1, patch: 0))
+    #expect(host.releases == [FakeHost.Release(tag: "2.1.0", title: "2.1.0", notes: "- Added a thing.", latest: true)])
+  }
+
+  @Test func aConfiguredMainBranchIsNotAMaintenanceBranch() throws {
+    let repository = try TestRepository(configuration: #"{ "branch": "stable", "branches": ["stable", "master"] }"#)
+    defer { repository.remove() }
+    #expect(try repository.workflow().plan(bump: nil, date: date).maintenance)
+    try repository.gitWork("checkout", "--quiet", "-b", "stable")
+    try repository.gitWork("push", "--quiet", "--set-upstream", "origin", "stable")
+    #expect(try !repository.workflow().plan(bump: nil, date: date).maintenance)
+  }
+}
+
 @Suite struct PackageIndexReleaseTests {
   let date = "2026/12/15"
 

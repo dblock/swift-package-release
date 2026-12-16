@@ -27,7 +27,7 @@ git clone --quiet "$work/remote.git" "$work/package" 2>/dev/null
   git config commit.gpgsign false
   git config tag.gpgsign false
   printf '# Changelog\n\n## 1.0.0 (Next)\n\n- First release.\n- Your contribution here.\n' > CHANGELOG.md
-  printf '{ "destinations": [] }\n' > spr.json
+  printf '{ "destinations": [], "branches": ["master", "1-0-stable"] }\n' > spr.json
   git add --all
   git commit --quiet -m "Initial commit"
   git push --quiet origin HEAD:master
@@ -38,6 +38,36 @@ git clone --quiet "$work/remote.git" "$work/package" 2>/dev/null
   test "$("$binary" version)" = "1.0.0"
   git --git-dir="$work/remote.git" rev-parse --verify --quiet refs/tags/1.0.0 >/dev/null
   grep -q "## 1.0.1 (Next)" CHANGELOG.md
+
+  # A patch from a listed maintenance branch, after the main branch has moved on to 1.1.0.
+  add_entry() {
+    awk -v entry="$1" '/^- Your contribution here\.$/ && !done { print entry; done = 1 } { print }' CHANGELOG.md > CHANGELOG.md.new
+    mv CHANGELOG.md.new CHANGELOG.md
+    git commit --quiet --all -m "$1"
+  }
+  git branch --quiet 1-0-stable
+  add_entry "- Added a feature."
+  git push --quiet origin HEAD:master
+  "$binary" release minor --date 2026/12/16 | grep -q "Released 1.1.0."
+  main="$(git --git-dir="$work/remote.git" rev-parse refs/heads/master)"
+  git checkout --quiet 1-0-stable
+  add_entry "- Fixed a bug."
+  git push --quiet origin HEAD:1-0-stable
+  "$binary" release --date 2026/12/17 | grep -q "Released 1.0.1."
+  git --git-dir="$work/remote.git" rev-parse --verify --quiet refs/tags/1.0.1 >/dev/null
+  test "$(git --git-dir="$work/remote.git" log --format=%s -1 1-0-stable)" = "Preparing next development iteration, 1.0.2."
+  test "$(git --git-dir="$work/remote.git" rev-parse refs/heads/master)" = "$main"
+  grep -q "## 1.0.2 (Next)" CHANGELOG.md
+
+  # A branch that is not listed cannot release.
+  git checkout --quiet -b 0-9-stable
+  add_entry "- Fixed another bug."
+  git push --quiet origin HEAD:0-9-stable
+  if "$binary" release --dry-run 2> "$work/unlisted.txt"; then
+    echo "Expected a release from an unlisted branch to fail." >&2
+    exit 1
+  fi
+  grep -q "Releases are made from master, 1-0-stable, but the checkout is on 0-9-stable." "$work/unlisted.txt"
 )
 
 # A separate package that depends on this checkout by path and imports the library.

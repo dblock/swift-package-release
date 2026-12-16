@@ -18,6 +18,7 @@ import Testing
     #expect(configuration.tagPrefix == "")
     #expect(configuration.remote == "origin")
     #expect(configuration.branch == nil)
+    #expect(configuration.branches == nil)
     #expect(configuration.destinations == [.github])
     #expect(configuration.publishes(to: .github))
     #expect(!configuration.publishes(to: .swiftPackageIndex))
@@ -31,6 +32,7 @@ import Testing
         "tagPrefix": "v",
         "remote": "upstream",
         "branch": "main",
+        "branches": ["main", "1-2-stable"],
         "versionReferences": [{ "file": "X.podspec", "pattern": "version = \\"(.*)\\"" }],
         "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"(.*)\\"" }],
         "validate": [["swift", "test"]],
@@ -42,6 +44,7 @@ import Testing
     #expect(configuration.tagPrefix == "v")
     #expect(configuration.remote == "upstream")
     #expect(configuration.branch == "main")
+    #expect(configuration.branches == ["main", "1-2-stable"])
     #expect(configuration.versionReferences == [Configuration.Reference(file: "X.podspec", pattern: "version = \"(.*)\"")])
     #expect(configuration.releaseReferences == [Configuration.Reference(file: "README.md", pattern: "from: \"(.*)\"")])
     #expect(configuration.validate == [["swift", "test"]])
@@ -74,6 +77,12 @@ import Testing
   @Test func rejectsAnUnknownDestination() throws {
     #expect(throws: ReleaseError("Invalid spr.json: unknown destination \"npm\". Use github, swift-package-index.")) {
       try Configuration.load(from: directory(with: #"{ "destinations": ["github", "npm"] }"#))
+    }
+  }
+
+  @Test func rejectsAnEmptyBranchList() throws {
+    #expect(throws: ReleaseError("Invalid spr.json: branches lists no branch.")) {
+      try Configuration.load(from: directory(with: #"{ "branches": [] }"#))
     }
   }
 
