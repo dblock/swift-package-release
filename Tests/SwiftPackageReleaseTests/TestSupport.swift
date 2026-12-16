@@ -30,6 +30,7 @@ final class FakeHost: ReleaseHost, @unchecked Sendable {
     let tag: String
     let title: String
     let notes: String
+    var latest = true
   }
 
   private let lock = NSLock()
@@ -43,10 +44,10 @@ final class FakeHost: ReleaseHost, @unchecked Sendable {
     return storage
   }
 
-  func createRelease(tag: String, title: String, notes: String) throws {
+  func createRelease(tag: String, title: String, notes: String, latest: Bool) throws {
     if failToCreate { throw ReleaseError("Creating the release failed.") }
     lock.lock()
-    storage.append(Release(tag: tag, title: title, notes: notes))
+    storage.append(Release(tag: tag, title: title, notes: notes, latest: latest))
     lock.unlock()
   }
 

@@ -49,7 +49,26 @@ An empty list only tags. An unknown or repeated destination stops `spr` before i
 | `changelog`     | `CHANGELOG.md`            | The changelog path.                                                         |
 | `tagPrefix`     | empty                     | Prepended to the version to make the tag, such as `v`.                      |
 | `remote`        | `origin`                  | The remote that is pushed to and checked.                                   |
-| `branch`        | the remote's default      | The only branch a release may be made from.                                 |
+| `branch`        | the remote's default      | The main release branch.                                                    |
+| `branches`      | only `branch`             | The exact names of the branches a release may be made from.                 |
+
+## Maintenance Branches
+
+By default a release is made only from the main release branch. To release a patch to an older version, list the branches in `branches`.
+
+```json
+{ "branches": ["master", "1-2-stable"] }
+```
+
+- Names are exact, not patterns. A branch that is not listed cannot release.
+- The list replaces the default, so list the main release branch to keep releasing from it.
+- `spr` reads `spr.json` from the checkout, so the list must be in the file on the maintenance branch itself.
+
+A listed branch other than the main release branch is a maintenance branch. A release from it differs in three ways.
+
+- The release commit, the tag, and the next version are pushed to that branch. The main release branch is not touched.
+- The latest released version is the highest version tag in the history of the branch, not in the whole repository. So `1.2.4` can follow `1.2.3` on `1-2-stable` after `2.0.0` is out, and `patch` bumps `1.2.3`.
+- The GitHub Release is created with `--latest=false`, so the patch does not replace the latest release.
 
 ## Swift Package Index
 

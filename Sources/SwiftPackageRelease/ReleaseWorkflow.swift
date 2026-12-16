@@ -5,7 +5,9 @@ public typealias Reporter = @Sendable (String) -> Void
 /// Everything decided about a release before anything is changed.
 public struct ReleasePlan: Equatable, Sendable {
   public let branch: String
-  /// The highest version tag that exists, if any.
+  /// Whether the branch is a listed branch other than the main release branch, such as a patch branch of an older version.
+  public let maintenance: Bool
+  /// The highest version tag that exists, if any. On a maintenance branch, the highest one in the history of the checkout.
   public let latest: Version?
   public let version: Version
   public let next: Version
@@ -48,11 +50,13 @@ public struct ReleaseWorkflow: Sendable {
       throw ReleaseError("The checkout has uncommitted changes.")
     }
 
-    let branch = try configuration.branch ?? git.defaultBranch(remote: configuration.remote)
-    let current = try git.currentBranch()
-    guard current == branch else {
-      throw ReleaseError("Releases are made from \(branch), but the checkout is on \(current).")
+    let main = try configuration.branch ?? git.defaultBranch(remote: configuration.remote)
+    let allowed = configuration.branches ?? [main]
+    let branch = try git.currentBranch()
+    guard allowed.contains(branch) else {
+      throw ReleaseError("Releases are made from \(allowed.joined(separator: ", ")), but the checkout is on \(branch).")
     }
+    let maintenance = branch != main
     guard let tip = try git.remoteBranchTip(remote: configuration.remote, branch: branch) else {
       throw ReleaseError("\(configuration.remote) has no branch \(branch).")
     }
@@ -60,7 +64,8 @@ public struct ReleaseWorkflow: Sendable {
       throw ReleaseError("The checkout is not at the tip of \(configuration.remote)/\(branch). Push or pull first.")
     }
 
-    let latest = try latestVersion()
+    // A maintenance branch continues an older version, so only the tags in its own history count.
+    let latest = try latestVersion(mergedInto: maintenance ? "HEAD" : nil)
     let version = try chooseVersion(bump: bump, section: section, latest: latest)
     if let latest, version <= latest {
       throw ReleaseError("Version \(version) must be greater than the latest release, \(latest).")
@@ -77,7 +82,7 @@ public struct ReleaseWorkflow: Sendable {
     }
 
     return ReleasePlan(
-      branch: branch, latest: latest, version: version, next: version.bumped(.patch), tag: tag, date: date,
+      branch: branch, maintenance: maintenance, latest: latest, version: version, next: version.bumped(.patch), tag: tag, date: date,
       notes: Changelog.notes(for: section))
   }
 
@@ -128,7 +133,8 @@ public struct ReleaseWorkflow: Sendable {
       try git.pushAtomically(remote: configuration.remote, refspecs: ["HEAD:refs/heads/\(plan.branch)", "refs/tags/\(plan.tag)"])
       report("Pushed \(plan.branch) and \(plan.tag) to \(configuration.remote).")
       if configuration.publishes(to: .github), let host {
-        try host.createRelease(tag: plan.tag, title: plan.tag, notes: plan.notes)
+        // A patch to an older version must not replace the latest release.
+        try host.createRelease(tag: plan.tag, title: plan.tag, notes: plan.notes, latest: !plan.maintenance)
         report("Created the GitHub Release \(plan.tag).")
       }
       try startNextVersion(plan: plan, like: section)
@@ -210,9 +216,9 @@ public struct ReleaseWorkflow: Sendable {
       configuration.publishes(to: .github) ? "Verified the tag, the branch, and the GitHub Release." : "Verified the tag and the branch.")
   }
 
-  /// The highest version among the tags that carry the configured prefix.
-  public func latestVersion() throws -> Version? {
-    try git.tags().compactMap { name -> Version? in
+  /// The highest version among the tags that carry the configured prefix, or among those reachable from a commit when one is given.
+  public func latestVersion(mergedInto commit: String? = nil) throws -> Version? {
+    try git.tags(mergedInto: commit).compactMap { name -> Version? in
       guard name.hasPrefix(configuration.tagPrefix) else { return nil }
       return Version(String(name.dropFirst(configuration.tagPrefix.count)))
     }.max()

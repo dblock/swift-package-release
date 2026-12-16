@@ -29,8 +29,10 @@ public struct Configuration: Equatable, Sendable {
   public var tagPrefix = ""
   /// The remote that receives the release.
   public var remote = "origin"
-  /// The branch that releases are made from. Defaults to the remote's default branch.
+  /// The main release branch. Defaults to the remote's default branch.
   public var branch: String?
+  /// The exact names of the branches a release may be made from. Defaults to only the main release branch.
+  public var branches: [String]?
   /// Files whose version follows the package: updated to the release in the release commit and to the next version afterwards.
   public var versionReferences: [Reference] = []
   /// Files that pin the released version, such as installation snippets, updated in the release commit only.
@@ -78,7 +80,7 @@ extension Configuration: Decodable {
   }
 
   private static let knownKeys: Set<String> = [
-    "changelog", "tagPrefix", "remote", "branch", "versionReferences", "releaseReferences", "validate", "destinations",
+    "changelog", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate", "destinations",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -93,6 +95,10 @@ extension Configuration: Decodable {
     tagPrefix = try container.decodeIfPresent(String.self, forKey: key("tagPrefix")) ?? tagPrefix
     remote = try container.decodeIfPresent(String.self, forKey: key("remote")) ?? remote
     branch = try container.decodeIfPresent(String.self, forKey: key("branch"))
+    branches = try container.decodeIfPresent([String].self, forKey: key("branches"))
+    if let branches, branches.isEmpty {
+      throw ReleaseError("Invalid \(Configuration.fileName): branches lists no branch.")
+    }
     versionReferences = try container.decodeIfPresent([Reference].self, forKey: key("versionReferences")) ?? []
     releaseReferences = try container.decodeIfPresent([Reference].self, forKey: key("releaseReferences")) ?? []
     validate = try container.decodeIfPresent([[String]].self, forKey: key("validate")) ?? []

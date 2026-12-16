@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.1 (Next)
+## 0.2.0 (Next)
 
+- [#9](https://github.com/dblock/swift-package-release/pull/9): Added the `branches` option, to release patches from maintenance branches - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/15)

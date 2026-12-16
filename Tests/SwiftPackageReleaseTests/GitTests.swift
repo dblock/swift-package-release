@@ -57,6 +57,17 @@ import Testing
     #expect(try repository.git.remoteTag(remote: "origin", tag: "3.0.0") == nil)
   }
 
+  @Test func readsTheTagsInTheHistoryOfACommit() throws {
+    let repository = try TestRepository(tags: ["1.0.0"])
+    defer { repository.remove() }
+    try repository.gitWork("branch", "--quiet", "1-0-stable")
+    try repository.write("a.txt", "a")
+    try repository.commit("Add a")
+    try repository.gitWork("tag", "2.0.0")
+    #expect(try repository.git.tags(mergedInto: "1-0-stable") == ["1.0.0"])
+    #expect(try Set(repository.git.tags(mergedInto: "HEAD")) == ["1.0.0", "2.0.0"])
+  }
+
   @Test func dereferencesAnnotatedTags() throws {
     let repository = try TestRepository(tags: [])
     defer { repository.remove() }
