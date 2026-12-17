@@ -19,6 +19,7 @@ Swift Package Manager resolves versions from Git tags and has no registry, so th
 - No third-party dependencies, only Foundation, Git, and the GitHub CLI. The command line is small enough not to need an argument parser.
 - Git and `gh` run through one injectable command runner, so tests substitute a failing or recording runner and everything else runs real Git against a local bare remote.
 - A release is a tag plus a list of `destinations`, `github` and `swift-package-index`, instead of one boolean per service, so a new place to publish is one more name. The GitHub Release goes through a `ReleaseHost` protocol, and the index through a `PackageIndex` protocol, so tests and other hosts can replace them.
+- Notes that do not come from the changelog go through a `ReleaseNotesProvider` protocol, which is told the version, the new tag, the source commit, and the previous tag. The workflow does not know that GitHub writes them, so another generator, such as a command that writes notes with AI, can be one more provider.
 
 ## Benchmarks
 
@@ -34,13 +35,13 @@ swift scripts/generate-logo.swift > assets/logo.svg
 
 ## Release Sequence
 
-1. **Plan.** Without side effects, check that the changelog has entries, the checkout is clean, it is on a release branch at the tip of the remote, the tag is free locally and remotely, the version is greater than the latest release, and every reference pattern matches. A dry run stops here.
+1. **Plan.** Without side effects, check that the changelog has entries, the checkout is clean, it is on a release branch at the tip of the remote, the tag is free locally and remotely, the version is greater than the latest release, and every reference pattern matches. With `github-release-notes`, there is no changelog to check, and once every other check has passed, the notes are generated, which creates nothing on GitHub. A dry run stops here.
 2. **Prepare.** Date the changelog section, set the references, and run the `validate` commands. If anything fails, restore the files, since nothing has been committed.
-3. **Commit and tag.** Commit only the files `spr` changed as "Release X.Y.Z", and tag that commit.
+3. **Commit and tag.** Commit only the files `spr` changed as "Release X.Y.Z", and tag that commit. When nothing changed, which happens with generated notes and no references, tag the checked out commit.
 4. **Push.** Push the branch and the tag in one atomic push, so the remote has both or neither.
-5. **Announce.** Create the GitHub Release with the changelog entries as its notes. The tag is already on the remote, so `gh release create --verify-tag` never creates one.
-6. **Start the next version.** Add a new unreleased section, set the version references to the next patch version, commit, and push.
-7. **Verify.** Check that the remote tag points at the release commit, the remote branch is at the next development commit, and the GitHub Release exists.
+5. **Announce.** Create the GitHub Release with the changelog entries, or the generated notes, as its notes. The tag is already on the remote, so `gh release create --verify-tag` never creates one.
+6. **Start the next version.** Add a new unreleased section, set the version references to the next patch version, commit, and push. Skip this when there is neither a changelog nor a version reference.
+7. **Verify.** Check that the remote tag points at the release commit, the remote branch is at the last commit the release pushed, and the GitHub Release exists.
 
 8. **Package index.** When the `swift-package-index` destination is listed, check the Swift Package Index and ask it to list the package if it does not. This runs last, since the release is already public, and its problems are warnings.
 
@@ -55,4 +56,5 @@ Failures after the push say so and point to RELEASING, since the release is publ
 - **The changelog heading may name the version.** `## 1.3.0 (Next)` records the intended version as contributors work, and `## Next` leaves it to the release command. Both keep a `- Your contribution here.` placeholder, which is removed from the release and restored in the next section.
 - **References are regular expressions with one capture group**, not templates, so a podspec, a README snippet, and a Swift constant are handled the same way, and a pattern that matches nothing is an error instead of a silent skip.
 - **The next version is always a patch.** `spr` does not guess whether the next release is a feature, so a contributor who adds one renames the heading.
+- **Generated notes are asked for once.** With `github-release-notes`, GitHub's generate-notes API is called once per release, from the plan, with the source commit as the target and the highest release tag in its history as the previous tag. The plan keeps the text, and the GitHub Release uses exactly that text, so pull requests merged or tags pushed during a long validation cannot change the notes. `spr` has no saved state between runs, so the text is printed before the release edits, for finishing a release that stopped after the push. The format is a value of `changelogFormat` instead of a separate switch, because it is where the notes come from, and it is not combined with a changelog file, so the changelog stays the single record when there is one.
 - **Dates are written `YYYY/MM/DD`** in the local time zone of the machine that runs the release.

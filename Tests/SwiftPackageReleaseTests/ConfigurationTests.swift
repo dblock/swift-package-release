@@ -23,6 +23,7 @@ import Testing
     #expect(configuration.publishes(to: .github))
     #expect(!configuration.publishes(to: .swiftPackageIndex))
     #expect(configuration.validate.isEmpty)
+    #expect(configuration.changelogFormat == .intridea)
   }
 
   @Test func readsEveryKey() throws {
@@ -77,6 +78,36 @@ import Testing
   @Test func rejectsAnUnknownDestination() throws {
     #expect(throws: ReleaseError("Invalid spr.json: unknown destination \"npm\". Use github, swift-package-index.")) {
       try Configuration.load(from: directory(with: #"{ "destinations": ["github", "npm"] }"#))
+    }
+  }
+
+  @Test(arguments: [("intridea", Configuration.ChangelogFormat.intridea), ("github-release-notes", .githubReleaseNotes)])
+  func readsTheChangelogFormat(_ name: String, _ expected: Configuration.ChangelogFormat) throws {
+    let configuration = try Configuration.load(from: directory(with: #"{ "changelogFormat": "\#(name)" }"#))
+    #expect(configuration.changelogFormat == expected)
+    #expect(configuration.changelog == "CHANGELOG.md")
+  }
+
+  @Test func rejectsAnUnknownChangelogFormat() throws {
+    #expect(throws: ReleaseError("Invalid spr.json: unknown changelogFormat \"keep-a-changelog\". Use intridea, github-release-notes.")) {
+      try Configuration.load(from: directory(with: #"{ "changelogFormat": "keep-a-changelog" }"#))
+    }
+  }
+
+  @Test func rejectsAChangelogPathWithGitHubReleaseNotes() throws {
+    #expect(
+      throws: ReleaseError(
+        "Invalid spr.json: the github-release-notes changelogFormat reads no changelog, so remove \"changelog\".")
+    ) {
+      try Configuration.load(from: directory(with: #"{ "changelogFormat": "github-release-notes", "changelog": "CHANGELOG.md" }"#))
+    }
+  }
+
+  @Test(arguments: [#"[]"#, #"["swift-package-index"]"#])
+  func rejectsGitHubReleaseNotesWithoutAGitHubRelease(_ destinations: String) throws {
+    #expect(throws: ReleaseError("Invalid spr.json: the github-release-notes changelogFormat needs the github destination.")) {
+      try Configuration.load(
+        from: directory(with: #"{ "changelogFormat": "github-release-notes", "destinations": \#(destinations) }"#))
     }
   }
 

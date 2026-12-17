@@ -21,10 +21,20 @@ public struct Configuration: Equatable, Sendable {
     case swiftPackageIndex = "swift-package-index"
   }
 
+  /// Where the notes of a release come from.
+  public enum ChangelogFormat: String, CaseIterable, Sendable {
+    /// A changelog file with a `## Next` or `## <version> (Next)` section, which is dated in the release.
+    case intridea
+    /// GitHub's generated notes, which list merged pull requests. No changelog file is read or written.
+    case githubReleaseNotes = "github-release-notes"
+  }
+
   public static let fileName = "spr.json"
 
   /// The changelog, relative to the root.
   public var changelog = "CHANGELOG.md"
+  /// Where the notes of a release come from.
+  public var changelogFormat = ChangelogFormat.intridea
   /// A prefix for tag names, such as `v`. Empty by default, which is what Swift Package Manager examples use.
   public var tagPrefix = ""
   /// The remote that receives the release.
@@ -80,7 +90,8 @@ extension Configuration: Decodable {
   }
 
   private static let knownKeys: Set<String> = [
-    "changelog", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate", "destinations",
+    "changelog", "changelogFormat", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate",
+    "destinations",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -92,6 +103,13 @@ extension Configuration: Decodable {
     }
     func key(_ name: String) -> AnyKey { AnyKey(stringValue: name)! }
     changelog = try container.decodeIfPresent(String.self, forKey: key("changelog")) ?? changelog
+    if let name = try container.decodeIfPresent(String.self, forKey: key("changelogFormat")) {
+      guard let format = ChangelogFormat(rawValue: name) else {
+        let known = ChangelogFormat.allCases.map(\.rawValue).joined(separator: ", ")
+        throw ReleaseError("Invalid \(Configuration.fileName): unknown changelogFormat \"\(name)\". Use \(known).")
+      }
+      changelogFormat = format
+    }
     tagPrefix = try container.decodeIfPresent(String.self, forKey: key("tagPrefix")) ?? tagPrefix
     remote = try container.decodeIfPresent(String.self, forKey: key("remote")) ?? remote
     branch = try container.decodeIfPresent(String.self, forKey: key("branch"))
@@ -115,6 +133,16 @@ extension Configuration: Decodable {
         destinations.append(destination)
       }
       self.destinations = destinations
+    }
+    if changelogFormat == .githubReleaseNotes {
+      // The format never reads a changelog file, so a path for one would be silently ignored.
+      if container.contains(key("changelog")) {
+        throw ReleaseError(
+          "Invalid \(Configuration.fileName): the github-release-notes changelogFormat reads no changelog, so remove \"changelog\".")
+      }
+      guard publishes(to: .github) else {
+        throw ReleaseError("Invalid \(Configuration.fileName): the github-release-notes changelogFormat needs the github destination.")
+      }
     }
   }
 }

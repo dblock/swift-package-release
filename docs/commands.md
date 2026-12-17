@@ -4,13 +4,13 @@
 
 `spr release [major|minor|patch|X.Y.Z] [--dry-run] [--date YYYY/MM/DD] [--directory PATH]`
 
-Without a version argument, the release is the version in the changelog heading, such as `## 1.3.0 (Next)`. With a plain `## Next` heading, give an argument. `major`, `minor`, and `patch` bump the latest released version, and `X.Y.Z` is exact. An argument overrides the heading.
+Without a version argument, the release is the version in the changelog heading, such as `## 1.3.0 (Next)`. With a plain `## Next` heading, or with [GitHub Release Notes](changelog.md#github-release-notes) instead of a changelog, give an argument. `major`, `minor`, and `patch` bump the latest released version, and `X.Y.Z` is exact. An argument overrides the heading.
 
 The latest released version is the highest `MAJOR.MINOR.PATCH` tag, after the `tagPrefix`. Tags that do not look like that are ignored. On a [maintenance branch](configuration.md#maintenance-branches), only the tags in the history of that branch count. The first release of a package with no tags needs an exact version.
 
 `spr release` stops before it changes anything unless all of these hold.
 
-- The changelog has an unreleased section with at least one entry besides the placeholder.
+- The changelog has an unreleased section with at least one entry besides the placeholder. With GitHub Release Notes, GitHub generates notes with at least one entry instead, which `spr` asks for after the other checks.
 - The checkout has no uncommitted or untracked files.
 - It is on the release branch, which is the remote's default branch unless `branch` says otherwise, or on a branch listed in `branches`, and at the tip of that branch on the remote.
 - The new version is greater than the latest released version, and its tag does not exist locally or on the remote.
