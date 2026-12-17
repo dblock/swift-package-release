@@ -4,6 +4,8 @@
 let orange = "#f05138"
 let light = "#ff8a3d"
 let pale = "#ffb27a"
+// Leaves a margin around the artwork, so it fills about as much of the canvas as the sibling projects' logos.
+let scale = 0.78
 
 print(
   """
@@ -15,9 +17,11 @@ print(
         <stop offset="1" stop-color="\(orange)"/>
       </linearGradient>
     </defs>
-    <path d="M128 12 L190 88 H159 V140 H97 V88 H66 Z" fill="\(orange)"/>
-    <rect x="40" y="152" width="176" height="76" rx="12" fill="url(#box)"/>
-    <path d="M40 182 H216" stroke="#fff" stroke-width="8"/>
-    <path d="M72 244 H184" stroke="\(pale)" stroke-width="8" stroke-linecap="round"/>
+    <g transform="translate(128 128) scale(\(scale)) translate(-128 -130)">
+      <path d="M128 12 L190 88 H159 V140 H97 V88 H66 Z" fill="\(orange)"/>
+      <rect x="40" y="152" width="176" height="76" rx="12" fill="url(#box)"/>
+      <path d="M40 182 H216" stroke="#fff" stroke-width="8"/>
+      <path d="M72 244 H184" stroke="\(pale)" stroke-width="8" stroke-linecap="round"/>
+    </g>
   </svg>
   """)
