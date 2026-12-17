@@ -1,4 +1,4 @@
-<img src="assets/logo.svg" alt="A parcel with an arrow lifting off, the swift-package-release logo" width="107">
+<img src="assets/logo.svg" alt="A parcel with an arrow lifting off, the swift-package-release logo" width="160">
 
 # swift-package-release
 

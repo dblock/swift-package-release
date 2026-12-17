@@ -6,8 +6,10 @@
       <stop offset="1" stop-color="#f05138"/>
     </linearGradient>
   </defs>
-  <path d="M128 12 L190 88 H159 V140 H97 V88 H66 Z" fill="#f05138"/>
-  <rect x="40" y="152" width="176" height="76" rx="12" fill="url(#box)"/>
-  <path d="M40 182 H216" stroke="#fff" stroke-width="8"/>
-  <path d="M72 244 H184" stroke="#ffb27a" stroke-width="8" stroke-linecap="round"/>
+  <g transform="translate(128 128) scale(0.78) translate(-128 -130)">
+    <path d="M128 12 L190 88 H159 V140 H97 V88 H66 Z" fill="#f05138"/>
+    <rect x="40" y="152" width="176" height="76" rx="12" fill="url(#box)"/>
+    <path d="M40 182 H216" stroke="#fff" stroke-width="8"/>
+    <path d="M72 244 H184" stroke="#ffb27a" stroke-width="8" stroke-linecap="round"/>
+  </g>
 </svg>
