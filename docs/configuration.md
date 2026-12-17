@@ -35,22 +35,23 @@ A release is always a Git tag, pushed with the release commit. `destinations` li
 { "destinations": ["github", "swift-package-index"] }
 ```
 
-| Destination           | What it does                                                                                              |
-| --------------------- | --------------------------------------------------------------------------------------------------------- |
-| `github`              | Creates a GitHub Release with the changelog entries as its notes, using the `gh` CLI.                     |
-| `swift-package-index` | Makes sure the package is on the [Swift Package Index](#swift-package-index), and asks it to list it if not. |
+| Destination           | What it does                                                                                                   |
+| --------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `github`              | Creates a GitHub Release with the changelog entries, or the generated notes, as its notes, using the `gh` CLI. |
+| `swift-package-index` | Makes sure the package is on the [Swift Package Index](#swift-package-index), and asks it to list it if not.   |
 
 An empty list only tags. An unknown or repeated destination stops `spr` before it does anything.
 
 ## Other Options
 
-| Key             | Default                   | Meaning                                                                     |
-| --------------- | ------------------------- | --------------------------------------------------------------------------- |
-| `changelog`     | `CHANGELOG.md`            | The changelog path.                                                         |
-| `tagPrefix`     | empty                     | Prepended to the version to make the tag, such as `v`.                      |
-| `remote`        | `origin`                  | The remote that is pushed to and checked.                                   |
-| `branch`        | the remote's default      | The main release branch.                                                    |
-| `branches`      | only `branch`             | The exact names of the branches a release may be made from.                 |
+| Key               | Default              | Meaning                                                                                                                                    |
+| ----------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `changelog`       | `CHANGELOG.md`       | The changelog path.                                                                                                                        |
+| `changelogFormat` | `intridea`           | Where release notes come from: the changelog, or `github-release-notes` for [GitHub's generated notes](changelog.md#github-release-notes). |
+| `tagPrefix`       | empty                | Prepended to the version to make the tag, such as `v`.                                                                                     |
+| `remote`          | `origin`             | The remote that is pushed to and checked.                                                                                                  |
+| `branch`          | the remote's default | The main release branch.                                                                                                                   |
+| `branches`        | only `branch`        | The exact names of the branches a release may be made from.                                                                                |
 
 ## Maintenance Branches
 

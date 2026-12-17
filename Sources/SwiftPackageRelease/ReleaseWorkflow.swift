@@ -23,17 +23,20 @@ public struct ReleaseWorkflow: Sendable {
   public let runner: CommandRunner
   public let host: ReleaseHost?
   public let index: PackageIndex?
+  /// Writes the notes when the changelog format is not a file, such as `github-release-notes`.
+  public let releaseNotes: ReleaseNotesProvider?
   public let report: Reporter
 
   public init(
     root: URL, configuration: Configuration, runner: CommandRunner, host: ReleaseHost?, index: PackageIndex? = nil,
-    report: @escaping Reporter = { _ in }
+    releaseNotes: ReleaseNotesProvider? = nil, report: @escaping Reporter = { _ in }
   ) {
     self.root = root
     self.configuration = configuration
     self.runner = runner
     self.host = host
     self.index = index
+    self.releaseNotes = releaseNotes
     self.report = report
   }
 
@@ -41,9 +44,8 @@ public struct ReleaseWorkflow: Sendable {
 
   /// Checks the checkout and decides the release without changing anything.
   public func plan(bump: Bump?, date: String) throws -> ReleasePlan {
-    let changelog = try readChangelog()
-    let section = try changelog.nextSection()
-    guard !section.entries.isEmpty else {
+    let section = try nextSection()
+    if let section, section.entries.isEmpty {
       throw ReleaseError("The next section of \(configuration.changelog) has no entries.")
     }
     guard try git.isClean() else {
@@ -81,9 +83,25 @@ public struct ReleaseWorkflow: Sendable {
       throw ReleaseError("The github destination is configured but there is no host to create the release.")
     }
 
+    let notes: String
+    if let section {
+      notes = Changelog.notes(for: section)
+    } else {
+      // Asked once, after every check passed, so that the release and its recovery use exactly this text.
+      guard let releaseNotes else {
+        throw ReleaseError(
+          "The \(configuration.changelogFormat.rawValue) changelog format is configured but there is nothing to generate the notes.")
+      }
+      let previous = try (maintenance ? latest : latestVersion(mergedInto: "HEAD")).map { configuration.tagPrefix + $0.description }
+      notes = try releaseNotes.notes(for: ReleaseNotesRequest(version: version, tag: tag, commit: tip, previousTag: previous))
+      guard !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        throw ReleaseError("The generated release notes for \(tag) are empty.")
+      }
+    }
+
     return ReleasePlan(
       branch: branch, maintenance: maintenance, latest: latest, version: version, next: version.bumped(.patch), tag: tag, date: date,
-      notes: Changelog.notes(for: section))
+      notes: notes)
   }
 
   /// Plans the release and, unless this is a dry run, performs it.
@@ -100,18 +118,24 @@ public struct ReleaseWorkflow: Sendable {
       return plan
     }
 
-    let changelog = try readChangelog()
-    let section = try changelog.nextSection()
+    let section = try nextSection()
+    if section == nil {
+      // Printed before anything changes, so a release that stops later can be finished with the same notes.
+      report("Generated the release notes:")
+      report(plan.notes)
+    }
     let referenceFiles = Set((configuration.versionReferences + configuration.releaseReferences).map(\.file))
-    let changed = [configuration.changelog] + referenceFiles.sorted()
+    let changed = (section == nil ? [] : [configuration.changelog]) + referenceFiles.sorted()
 
     // Prepare the release commit.
     do {
-      try write(changelog.releasing(section, version: plan.version, date: plan.date).text, to: configuration.changelog)
+      if let section {
+        try write(readChangelog().releasing(section, version: plan.version, date: plan.date).text, to: configuration.changelog)
+      }
       for reference in configuration.versionReferences + configuration.releaseReferences {
         try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
       }
-      report("Updated \(changed.joined(separator: ", ")).")
+      if !changed.isEmpty { report("Updated \(changed.joined(separator: ", ")).") }
       for command in configuration.validate {
         guard let executable = command.first else { throw ReleaseError("A validate command in \(Configuration.fileName) is empty.") }
         report("Running \(command.joined(separator: " ")).")
@@ -123,10 +147,13 @@ public struct ReleaseWorkflow: Sendable {
       throw error
     }
 
-    try git.commit(paths: changed, message: "Release \(plan.version)")
+    // Without a changelog or references, nothing changes, so the checked out commit is the release.
+    if !changed.isEmpty { try git.commit(paths: changed, message: "Release \(plan.version)") }
     let releaseCommit = try git.head()
     try git.tag(plan.tag)
-    report("Committed \(releaseCommit.prefix(7)) and tagged \(plan.tag).")
+    report(
+      changed.isEmpty ? "Tagged \(releaseCommit.prefix(7)) as \(plan.tag)." : "Committed \(releaseCommit.prefix(7)) and tagged \(plan.tag)."
+    )
 
     // From here on the release is public, so failures say what already happened.
     do {
@@ -190,13 +217,16 @@ public struct ReleaseWorkflow: Sendable {
     }
   }
 
-  private func startNextVersion(plan: ReleasePlan, like section: Changelog.Section) throws {
-    let changelog = try readChangelog().addingNextSection(like: section, version: plan.next)
-    try write(changelog.text, to: configuration.changelog)
+  private func startNextVersion(plan: ReleasePlan, like section: Changelog.Section?) throws {
+    if let section {
+      try write(readChangelog().addingNextSection(like: section, version: plan.next).text, to: configuration.changelog)
+    }
     for reference in configuration.versionReferences {
       try write(References.updated(try read(reference.file), for: reference, version: plan.next), to: reference.file)
     }
-    let paths = [configuration.changelog] + Set(configuration.versionReferences.map(\.file)).sorted()
+    let paths = (section == nil ? [] : [configuration.changelog]) + Set(configuration.versionReferences.map(\.file)).sorted()
+    // With no file that carries the version, the next version exists only as the next tag.
+    guard !paths.isEmpty else { return }
     try git.commit(paths: paths, message: "Preparing next development iteration, \(plan.next).")
     try git.run(["push", "--quiet", configuration.remote, "HEAD:refs/heads/\(plan.branch)"])
     report("Started \(plan.next).")
@@ -207,7 +237,7 @@ public struct ReleaseWorkflow: Sendable {
       throw ReleaseError("The tag \(plan.tag) on \(configuration.remote) does not point at the release commit.")
     }
     guard try git.remoteBranchTip(remote: configuration.remote, branch: plan.branch) == git.head() else {
-      throw ReleaseError("\(configuration.remote)/\(plan.branch) does not point at the next development commit.")
+      throw ReleaseError("\(configuration.remote)/\(plan.branch) does not point at the last commit of the release.")
     }
     if configuration.publishes(to: .github), let host, try !host.releaseExists(tag: plan.tag) {
       throw ReleaseError("The GitHub Release \(plan.tag) does not exist.")
@@ -224,7 +254,7 @@ public struct ReleaseWorkflow: Sendable {
     }.max()
   }
 
-  private func chooseVersion(bump: Bump?, section: Changelog.Section, latest: Version?) throws -> Version {
+  private func chooseVersion(bump: Bump?, section: Changelog.Section?, latest: Version?) throws -> Version {
     switch bump {
     case .exact(let version)?:
       return version
@@ -234,10 +264,23 @@ public struct ReleaseWorkflow: Sendable {
       }
       return latest.bumped(bump)
     case nil:
+      guard let section else {
+        throw ReleaseError(
+          "Give major, minor, patch, or a version, since the \(configuration.changelogFormat.rawValue) changelog format has no changelog heading."
+        )
+      }
       guard let version = section.version else {
         throw ReleaseError("Give major, minor, patch, or a version, since the changelog heading does not name one.")
       }
       return version
+    }
+  }
+
+  /// The unreleased section of the changelog, or nil when the notes do not come from a changelog file.
+  private func nextSection() throws -> Changelog.Section? {
+    switch configuration.changelogFormat {
+    case .intridea: return try readChangelog().nextSection()
+    case .githubReleaseNotes: return nil
     }
   }
 

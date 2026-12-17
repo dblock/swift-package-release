@@ -56,10 +56,12 @@ From a clean checkout of your default branch, at the tip of its remote, with a `
 
 The changelog now has a dated `## 1.3.0` section and an empty `## 1.3.1 (Next)` one, `1.3.0` is tagged and pushed, and a GitHub Release lists the entries.
 
+To publish GitHub's generated release notes, which list the merged pull requests, instead of keeping a changelog, set `"changelogFormat": "github-release-notes"` in `spr.json` and give the version, as in `spr release minor`. See [GitHub Release Notes](docs/changelog.md#github-release-notes).
+
 ## Documentation
 
 - [Commands](docs/commands.md) covers `spr release`, `spr version`, `spr index`, the version argument, and the checks that stop a release.
-- [Changelog](docs/changelog.md) covers the two heading styles and what `spr` rewrites.
+- [Changelog](docs/changelog.md) covers the two heading styles, what `spr` rewrites, and GitHub's generated release notes.
 - [Configuration](docs/configuration.md) covers `spr.json`: version references, validation commands, maintenance branches, the Swift Package Index step, and the other options.
 - [RELEASING](RELEASING.md) covers releasing from GitHub Actions, and recovering a release that stopped part way.
 

@@ -634,3 +634,274 @@ import Testing
     #expect(capture.text.contains("After the release, the package would be checked on the Swift Package Index"))
   }
 }
+
+/// A release notes generator that records what it was asked, and can be told to fail or to say nothing.
+final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: [ReleaseNotesRequest] = []
+  var text = "## What's Changed\n* Added a thing by @dev in https://github.com/example/example/pull/2"
+  var failure: ReleaseError?
+
+  var requests: [ReleaseNotesRequest] {
+    lock.lock()
+    defer { lock.unlock() }
+    return storage
+  }
+
+  func notes(for request: ReleaseNotesRequest) throws -> String {
+    lock.lock()
+    storage.append(request)
+    lock.unlock()
+    if let failure { throw failure }
+    return text
+  }
+}
+
+@Suite struct GitHubReleaseNotesTests {
+  let date = "2026/12/15"
+
+  static let configuration = """
+    {
+      "changelogFormat": "github-release-notes",
+      "versionReferences": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
+      "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }]
+    }
+    """
+
+  private func repository(configuration: String = GitHubReleaseNotesTests.configuration, tags: [String] = ["1.2.0"]) throws
+    -> TestRepository
+  {
+    try TestRepository(files: ReleaseWorkflowTests.files, configuration: configuration, tags: tags)
+  }
+
+  private func workflow(_ repository: TestRepository, notes: FakeNotes?, host: FakeHost = FakeHost(), capture: Capture = Capture()) throws
+    -> ReleaseWorkflow
+  {
+    ReleaseWorkflow(
+      root: repository.work, configuration: try Configuration.load(from: repository.work), runner: ProcessRunner(), host: host,
+      releaseNotes: notes, report: capture.reporter)
+  }
+
+  @Test func releasesWithGeneratedNotesAndNoChangelog() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let source = try repository.git.head()
+    let changelog = try repository.read("CHANGELOG.md")
+    let notes = FakeNotes()
+    let host = FakeHost()
+    let capture = Capture()
+    let plan = try workflow(repository, notes: notes, host: host, capture: capture).run(bump: .minor, date: date, dryRun: false)
+
+    #expect(plan.version == Version(major: 1, minor: 3, patch: 0))
+    #expect(plan.notes == notes.text)
+    // Asked once, for the new tag, from the commit that was checked out, after the previous release.
+    #expect(
+      notes.requests == [
+        ReleaseNotesRequest(version: Version(major: 1, minor: 3, patch: 0), tag: "1.3.0", commit: source, previousTag: "1.2.0")
+      ])
+    // The GitHub Release has exactly the generated text, which the log shows too, for recovery.
+    #expect(host.releases == [FakeHost.Release(tag: "1.3.0", title: "1.3.0", notes: notes.text)])
+    #expect(capture.lines.contains(notes.text))
+
+    // The release commit changes only the references, and the changelog is never touched.
+    #expect(
+      try repository.gitRemote("log", "--format=%s", "-3", "master")
+        == "Preparing next development iteration, 1.3.1.\nRelease 1.3.0\nInitial commit")
+    #expect(try repository.gitRemote("diff", "--name-only", "\(source)", "1.3.0") == "README.md\nX.podspec")
+    #expect(try repository.gitRemote("diff", "--name-only", "1.3.0", "master") == "X.podspec")
+    #expect(try repository.read("CHANGELOG.md") == changelog)
+    #expect(try repository.read("X.podspec") == "s.version = \"1.3.1\"\n")
+    #expect(capture.text.contains("Updated README.md, X.podspec."))
+    #expect(try repository.git.isClean())
+  }
+
+  @Test func tagsTheCheckedOutCommitWhenNothingChanges() throws {
+    let repository = try repository(configuration: #"{ "changelogFormat": "github-release-notes" }"#)
+    defer { repository.remove() }
+    let source = try repository.git.head()
+    let notes = FakeNotes()
+    let host = FakeHost()
+    let capture = Capture()
+    try workflow(repository, notes: notes, host: host, capture: capture).run(bump: .patch, date: date, dryRun: false)
+    #expect(try repository.gitRemote("rev-parse", "master") == source)
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.2.1") == source)
+    #expect(host.releases.map(\.notes) == [notes.text])
+    #expect(notes.requests.count == 1)
+    #expect(capture.text.contains("Tagged \(source.prefix(7)) as 1.2.1."))
+    #expect(!capture.text.contains("Started"))
+    #expect(capture.text.contains("Released 1.2.1."))
+  }
+
+  @Test func endsWithTheReleaseCommitWithoutVersionReferences() throws {
+    let repository = try repository(
+      configuration: """
+        {
+          "changelogFormat": "github-release-notes",
+          "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }]
+        }
+        """)
+    defer { repository.remove() }
+    let capture = Capture()
+    try workflow(repository, notes: FakeNotes(), capture: capture).run(bump: .minor, date: date, dryRun: false)
+    #expect(try repository.gitRemote("log", "--format=%s", "-2", "master") == "Release 1.3.0\nInitial commit")
+    #expect(try repository.gitRemote("rev-parse", "master") == repository.git.remoteTag(remote: "origin", tag: "1.3.0"))
+    #expect(try repository.gitRemote("show", "1.3.0:README.md").contains("from: \"1.3.0\""))
+    #expect(!capture.text.contains("Started"))
+    #expect(capture.text.contains("Verified the tag, the branch, and the GitHub Release."))
+  }
+
+  @Test func releasesAPatchFromAMaintenanceBranch() throws {
+    let repository = try repository(
+      configuration: #"{ "changelogFormat": "github-release-notes", "branches": ["master", "1-2-stable"] }"#)
+    defer { repository.remove() }
+    try repository.gitWork("branch", "--quiet", "1-2-stable")
+    try repository.write("feature.txt", "new")
+    try repository.commit("A feature for 2.0.0")
+    try repository.gitWork("tag", "2.0.0")
+    try repository.gitWork("push", "--quiet", "origin", "2.0.0")
+    try repository.gitWork("checkout", "--quiet", "1-2-stable")
+    try repository.write("fix.txt", "fixed")
+    try repository.gitWork("add", "fix.txt")
+    try repository.gitWork("commit", "--quiet", "-m", "Fixed a thing")
+    try repository.gitWork("push", "--quiet", "--set-upstream", "origin", "1-2-stable")
+    let source = try repository.git.head()
+    let notes = FakeNotes()
+    let host = FakeHost()
+    try workflow(repository, notes: notes, host: host).run(bump: .patch, date: date, dryRun: false)
+    #expect(
+      notes.requests == [
+        ReleaseNotesRequest(version: Version(major: 1, minor: 2, patch: 1), tag: "1.2.1", commit: source, previousTag: "1.2.0")
+      ])
+    #expect(host.releases == [FakeHost.Release(tag: "1.2.1", title: "1.2.1", notes: notes.text, latest: false)])
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.2.1") == source)
+  }
+
+  @Test func usesTheHighestReleaseInTheHistoryAsTheBaseline() throws {
+    let repository = try repository(
+      configuration: #"{ "changelogFormat": "github-release-notes", "tagPrefix": "v" }"#, tags: ["v1.1.0", "v1.2.0", "v2.0.0-beta"])
+    defer { repository.remove() }
+    // A higher release on a branch that is not merged is not part of this history.
+    try repository.gitWork("checkout", "--quiet", "-b", "elsewhere")
+    try repository.write("elsewhere.txt", "x")
+    try repository.gitWork("add", "elsewhere.txt")
+    try repository.gitWork("commit", "--quiet", "-m", "Elsewhere")
+    try repository.gitWork("tag", "v1.5.0")
+    try repository.gitWork("checkout", "--quiet", "master")
+    let notes = FakeNotes()
+    let plan = try workflow(repository, notes: notes).plan(bump: .exact(Version(major: 2, minor: 0, patch: 0)), date: date)
+    #expect(plan.latest == Version(major: 1, minor: 5, patch: 0))
+    #expect(notes.requests.map(\.previousTag) == ["v1.2.0"])
+    #expect(notes.requests.map(\.tag) == ["v2.0.0"])
+  }
+
+  @Test func sendsNoBaselineForTheFirstRelease() throws {
+    let repository = try repository(tags: [])
+    defer { repository.remove() }
+    let notes = FakeNotes()
+    _ = try workflow(repository, notes: notes).plan(bump: .exact(Version(major: 1, minor: 0, patch: 0)), date: date)
+    #expect(notes.requests.map(\.previousTag) == [nil])
+  }
+
+  @Test func aDryRunPrintsTheGeneratedNotesAndChangesNothing() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let head = try repository.git.head()
+    let notes = FakeNotes()
+    let capture = Capture()
+    try workflow(repository, notes: notes, capture: capture).run(bump: .minor, date: date, dryRun: true)
+    #expect(notes.requests.count == 1)
+    #expect(capture.lines.last == notes.text)
+    #expect(try repository.git.head() == head)
+    #expect(try repository.git.isClean())
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") == nil)
+  }
+
+  @Test func requiresAVersionArgument() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let notes = FakeNotes()
+    #expect(
+      throws: ReleaseError(
+        "Give major, minor, patch, or a version, since the github-release-notes changelog format has no changelog heading.")
+    ) {
+      try workflow(repository, notes: notes).plan(bump: nil, date: date)
+    }
+    #expect(notes.requests.isEmpty)
+  }
+
+  @Test func asksOnlyAfterEveryCheckPassed() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    try repository.write("untracked.txt", "x")
+    let notes = FakeNotes()
+    #expect(throws: ReleaseError("The checkout has uncommitted changes.")) {
+      try workflow(repository, notes: notes).plan(bump: .minor, date: date)
+    }
+    #expect(notes.requests.isEmpty)
+  }
+
+  @Test func requiresAGenerator() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    #expect(
+      throws: ReleaseError("The github-release-notes changelog format is configured but there is nothing to generate the notes.")
+    ) {
+      try workflow(repository, notes: nil).plan(bump: .minor, date: date)
+    }
+  }
+
+  @Test func stopsBeforeAnyChangeWhenGenerationFails() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let head = try repository.git.head()
+    let notes = FakeNotes()
+    notes.failure = ReleaseError("GitHub could not generate the release notes.")
+    let host = FakeHost()
+    #expect(throws: ReleaseError("GitHub could not generate the release notes.")) {
+      try workflow(repository, notes: notes, host: host).run(bump: .minor, date: date, dryRun: false)
+    }
+    #expect(try repository.git.head() == head)
+    #expect(try repository.git.isClean())
+    #expect(try !repository.git.localTagExists("1.3.0"))
+    #expect(host.releases.isEmpty)
+  }
+
+  @Test(arguments: ["", " \n\n "])
+  func rejectsEmptyGeneratedNotes(_ text: String) throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let notes = FakeNotes()
+    notes.text = text
+    #expect(throws: ReleaseError("The generated release notes for 1.3.0 are empty.")) {
+      try workflow(repository, notes: notes).run(bump: .minor, date: date, dryRun: false)
+    }
+    #expect(try !repository.git.localTagExists("1.3.0"))
+  }
+
+  @Test func keepsTheNotesItPrintedWhenTheGitHubReleaseFails() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let notes = FakeNotes()
+    let host = FakeHost()
+    host.failToCreate = true
+    let capture = Capture()
+    let error = thrownError {
+      try workflow(repository, notes: notes, host: host, capture: capture).run(bump: .minor, date: date, dryRun: false)
+    }
+    #expect(error?.message.contains("see RELEASING for recovery") == true)
+    // The tag is public, and the log holds the exact notes to finish the release with, without asking GitHub again.
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") != nil)
+    let printed = try #require(capture.lines.firstIndex(of: "Generated the release notes:"))
+    #expect(capture.lines[printed + 1] == notes.text)
+    #expect(notes.requests.count == 1)
+  }
+
+  @Test func ignoresAGeneratorForAChangelogFile() throws {
+    let repository = try TestRepository(files: ReleaseWorkflowTests.files, configuration: ReleaseWorkflowTests.configuration)
+    defer { repository.remove() }
+    let notes = FakeNotes()
+    let plan = try workflow(repository, notes: notes).plan(bump: nil, date: date)
+    #expect(plan.notes == "- Added a thing.")
+    #expect(notes.requests.isEmpty)
+  }
+}

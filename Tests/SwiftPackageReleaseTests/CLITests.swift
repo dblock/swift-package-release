@@ -122,6 +122,33 @@ import Testing
     #expect(gh.calls.first?.notes == "- Added a thing.")
   }
 
+  @Test func generatesGitHubReleaseNotesFromTheConfiguredRemote() throws {
+    let repository = try TestRepository(configuration: #"{ "changelogFormat": "github-release-notes" }"#)
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub("git@github.com:example/notes.git")
+    let gh = ScriptedRunner()
+    struct Mixed: CommandRunner {
+      let gh: ScriptedRunner
+      func run(_ executable: String, _ arguments: [String], in directory: URL) throws -> CommandResult {
+        guard executable == "gh" else { return try ProcessRunner().run(executable, arguments, in: directory) }
+        _ = try gh.run(executable, arguments, in: directory)
+        return CommandResult(status: 0, output: arguments.first == "api" ? "* Added a thing by @dev\n" : "", error: "")
+      }
+    }
+    let result = run(["release", "minor", "--dry-run"], in: repository.work, runner: Mixed(gh: gh))
+    #expect(result.status == 0)
+    #expect(gh.calls.map { Array($0.arguments.prefix(4)) } == [["api", "--method", "POST", "repos/example/notes/releases/generate-notes"]])
+    #expect(result.output.hasSuffix("Dry run: nothing was changed.\n* Added a thing by @dev"))
+  }
+
+  @Test func requiresAGitHubRemoteForGitHubReleaseNotes() throws {
+    let repository = try TestRepository(configuration: #"{ "changelogFormat": "github-release-notes" }"#)
+    defer { repository.remove() }
+    let result = run(["release", "minor", "--dry-run"], in: repository.work)
+    #expect(result.status == 1)
+    #expect(result.error == "The github-release-notes changelog format needs a GitHub remote, and origin is not one.")
+  }
+
   // MARK: Failures
 
   @Test func reportsReleaseFailuresWithStatusOne() throws {

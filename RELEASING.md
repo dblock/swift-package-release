@@ -51,7 +51,7 @@ To try a release without changing anything, run `swift run spr release --dry-run
 
 ## Workflow Setup
 
-The `release` job runs in the `release` environment. Limit that environment to the default branch in the repository's settings, and to the maintenance branches that may release, without required reviewers unless wanted. `spr` needs no secrets, since Swift Package Manager has no registry, and the job uses the workflow's `GITHUB_TOKEN` with `contents: write`. Setting up the environment is a repository setting that needs the maintainer's authorization.
+The `release` job runs in the `release` environment. Limit that environment to the default branch in the repository's settings, and to the maintenance branches that may release, without required reviewers unless wanted. `spr` needs no secrets, since Swift Package Manager has no registry, and the job uses the workflow's `GITHUB_TOKEN` with `contents: write`. The reusable workflow sets it as `GH_TOKEN` for the whole job, so it reaches the release step in every configuration, from the first checks on, which is when [GitHub Release Notes](docs/changelog.md#github-release-notes) are generated. Setting up the environment is a repository setting that needs the maintainer's authorization.
 
 ## Releasing Another Package
 
@@ -94,5 +94,5 @@ The release commit, the tag, and the next version go to the maintenance branch, 
 `spr` never moves or deletes a tag. If a release stops after the push, read the last line it printed, check what exists on the remote, and finish only the missing steps by hand.
 
 - **No tag on the remote.** Nothing was published. Fix the cause and run the release again. If the release commit was made locally but not pushed, reset to the release branch on the remote first, such as `origin/master`.
-- **Tag pushed, no GitHub Release.** Create it with `gh release create <tag> --verify-tag --notes-file <notes>`, using the dated changelog entries for the notes.
+- **Tag pushed, no GitHub Release.** Create it with `gh release create <tag> --verify-tag --notes-file <notes>`, using the dated changelog entries for the notes. With [GitHub Release Notes](docs/changelog.md#github-release-notes), use the text printed after "Generated the release notes:", which is what the release would have published, instead of generating new notes.
 - **Release created, no next development commit.** Add the next `## <version> (Next)` section with a `- Your contribution here.` line, set the version references, and push.

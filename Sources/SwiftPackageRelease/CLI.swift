@@ -133,8 +133,17 @@ public enum CLI {
         let index =
           configuration.publishes(to: .swiftPackageIndex)
           ? SwiftPackageIndexClient(runner: runner, root: directory, attempts: indexAttempts, interval: indexInterval) : nil
+        var releaseNotes: ReleaseNotesProvider?
+        if configuration.changelogFormat == .githubReleaseNotes {
+          let remote = try Git(runner: runner, root: directory).remoteURL(configuration.remote)
+          guard let repository = PackageRepository(remoteURL: remote) else {
+            throw ReleaseError("The github-release-notes changelog format needs a GitHub remote, and \(configuration.remote) is not one.")
+          }
+          releaseNotes = GitHubGeneratedNotes(runner: runner, root: directory, repository: repository)
+        }
         let workflow = ReleaseWorkflow(
-          root: directory, configuration: configuration, runner: runner, host: host, index: index, report: output)
+          root: directory, configuration: configuration, runner: runner, host: host, index: index, releaseNotes: releaseNotes,
+          report: output)
         try workflow.run(bump: bump, date: date ?? today(now), dryRun: dryRun)
         return 0
       default:
