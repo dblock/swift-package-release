@@ -76,8 +76,9 @@ The commands must not change the checkout, so write their output to an ignored d
 1. After the release commit, the [downloads](#downloads) run, then the package command, and the checkout must still be clean.
 2. The matching files are copied, unchanged, into a new temporary directory, with an inventory named `<name>-<version>.assets.json`. `<name>` is the last part of the remote's URL without `.git`, such as `swift-package-release`. The inventory lists the name, the version, the release commit, and the name, size, and SHA-256 of each file.
 3. The check command runs, the checkout must still be clean, and every copy must still have the size and SHA-256 it had.
-4. Only then is the release commit tagged and pushed. If any step before fails, `spr` undoes the release commit, which was not pushed, and nothing is published.
-5. After the GitHub Release is created, the copies are checked again and attached to it, the inventory last. GitHub's list of assets is read back, and each must have the size and SHA-256 of its copy.
+4. With [attestations](../RELEASING.md#attesting-release-assets), the copies and the inventory are attested, each attestation is checked, and every copy must still have its size and SHA-256.
+5. Only then is the release commit tagged and pushed. If any step before fails, `spr` undoes the release commit, which was not pushed, and nothing is published.
+6. After the GitHub Release is created, the copies are checked again and attached to it, the inventory last. GitHub's list of assets is read back, and each must have the size and SHA-256 of its copy.
 
 The inventory is attached too, so a consumer can check what was released and from which commit. `spr` creates the GitHub Release itself, so it normally has no assets yet. If it has one with the same name, that asset is kept when its size and SHA-256 match, and one that differs stops the release instead of being replaced. The temporary directory is removed after a release. When attaching fails, it is kept, its path is printed, and [RELEASING](../RELEASING.md#recovery) describes how to finish. The reusable workflow uploads no workflow artifacts of its own.
 

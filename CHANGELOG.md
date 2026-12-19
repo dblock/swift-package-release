@@ -11,6 +11,7 @@
 - [#17](https://github.com/dblock/swift-package-release/pull/17): Listed the changes of a checkout that is not clean, named the `.gitignore` lines for Swift Package Manager output such as `.build/`, and checked the checkout again after `validate`. Breaking: `validate` commands that write files Git does not ignore now stop the release - [@dblock](https://github.com/dblock).
 - [#18](https://github.com/dblock/swift-package-release/pull/18): Made the release tag an annotated tag that keeps the release notes, including generated notes, so a release that stops after the push can be finished with the same notes - [@dblock](https://github.com/dblock).
 - [#19](https://github.com/dblock/swift-package-release/pull/19): Added `"workflow": "semantic"`, which chooses the version and writes the notes from Conventional Commits - [@dblock](https://github.com/dblock).
+- [#20](https://github.com/dblock/swift-package-release/pull/20): Added `spr release --attestations build-provenance` and the `attestations` input of the reusable workflow, to attest the release assets and their inventory with build provenance before the tag. Breaking: the reusable workflow no longer caps its permissions at `contents: write` and `actions: read`, so its job has exactly what the caller grants, and callers should grant only what RELEASING lists - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/15)

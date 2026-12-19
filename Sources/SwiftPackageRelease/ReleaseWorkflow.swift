@@ -27,13 +27,17 @@ public struct ReleaseWorkflow: Sendable {
   public let releaseNotes: ReleaseNotesProvider?
   /// Fetches the files of `download`.
   public let fetcher: Fetcher?
+  /// Attests the assets before the tag, when asked.
+  public let attester: Attester?
   public let report: Reporter
 
   public init(
     root: URL, configuration: Configuration, runner: CommandRunner, host: ReleaseHost?, index: PackageIndex? = nil,
-    releaseNotes: ReleaseNotesProvider? = nil, fetcher: Fetcher? = nil, report: @escaping Reporter = { _ in }
+    releaseNotes: ReleaseNotesProvider? = nil, fetcher: Fetcher? = nil, attester: Attester? = nil,
+    report: @escaping Reporter = { _ in }
   ) {
     self.fetcher = fetcher
+    self.attester = attester
     self.root = root
     self.configuration = configuration
     self.runner = runner
@@ -94,6 +98,14 @@ public struct ReleaseWorkflow: Sendable {
       throw ReleaseError("The github destination is configured but there is no host to create the release.")
     }
     if !configuration.assets.isEmpty { _ = try assetInventoryName() }
+    if let attester {
+      guard !configuration.assets.isEmpty else {
+        throw ReleaseError(
+          "Attestations cover release assets, and \(Configuration.fileName) has none. Swift Package Manager resolves the release from its tag, so there is no package archive to attest."
+        )
+      }
+      try attester.prepare()
+    }
     if !configuration.download.isEmpty {
       guard fetcher != nil else { throw ReleaseError("\(Configuration.fileName) has downloads but there is nothing to fetch them.") }
       // Checked again before downloading, but a directory that cannot be used is better found before anything changes.
@@ -187,6 +199,9 @@ public struct ReleaseWorkflow: Sendable {
           "After the release commit, the package command would run, and the files that \(configuration.assets.joined(separator: ", ")) match would be checked and attached to the GitHub Release."
         )
       }
+      if attester != nil {
+        report("Before the tag, the assets and their inventory would be attested, and the attestations checked.")
+      }
       if configuration.publishes(to: .swiftPackageIndex) {
         report("After the release, the package would be checked on the Swift Package Index and submitted if it is not listed.")
       }
@@ -247,6 +262,11 @@ public struct ReleaseWorkflow: Sendable {
     var retained: RetainedAssets?
     do {
       retained = try buildAssets(plan: plan, releaseCommit: releaseCommit)
+      if let attester, let retained {
+        try attester.attest(retained.all.map { retained.directory.appendingPathComponent($0.name) })
+        try retained.verify()
+        report("Attested \(retained.all.map(\.name).joined(separator: ", ")), and checked the attestations.")
+      }
       // The tag keeps the notes, so a release that stops after the push can be finished with the text it would have published.
       try git.tag(plan.tag, message: Self.tagMessage(plan))
     } catch {

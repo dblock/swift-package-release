@@ -31,11 +31,15 @@ on:
         description: Directory of the package in the calling repository.
         type: string
         default: .
+      attestations:
+        description: 'Kinds of attestation of the release assets and their inventory, made before the tag is pushed. build-provenance is the only kind. Separate kinds with commas or spaces. Empty attests nothing. Needs assets in spr.json, and `id-token: write` and `attestations: write` in the calling workflow.'
+        type: string
+        default: ''
 
-permissions:
-  contents: write
-  # Lists and downloads the artifacts of the run, for `download` entries in spr.json.
-  actions: read
+# No permissions block, so the job has exactly what the caller grants: `contents: write` to push and create the GitHub Release,
+# `actions: read` for `download` entries in spr.json, and `id-token: write` and `attestations: write` with `attestations`. A block
+# here could not ask for the attestation permissions only when `attestations` is set, and would fail every caller that does not grant them.
+# Callers should grant only these, on the calling job.
 
 concurrency:
   group: swift-package-release-${{ github.repository }}
@@ -110,6 +114,56 @@ jobs:
           git config --local user.name 'github-actions[bot]'
           git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
       - name: Release
+        if: inputs.attestations == ''
         run: |
           spr="$RUNNER_TEMP/spr/.build/release/spr"
-          "$spr" release ${SPR_BUMP:+"$SPR_BUMP"} --directory "$SPR_DIRECTORY"
+          # spr and the project's commands never need an OIDC token, even when the caller grants `id-token: write`.
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            "$spr" release ${SPR_BUMP:+"$SPR_BUMP"} --directory "$SPR_DIRECTORY"
+      # GitHub creates attestations only from a step, so spr runs in the background, and waits after checking the assets and before
+      # the tag for the next steps to attest them. See "Attesting Release Assets" in RELEASING.
+      - name: Release Until Attestation
+        id: start
+        if: inputs.attestations != ''
+        env:
+          # The reusable workflow signs the attestations, and it comes from the repository that spr is built from.
+          SPR_REPOSITORY: ${{ inputs.spr-repository }}
+          SPR_ATTESTATIONS: ${{ inputs.attestations }}
+        run: |
+          handoff="$RUNNER_TEMP/spr-attest"
+          mkdir "$handoff"
+          spr="$RUNNER_TEMP/spr/.build/release/spr"
+          # Only the attestation step needs an OIDC token, so spr and the project's commands cannot request one.
+          (
+            status=0
+            env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+              "$spr" release ${SPR_BUMP:+"$SPR_BUMP"} --directory "$SPR_DIRECTORY" --attestations "$SPR_ATTESTATIONS" \
+              --attestation-directory "$handoff" --attestation-signer "$SPR_REPOSITORY" || status=$?
+            echo "$status" > "$handoff/status"
+          ) < /dev/null >> "$handoff/log" 2>&1 &
+          echo "$!" > "$handoff/pid"
+          while [ ! -e "$handoff/ready" ] && [ ! -e "$handoff/status" ]; do sleep 1; done
+          # The size first, so that what spr writes meanwhile is printed by the last step.
+          printed=$(wc -c < "$handoff/log")
+          echo "$printed" > "$handoff/printed"
+          head -c "$printed" "$handoff/log"
+          if [ ! -e "$handoff/ready" ]; then exit "$(cat "$handoff/status")"; fi
+          { echo 'subjects<<SPR_SUBJECTS'; cat "$handoff/subjects"; echo 'SPR_SUBJECTS'; echo 'ready=true'; } >> "$GITHUB_OUTPUT"
+      - name: Attest Release Assets
+        id: attest
+        if: steps.start.outputs.ready == 'true'
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ steps.start.outputs.subjects }}
+      - name: Finish Release
+        if: ${{ always() && steps.start.outputs.ready == 'true' }}
+        env:
+          SPR_ATTESTATION: ${{ steps.attest.outcome }}
+        run: |
+          handoff="$RUNNER_TEMP/spr-attest"
+          # spr tags and pushes only after `attested`. After `failed`, or a cancelled run, it undoes the release commit.
+          if [ "$SPR_ATTESTATION" = success ]; then touch "$handoff/attested"; else touch "$handoff/failed"; fi
+          while [ ! -e "$handoff/status" ] && kill -0 "$(cat "$handoff/pid")" 2> /dev/null; do sleep 1; done
+          tail -c "+$(($(cat "$handoff/printed") + 1))" "$handoff/log"
+          if [ ! -e "$handoff/status" ]; then echo 'spr stopped without an exit status.' >&2; exit 1; fi
+          exit "$(cat "$handoff/status")"

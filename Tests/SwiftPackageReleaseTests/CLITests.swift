@@ -10,13 +10,16 @@ import Testing
     let error: String
   }
 
-  private func run(_ arguments: [String], in directory: URL, runner: CommandRunner = ProcessRunner()) -> Result {
+  private func run(
+    _ arguments: [String], in directory: URL, runner: CommandRunner = ProcessRunner(),
+    environment: [String: String] = ProcessInfo.processInfo.environment
+  ) -> Result {
     let output = Capture()
     let error = Capture()
     let status = CLI.run(
       arguments: arguments, directory: directory, runner: runner,
       now: Date(timeIntervalSince1970: 1_797_336_000),  // Midday on 2026-12-15 UTC, so the same date in every time zone.
-      output: output.reporter, errorOutput: error.reporter)
+      environment: environment, output: output.reporter, errorOutput: error.reporter)
     return Result(status: status, output: output.text, error: error.text)
   }
 
@@ -147,6 +150,130 @@ import Testing
     let result = run(["release", "minor", "--dry-run"], in: repository.work)
     #expect(result.status == 1)
     #expect(result.error == "The github-release-notes changelog format needs a GitHub remote, and origin is not one.")
+  }
+
+  @Test func attestsWithADirectory() throws {
+    let repository = try TestRepository(files: [".gitignore": ".build/\n"], configuration: ReleaseAssetsTests.configuration)
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    let handoff = repository.directory.appendingPathComponent("handoff")
+    try FileManager.default.createDirectory(at: handoff, withIntermediateDirectories: true)
+    let result = run(
+      ["release", "--dry-run", "--attestations", "build-provenance", "--attestation-directory", "handoff", "--directory", "work"],
+      in: repository.directory)
+    #expect(result.status == 0, "\(result.error)")
+    #expect(result.output.contains("Before the tag, the assets and their inventory would be attested, and the attestations checked."))
+  }
+
+  @Test func checksTheAttestationDirectory() throws {
+    let repository = try TestRepository(files: [".gitignore": ".build/\n"], configuration: ReleaseAssetsTests.configuration)
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    let result = run(
+      ["release", "--dry-run", "--attestations", "build-provenance", "--attestation-directory", "missing"], in: repository.work)
+    #expect(result.status == 1)
+    #expect(result.error == "The attestation directory \(repository.work.appendingPathComponent("missing").path) does not exist.")
+  }
+
+  /// Releases with --attestations through a handoff that a thread answers, and returns the `gh` calls.
+  private func attestedRelease(_ extra: [String], environment: [String: String], remote: String?) throws -> (Result, [[String]]) {
+    let repository = try TestRepository(
+      files: [".gitignore": ".build/\n"],
+      configuration:
+        #"{ "destinations": ["github"], "assets": [".build/a.zip"], "packageCommand": ["sh", "-c", "mkdir -p .build && echo a > .build/a.zip"], "artifactCheckCommand": ["true"] }"#
+    )
+    defer { repository.remove() }
+    if let remote { try repository.pretendToBeOnGitHub(remote) }
+    let handoff = repository.directory.appendingPathComponent("handoff")
+    try FileManager.default.createDirectory(at: handoff, withIntermediateDirectories: true)
+    Thread.detachNewThread {
+      let ready = handoff.appendingPathComponent(WorkflowAttester.ready).path
+      for _ in 0..<3000 where !FileManager.default.fileExists(atPath: ready) { Thread.sleep(forTimeInterval: 0.01) }
+      FileManager.default.createFile(atPath: handoff.appendingPathComponent(WorkflowAttester.attested).path, contents: nil)
+    }
+    let gh = ScriptedRunner()
+    struct Mixed: CommandRunner {
+      let gh: ScriptedRunner
+      func run(_ executable: String, _ arguments: [String], in directory: URL) throws -> CommandResult {
+        guard executable == "gh" else { return try ProcessRunner().run(executable, arguments, in: directory) }
+        _ = try gh.run(executable, arguments, in: directory)
+        // Creating the GitHub Release fails, after the attestations that the test is about.
+        return CommandResult(status: arguments.first == "release" ? 1 : 0, output: "", error: "")
+      }
+    }
+    let result = run(
+      ["release", "--attestations", "build-provenance", "--attestation-directory", handoff.path] + extra, in: repository.work,
+      runner: Mixed(gh: gh), environment: environment)
+    // The release stops at the GitHub Release, and keeps its copies of the assets.
+    if let line = result.output.split(separator: "\n").first(where: { $0.hasPrefix("The retained assets are in ") }) {
+      try? FileManager.default.removeItem(atPath: String(line.dropFirst("The retained assets are in ".count).dropLast()))
+    }
+    return (result, gh.calls.map(\.arguments).filter { $0.first == "attestation" })
+  }
+
+  @Test func attestsForTheWorkflowRepositoryFirst() throws {
+    let (result, calls) = try attestedRelease(
+      ["--attestation-signer", "dblock/swift-package-release"], environment: ["GITHUB_REPOSITORY": "example/from-env"],
+      remote: "git@github.com:example/from-remote.git")
+    #expect(calls.count == 2, "\(result.error)")
+    #expect(calls.allSatisfy { Array($0.dropFirst(3)) == ["--repo", "example/from-env", "--signer-repo", "dblock/swift-package-release"] })
+  }
+
+  @Test func attestsForTheRemoteOutsideAWorkflow() throws {
+    let (result, calls) = try attestedRelease([], environment: [:], remote: "git@github.com:example/from-remote.git")
+    #expect(calls.count == 2, "\(result.error)")
+    #expect(calls.allSatisfy { Array($0.dropFirst(3)) == ["--repo", "example/from-remote"] })
+  }
+
+  @Test func attestsOnlyForAGitHubRepository() throws {
+    let (result, calls) = try attestedRelease([], environment: [:], remote: nil)
+    #expect(result.status == 1)
+    #expect(result.error == "Attestations need a GitHub repository, and origin is not one.")
+    #expect(calls.isEmpty)
+  }
+
+  @Test(arguments: [
+    (["release", "--attestation-signer", "o/n"], "--attestation-directory and --attestation-signer need --attestations build-provenance."),
+    (
+      ["release", "--attestation-directory", "d"], "--attestation-directory and --attestation-signer need --attestations build-provenance."
+    ),
+    (
+      ["release", "--attestations", "build-provenance"],
+      "--attestations needs --attestation-directory, through which a workflow step attests."
+    ),
+    (
+      ["version", "--attestations", "build-provenance"],
+      "--attestations, --attestation-directory, and --attestation-signer are options of release."
+    ),
+    (
+      ["version", "--attestation-signer", "o/n"],
+      "--attestations, --attestation-directory, and --attestation-signer are options of release."
+    ),
+    (
+      ["release", "--attestations", "slsa"],
+      "--attestations takes build-provenance, the only kind of attestation, and \"slsa\" is not that."
+    ),
+    (["release", "--attestations", ""], "--attestations takes build-provenance, the only kind of attestation, and \"\" is not that."),
+    (["release", "--attestations", ","], "--attestations takes build-provenance, the only kind of attestation, and \",\" is not that."),
+    (["release", "--attestation-signer"], "--attestation-signer needs a value."),
+    (["release", "--attestations"], "--attestations needs a value."),
+    (["release", "--attestation-directory"], "--attestation-directory needs a value."),
+  ])
+  func refusesAttestationOptionsThatCannotBeUsed(_ arguments: [String], _ message: String) {
+    let result = run(arguments, in: nowhere)
+    #expect(result.status == 64)
+    #expect(result.error.hasPrefix(message))
+  }
+
+  @Test func takesSeparatedAttestationKinds() throws {
+    let repository = try TestRepository(files: [".gitignore": ".build/\n"], configuration: ReleaseAssetsTests.configuration)
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    try FileManager.default.createDirectory(at: repository.directory.appendingPathComponent("handoff"), withIntermediateDirectories: true)
+    let result = run(
+      ["release", "--dry-run", "--attestations", "build-provenance,\nbuild-provenance", "--attestation-directory", "../handoff"],
+      in: repository.work)
+    #expect(result.status == 0, "\(result.error)")
   }
 
   // MARK: Failures
