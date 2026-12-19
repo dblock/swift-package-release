@@ -186,6 +186,18 @@ The callbacks run once `spr release` has read `spr.json` and found what it needs
 | `branch`          | the remote's default | The main release branch.                                                                                                                      |
 | `branches`        | only `branch`        | The exact names of the branches a release may be made from.                                                                                   |
 | `workflow`        | `standard`           | How the version and the notes are chosen: from the changelog and the argument, or `semantic` for the [Semantic Workflow](#semantic-workflow). |
+| `channels`        | none                 | The [prerelease channels](#prerelease-channels) that `spr release <channel>` releases builds to.                                              |
+
+## Prerelease Channels
+
+`channels` declares the [prerelease channels](commands.md#prerelease-channels) that `spr release <channel>` releases builds to, such as `1.3.0-next.14`. Each one maps a name to its settings, and an empty object takes the defaults.
+
+```json
+{ "channels": { "next": {}, "nightly": { "destinations": ["github", "swift-package-index"] } } }
+```
+
+- Names are lowercase letters, digits, and hyphens, and start with a letter. `major`, `minor`, and `patch` are bumps, so they cannot name a channel.
+- `destinations` lists where each build goes besides its tag, with the values of the release's [destinations](#destinations). It defaults to `["github"]`, and an empty list only tags. With `assets`, it must include `github`.
 
 ## Maintenance Branches
 

@@ -83,6 +83,75 @@ public struct Git: Sendable {
     return found
   }
 
+  /// The tags on the remote and the commits they point at, dereferencing annotated tags.
+  public func remoteTags(remote: String) throws -> [String: String] {
+    var tags: [String: String] = [:]
+    for line in try run(["ls-remote", "--tags", remote]).split(separator: "\n") {
+      let fields = line.split(separator: "\t").map(String.init)
+      guard fields.count == 2, fields[1].hasPrefix("refs/tags/") else { continue }
+      var name = String(fields[1].dropFirst("refs/tags/".count))
+      let peeled = name.hasSuffix("^{}")
+      if peeled { name.removeLast(3) }
+      // The peeled line, when present, is the commit.
+      if peeled || tags[name] == nil { tags[name] = fields[0] }
+    }
+    return tags
+  }
+
+  /// Fetches a ref of the remote without changing any local ref, not even a remote-tracking branch, and returns the commit it points
+  /// at.
+  public func fetchCommit(remote: String, ref: String) throws -> String {
+    try run(["fetch", "--quiet", "--no-tags", "--refmap=", remote, ref])
+    return try run(["rev-parse", "FETCH_HEAD^{commit}"])
+  }
+
+  /// Whether `commit` is `descendant` or in its history.
+  public func isAncestor(_ commit: String, of descendant: String) throws -> Bool {
+    let arguments = ["merge-base", "--is-ancestor", commit, descendant]
+    let result = try runner.run("git", arguments, in: root)
+    switch result.status {
+    case 0: return true
+    case 1: return false
+    default:
+      let detail = result.error.trimmingCharacters(in: .whitespacesAndNewlines)
+      throw ReleaseError(
+        "git \(arguments.joined(separator: " ")) failed with status \(result.status)\(detail.isEmpty ? "." : ": \(detail)")")
+    }
+  }
+
+  /// The first parent of a commit that exists locally, or nil when the commit is not here or has no parent.
+  public func parent(of commit: String) throws -> String? {
+    let result = try runner.run("git", ["rev-parse", "--verify", "--quiet", "\(commit)^{commit}^1"], in: root)
+    return result.status == 0 ? result.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+  }
+
+  /// The message of an annotated tag object, such as `refs/tags/1.0.0` or `FETCH_HEAD`, without a signature and surrounding
+  /// whitespace, or nil when the object is not an annotated tag.
+  public func tagMessage(_ object: String) throws -> String? {
+    guard try run(["cat-file", "-t", object]) == "tag" else { return nil }
+    let text = try run(["cat-file", "tag", object])
+    // The headers end at the first empty line.
+    guard let range = text.range(of: "\n\n") else { return "" }
+    var message = String(text[range.upperBound...])
+    // A signed tag ends with its signature, which is not part of the message.
+    if let signature = message.range(of: "\n-----BEGIN ", options: .backwards),
+      message[signature.upperBound...].hasPrefix("PGP SIGNATURE-----") || message[signature.upperBound...].hasPrefix("SSH SIGNATURE-----")
+    {
+      message = String(message[..<signature.lowerBound])
+    }
+    return message.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  /// Checks out a commit, or `HEAD`, without a branch, so that commits made next are on no branch.
+  public func detach(at commit: String = "HEAD") throws {
+    try run(["checkout", "--quiet", "--detach", commit])
+  }
+
+  /// Checks out a branch.
+  public func checkout(_ branch: String) throws {
+    try run(["checkout", "--quiet", branch])
+  }
+
   /// The URL a remote is configured with, as written, before any `insteadOf` rewriting.
   public func remoteURL(_ remote: String) throws -> String { try run(["config", "--get", "remote.\(remote).url"]) }
 

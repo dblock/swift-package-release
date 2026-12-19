@@ -179,6 +179,38 @@ To patch an older version, such as 1.2 after 2.0 is out, release from a maintena
 
 The release commit, the tag, and the next version go to the maintenance branch, and the default branch is not touched. The GitHub Release is not marked as the latest.
 
+## Prerelease Channels
+
+To publish a build of each green commit on the default branch as a GitHub prerelease, such as `1.3.0-next.14`, declare the channel with `"channels": { "next": {} }` in `spr.json`, and call the reusable workflow with `bump: next` from a workflow that runs when CI completes. [Commands](docs/commands.md#prerelease-channels) describes the versions, the tags, and the notes. [Using Prerelease Builds](docs/commands.md#using-prerelease-builds) shows how packages depend on a build and find the newest one.
+
+```yaml
+name: Prerelease
+on:
+  workflow_run:
+    workflows: [Test]
+    types: [completed]
+    branches: [master]
+concurrency:
+  group: prerelease-next
+  cancel-in-progress: false
+jobs:
+  prerelease:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' }}
+    permissions:
+      contents: write
+      actions: read
+    uses: dblock/swift-package-release/.github/workflows/release.yml@master
+    with:
+      bump: next
+      spr-ref: master
+```
+
+- `workflows` names the CI workflow, and `branches` the default branch. Keep the `branches` filter. Without it, a push to any other branch or a tag would start a build that `spr` refuses, and the job would fail. GitHub runs a `workflow_run` workflow only from the default branch, with that branch's file.
+- The reusable workflow runs a build only for a successful `workflow_run` of a push to the same repository. It checks out the commit that CI tested, `head_sha`, on its branch, so a commit pushed meanwhile gets its own build after its own CI run. After CI, `bump` must name a channel, so a CI run never makes a release. The release job also runs when the workflow is dispatched, so a dispatch with `bump: next` builds the tip of the branch.
+- The concurrency group runs one build at a time. The reusable workflow also puts builds after CI in a group per channel, apart from releases, so a queued build never replaces a queued release. A dispatched build shares the release group instead. GitHub keeps one waiting run per group, so a newer waiting build replaces an older one, and that commit gets no build. A release and a build can run at the same time. If two builds still race, the second fails to push its tag, and the next green commit builds again.
+- Grant on the job `contents: write`, to push the tag and create the GitHub Release, and `actions: read` for [artifact downloads](docs/configuration.md#downloads). With `attestations`, grant `id-token: write` and `attestations: write` too. The job runs in the `release` environment, and a `workflow_run` runs on the default branch, which the environment allows.
+- Nothing is pushed to a branch, so a build does not trigger CI again. To rerun a build that stopped, rerun the workflow. It finishes the build that already has a tag for the commit.
+
 ## Recovery
 
 `spr` never moves or deletes a tag. If a release stops after the push, read the last line it printed, check what exists on the remote, and finish only the missing steps by hand.
@@ -186,4 +218,5 @@ The release commit, the tag, and the next version go to the maintenance branch, 
 - **No tag on the remote.** Nothing was published. Fix the cause and run the release again. If the release commit was made locally but not pushed, reset to the release branch on the remote first, such as `origin/master`.
 - **Tag pushed, no GitHub Release.** The release tag keeps the notes the release would have published, after its `Release X.Y.Z` line. Fetch the tag with `git fetch origin tag <tag>`, check that `git cat-file -t <tag>` says `tag`, and write the notes to a file with `git tag --list --format='%(contents:body)' <tag> > notes.md`. Check that the file has the notes, then run `gh release create <tag> --verify-tag --title <tag> --notes-file notes.md`, adding `--latest=false` for a release from a maintenance branch, and `--prerelease --latest=false` for a prerelease. With [GitHub Release Notes](docs/changelog.md#github-release-notes), this publishes the notes that were generated for the release, which are also printed after "Generated the release notes:", instead of generating new ones. A tag made by an older `spr` is lightweight and has no notes, so `git cat-file -t` says `commit`. Use the dated changelog entries or the printed text instead.
 - **Release created, assets missing.** The output says "The retained assets are in" and a directory. Compare what GitHub has, with `gh release view <tag> --json assets`, to the inventory `<name>-<version>.assets.json` in that directory, which lists the SHA-256 of each file. Upload only the missing files with `gh release upload <tag> <file>...`, without `--clobber`, so an asset that exists is never replaced, and the inventory last. Never replace an asset that differs, since someone may have downloaded it. If the directory is gone, as it is when the runner of a workflow finishes, build the files again from the tag. Upload only the missing ones. If the inventory is already attached, upload only files whose SHA-256 it lists.
+- **Build of a prerelease channel stopped after its tag.** Rerun the workflow, or `spr release <channel>` on the same commit. It finds the tag, reuses its notes, creates the GitHub Release if it is missing, and attaches the missing assets, rebuilt from the tagged commit, never replacing one that differs.
 - **Release created, no next development commit.** Add the next `## <version> (Next)` section with a `- Your contribution here.` line, set the version references, and push.

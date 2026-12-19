@@ -2,7 +2,7 @@
 
 ## Release
 
-`spr release [major|minor|patch|X.Y.Z] [--dry-run] [--date YYYY/MM/DD] [--directory PATH] [--attestations build-provenance --attestation-directory PATH [--attestation-signer OWNER/NAME]]`
+`spr release [major|minor|patch|X.Y.Z|CHANNEL] [--dry-run] [--date YYYY/MM/DD] [--directory PATH] [--attestations build-provenance --attestation-directory PATH [--attestation-signer OWNER/NAME]]`
 
 Without a version argument, the release is the version in the changelog heading, such as `## 1.3.0 (Next)`. With a plain `## Next` heading, or with [GitHub Release Notes](changelog.md#github-release-notes) instead of a changelog, give an argument. `major`, `minor`, and `patch` bump the latest final release, and `X.Y.Z` or `X.Y.Z-PRERELEASE` is exact. An argument overrides the heading. With the [Semantic Workflow](configuration.md#semantic-workflow), the commits since the last release choose the version, and an argument overrides them.
 
@@ -32,9 +32,44 @@ A version such as `1.3.0-rc.1`, in the changelog heading or as the argument, is 
 - The [semantic workflow](configuration.md#semantic-workflow) releases final versions only. It refuses a prerelease argument, and the commits since the highest final release choose the version.
 - The [Swift Package Index](configuration.md#swift-package-index) step runs as for any release.
 
+### Prerelease Channels
+
+`spr release next` releases the next build of the `next` prerelease channel instead of a release. Run it after each green CI run on the default branch. The version argument names the channel, which must be declared in [`channels`](configuration.md#prerelease-channels) in `spr.json`. An undeclared name stops with the list of declared channels. The reusable workflow runs it with `bump: next`, see [RELEASING](../RELEASING.md#prerelease-channels).
+
+- The version is `<next release>-<channel>.<n>`, such as `1.3.0-next.14`, and the tag adds the `tagPrefix`, such as `v1.3.0-next.14`. The next release is the version the next release would have: the version in the changelog heading, or its final version for a prerelease heading, the version from the Conventional Commits with the semantic workflow, or else the next patch after the latest final release. With the semantic workflow, commits that call for no release still get a build of the next patch. Before the first release, name the version in the heading.
+- `<n>` is one more than the highest `<next release>-<channel>.<n>` tag on the remote, or 1. Gaps, builds of other releases, other channels, and other prereleases do not change it.
+- Without version references, the tag points at the checked out commit. With version references, they are set to the build's version in a commit on no branch, which gets the tag. Nothing is pushed to a branch, the changelog does not change, and release references stay at the latest final release.
+- The `validate` commands, the assets, the downloads, and the attestations run as for a release, on the tagged commit. Only the tag is pushed. The channel's `destinations` say where else the build goes, `github` by default. The GitHub Release is created with `--prerelease` and `--latest=false`, and gets the assets. With `swift-package-index`, the index step runs as for a release.
+- The notes are the unreleased entries of the changelog, the Conventional Commits since the latest final release, or GitHub's generated notes since the previous tag of any kind, an earlier build included.
+- The checkout must be clean and on the release branch, or a listed [maintenance branch](configuration.md#maintenance-branches), and its commit must be in the history of that branch on the remote. It may be behind the tip, since CI can finish after newer commits are pushed. It may not be older than the latest release in the history of that branch, since its build would claim to follow that release.
+- Builds never become the latest release: `spr release` and `spr version` ignore the tags of every declared channel. A manual prerelease named like a build of a channel, such as `1.3.0-next.2`, is taken for one, so leave the channel's name to its builds.
+- Each build gets a new tag, and no tag ever moves. If another build pushes the same tag first, the push fails and says so. Run the builds of a channel one at a time, in a concurrency group, as RELEASING shows.
+- A rerun for a commit that already has a build of the same release finishes that build instead of making another: it reuses the tag and its notes, skips the `validate` commands, creates the GitHub Release if it is missing, and rebuilds the assets from the tagged commit. A hosted asset with the same SHA-256 is kept, and one that differs stops the build and is never replaced.
+
+#### Using Prerelease Builds
+
+Swift Package Manager never picks a prerelease from a plain requirement such as `from: "0.1.0"`. A range admits prereleases only when one of its bounds has prerelease identifiers. So depend on a build in one of these ways.
+
+```swift
+// Exactly this build.
+.package(url: "https://github.com/owner/name.git", exact: "0.2.0-next.14"),
+// This build or any newer version below 1.0.0, prereleases included. `swift package update` picks up newer builds.
+.package(url: "https://github.com/owner/name.git", from: "0.2.0-next.14"),
+```
+
+The range admits other prereleases too. `0.2.0-rc.1` sorts after `0.2.0-next.14`, and the final `0.2.0` sorts after both. Builds of `1.0.0`, such as `1.0.0-next.1`, are outside the range, since its upper bound has no prerelease identifiers.
+
+GitHub's latest release skips prereleases. To find the newest build of the channel by version, list its tags, replacing `next` with the channel.
+
+```sh
+git ls-remote --tags --refs https://github.com/owner/name.git '*-next.*' | sed 's|.*refs/tags/||' | sort -V | tail -1
+```
+
+With the GitHub CLI, `gh release list --repo owner/name --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease and (.tagName | test("-next\\.[0-9]+$")))] | first // empty | .tagName'` gives the newest build by creation date.
+
 ## Version
 
-`spr version` prints the latest released version, a prerelease when it is the highest, or `No releases yet.`.
+`spr version` prints the latest released version, a prerelease when it is the highest, or `No releases yet.`. Builds of the declared [prerelease channels](#prerelease-channels) are not releases, so it skips them.
 
 ## Index
 

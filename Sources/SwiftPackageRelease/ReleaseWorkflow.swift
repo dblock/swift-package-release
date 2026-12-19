@@ -10,10 +10,15 @@ public struct ReleasePlan: Equatable, Sendable {
   /// The highest version tag that exists, if any. On a maintenance branch, the highest one in the history of the checkout.
   public let latest: Version?
   public let version: Version
+  /// The version the next development iteration starts, or for a build of a prerelease channel, the release it leads to.
   public let next: Version
   public let tag: String
   public let date: String
   public let notes: String
+  /// The prerelease channel this is a build of, or nil for a release.
+  public var channel: String? = nil
+  /// The commit that an earlier run already tagged as this build of the channel, which this run finishes instead of tagging again.
+  public var earlierBuild: String? = nil
 }
 
 /// Releases a package: date the changelog, update references, validate, commit, tag, push, announce, start the next version, verify.
@@ -49,8 +54,9 @@ public struct ReleaseWorkflow: Sendable {
 
   private var git: Git { Git(runner: runner, root: root) }
 
-  /// Checks the checkout and decides the release without changing anything.
-  public func plan(bump: Bump?, date: String) throws -> ReleasePlan {
+  /// Checks the checkout and decides the release, or the build of a prerelease channel, without changing anything.
+  public func plan(bump: Bump?, date: String, channel: String? = nil) throws -> ReleasePlan {
+    if let channel { return try planBuild(channel: channel, bump: bump, date: date) }
     let section = try nextSection()
     if let section, section.entries.isEmpty {
       throw ReleaseError("The next section of \(configuration.changelog) has no entries.")
@@ -99,27 +105,7 @@ public struct ReleaseWorkflow: Sendable {
     for reference in configuration.versionReferences {
       _ = try References.updated(try read(reference.file), for: reference, version: version.nextDevelopment)
     }
-    // The release commit and the annotated tag both record who made them.
-    guard try git.hasIdentity() else {
-      throw ReleaseError("Git does not know who is releasing. Set user.name and user.email.")
-    }
-    if configuration.publishes(to: .github) && host == nil {
-      throw ReleaseError("The github destination is configured but there is no host to create the release.")
-    }
-    if !configuration.assets.isEmpty { _ = try assetInventoryName() }
-    if let attester {
-      guard !configuration.assets.isEmpty else {
-        throw ReleaseError(
-          "Attestations cover release assets, and \(Configuration.fileName) has none. Swift Package Manager resolves the release from its tag, so there is no package archive to attest."
-        )
-      }
-      try attester.prepare()
-    }
-    if !configuration.download.isEmpty {
-      guard fetcher != nil else { throw ReleaseError("\(Configuration.fileName) has downloads but there is nothing to fetch them.") }
-      // Checked again before downloading, but a directory that cannot be used is better found before anything changes.
-      try Downloads.check(configuration.download, root: root, runner: runner)
-    }
+    try checkPublishing(configuration.destinations)
 
     let notes: String
     if let section {
@@ -146,6 +132,31 @@ public struct ReleaseWorkflow: Sendable {
       notes: notes)
   }
 
+  /// The checks of what a release or a channel build needs to tag and publish, which change nothing.
+  private func checkPublishing(_ destinations: [Configuration.Destination]) throws {
+    // The release commit and the annotated tag both record who made them.
+    guard try git.hasIdentity() else {
+      throw ReleaseError("Git does not know who is releasing. Set user.name and user.email.")
+    }
+    if destinations.contains(.github) && host == nil {
+      throw ReleaseError("The github destination is configured but there is no host to create the release.")
+    }
+    if !configuration.assets.isEmpty { _ = try assetInventoryName() }
+    if let attester {
+      guard !configuration.assets.isEmpty else {
+        throw ReleaseError(
+          "Attestations cover release assets, and \(Configuration.fileName) has none. Swift Package Manager resolves the release from its tag, so there is no package archive to attest."
+        )
+      }
+      try attester.prepare()
+    }
+    if !configuration.download.isEmpty {
+      guard fetcher != nil else { throw ReleaseError("\(Configuration.fileName) has downloads but there is nothing to fetch them.") }
+      // Checked again before downloading, but a directory that cannot be used is better found before anything changes.
+      try Downloads.check(configuration.download, root: root, runner: runner)
+    }
+  }
+
   /// What a release has done so far, for the `success` and `failure` commands.
   private final class Progress {
     var plan: ReleasePlan?
@@ -153,14 +164,15 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// Plans the release and, unless this is a dry run, performs it, then runs the `success` or the `failure` command.
+  /// With a channel, it releases the next build of that prerelease channel instead.
   @discardableResult
-  public func run(bump: Bump?, date: String, dryRun: Bool) throws -> ReleasePlan {
+  public func run(bump: Bump?, date: String, dryRun: Bool, channel: String? = nil) throws -> ReleasePlan {
     // A dry run changes nothing, so there is nothing to report to the callbacks.
-    if dryRun { return try perform(bump: bump, date: date, dryRun: true, progress: Progress()) }
+    if dryRun { return try perform(bump: bump, date: date, dryRun: true, channel: channel, progress: Progress()) }
     let progress = Progress()
     let plan: ReleasePlan
     do {
-      plan = try perform(bump: bump, date: date, dryRun: false, progress: progress)
+      plan = try perform(bump: bump, date: date, dryRun: false, channel: channel, progress: progress)
     } catch {
       if let command = configuration.failure {
         do {
@@ -198,9 +210,10 @@ public struct ReleaseWorkflow: Sendable {
     try runner.output(command[0], Array(command.dropFirst()), in: root, environment: environment)
   }
 
-  private func perform(bump: Bump?, date: String, dryRun: Bool, progress: Progress) throws -> ReleasePlan {
-    let plan = try plan(bump: bump, date: date)
+  private func perform(bump: Bump?, date: String, dryRun: Bool, channel: String?, progress: Progress) throws -> ReleasePlan {
+    let plan = try plan(bump: bump, date: date, channel: channel)
     progress.plan = plan
+    if plan.channel != nil { return try performBuild(plan: plan, dryRun: dryRun, progress: progress) }
     report("Releasing \(plan.version) as tag \(plan.tag) from \(plan.branch)" + (plan.latest.map { ", after \($0)." } ?? "."))
     if plan.version.isPrerelease, configuration.publishes(to: .github) {
       report("\(plan.version) is a prerelease, so its GitHub Release is marked as one, and not as the latest release.")
@@ -243,24 +256,7 @@ public struct ReleaseWorkflow: Sendable {
         try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
       }
       if !changed.isEmpty { report("Updated \(changed.joined(separator: ", ")).") }
-      // The release commit holds only the release edits, so the commands must leave everything else, and the edits, as they were.
-      let before = configuration.validate.isEmpty ? [] : try git.changes()
-      let edits = configuration.validate.isEmpty ? [] : try changed.map { try read($0) }
-      for command in configuration.validate {
-        guard let executable = command.first else { throw ReleaseError("A validate command in \(Configuration.fileName) is empty.") }
-        report("Running \(command.joined(separator: " ")).")
-        try runner.output(executable, Array(command.dropFirst()), in: root)
-      }
-      if !configuration.validate.isEmpty {
-        var unexpected = try git.changes().filter { !before.contains($0) }
-        for (path, edit) in zip(changed, edits) where (try? read(path)) != edit {
-          let change = CheckoutChange(status: " M", path: path)
-          if !unexpected.contains(where: { $0.path == path || $0.path.hasSuffix("/" + path) }) { unexpected.insert(change, at: 0) }
-        }
-        guard unexpected.isEmpty else {
-          throw ReleaseError(CleanCheckout.message("The validate commands changed the checkout", changes: unexpected))
-        }
-      }
+      try runValidate(changed: changed)
     } catch {
       // Nothing has been committed, so put the files back as they were.
       try? git.restore(changed)
@@ -324,9 +320,30 @@ public struct ReleaseWorkflow: Sendable {
       throw ReleaseError("\(message) The release commit may already be pushed, see RELEASING for recovery.")
     }
     if let retained { try? FileManager.default.removeItem(at: retained.directory) }
-    submitToPackageIndex()
+    submitToPackageIndex(configuration.destinations)
     report("Released \(plan.version).")
     return plan
+  }
+
+  /// Runs the `validate` commands after the release edits, and checks that they left everything else, and the edits, as they were,
+  /// since the release commit holds only the edits.
+  private func runValidate(changed: [String]) throws {
+    guard !configuration.validate.isEmpty else { return }
+    let before = try git.changes()
+    let edits = try changed.map { try read($0) }
+    for command in configuration.validate {
+      guard let executable = command.first else { throw ReleaseError("A validate command in \(Configuration.fileName) is empty.") }
+      report("Running \(command.joined(separator: " ")).")
+      try runner.output(executable, Array(command.dropFirst()), in: root)
+    }
+    var unexpected = try git.changes().filter { !before.contains($0) }
+    for (path, edit) in zip(changed, edits) where (try? read(path)) != edit {
+      let change = CheckoutChange(status: " M", path: path)
+      if !unexpected.contains(where: { $0.path == path || $0.path.hasSuffix("/" + path) }) { unexpected.insert(change, at: 0) }
+    }
+    guard unexpected.isEmpty else {
+      throw ReleaseError(CleanCheckout.message("The validate commands changed the checkout", changes: unexpected))
+    }
   }
 
   /// Runs the package command on the release commit, retains the matching files with their inventory, and checks the copies.
@@ -389,8 +406,8 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// Makes sure the package is listed. The release is already public, so a problem here is reported, never thrown.
-  private func submitToPackageIndex() {
-    guard configuration.publishes(to: .swiftPackageIndex) else { return }
+  private func submitToPackageIndex(_ destinations: [Configuration.Destination]) {
+    guard destinations.contains(.swiftPackageIndex) else { return }
     guard let index else {
       report("Warning: the swift-package-index destination is configured but there is no client for it.")
       return
@@ -461,14 +478,20 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// The highest version among the tags that carry the configured prefix, or among those reachable from a commit when one is given.
-  /// Prereleases count unless they are excluded.
+  /// Prereleases count unless they are excluded. Builds of the configured prerelease channel never count, so that they never become
+  /// the version a release must be greater than.
   public func latestVersion(mergedInto commit: String? = nil, includingPrereleases: Bool = true) throws -> Version? {
     try git.tags(mergedInto: commit).compactMap { name -> Version? in
       guard name.hasPrefix(configuration.tagPrefix), let version = Version(String(name.dropFirst(configuration.tagPrefix.count))),
-        includingPrereleases || !version.isPrerelease
+        includingPrereleases || !version.isPrerelease, !isChannelBuild(version)
       else { return nil }
       return version
     }.max()
+  }
+
+  /// Whether a version is a build of the configured prerelease channel.
+  private func isChannelBuild(_ version: Version) -> Bool {
+    configuration.channels.keys.contains { PrereleaseChannel.build(of: version, channel: $0) != nil }
   }
 
   /// The commits since the highest release tag in the history of the source commit, for the semantic workflow, or nil for another.
@@ -560,5 +583,316 @@ public struct ReleaseWorkflow: Sendable {
     } catch {
       throw ReleaseError("Cannot write \(path): \(error.localizedDescription)")
     }
+  }
+}
+
+// MARK: Prerelease Channels
+
+extension ReleaseWorkflow {
+  /// Checks the checkout and decides the next build of a prerelease channel without changing anything.
+  private func planBuild(channel: String, bump: Bump?, date: String) throws -> ReleasePlan {
+    guard PrereleaseChannel.isValid(channel) else {
+      throw ReleaseError(
+        "The prerelease channel \"\(channel)\" must be lowercase letters, digits, and hyphens, and start with a letter.")
+    }
+    guard let settings = configuration.channels[channel] else {
+      throw ReleaseError(Self.undeclaredChannel(channel, in: configuration))
+    }
+    guard bump == nil else {
+      throw ReleaseError("A build of the \(channel) channel takes its version from the next release, so give no bump with it.")
+    }
+    let changes = try git.changes()
+    guard changes.isEmpty else {
+      throw ReleaseError(CleanCheckout.message("The checkout has uncommitted changes", changes: changes))
+    }
+
+    let main = try configuration.branch ?? git.defaultBranch(remote: configuration.remote)
+    let allowed = configuration.branches ?? [main]
+    let branch = try git.currentBranch()
+    guard allowed.contains(branch) else {
+      throw ReleaseError(
+        "Builds of the \(channel) channel are made from \(allowed.joined(separator: ", ")), but the checkout is on \(branch).")
+    }
+    let maintenance = branch != main
+    guard try git.remoteBranchTip(remote: configuration.remote, branch: branch) != nil else {
+      throw ReleaseError("\(configuration.remote) has no branch \(branch).")
+    }
+    // CI can finish after newer commits are pushed, which get builds of their own, so the source only needs to be pushed.
+    let source = try git.head()
+    let tip = try git.fetchCommit(remote: configuration.remote, ref: "refs/heads/\(branch)")
+    guard try git.isAncestor(source, of: tip) else {
+      throw ReleaseError("The checkout is not in the history of \(configuration.remote)/\(branch). Push it first.")
+    }
+
+    let scope = maintenance || configuration.workflow == .semantic ? "HEAD" : nil
+    let latest = try latestVersion(mergedInto: scope)
+    // CI can finish for a commit after a release was made from a newer one on its branch, and a build of it would claim to follow
+    // that release. Releases from other branches, such as a maintenance patch, do not count.
+    if let newest = try latestVersion(mergedInto: tip) {
+      let newestTag = configuration.tagPrefix + newest.description
+      guard try git.isAncestor("refs/tags/\(newestTag)", of: source) else {
+        throw ReleaseError(
+          "The latest release, \(newestTag), is not in the history of this commit, which is older. Builds follow releases, so build a newer commit."
+        )
+      }
+    }
+    let latestFinal = latest?.isPrerelease == true ? try latestVersion(mergedInto: scope, includingPrereleases: false) : latest
+    let section = try nextSection()
+    let semantic = try semanticCommits(after: latestFinal, upTo: source)
+    let release = try nextRelease(section: section, latest: latest, latestFinal: latestFinal, semantic: semantic)
+    if let latest, release <= latest {
+      throw ReleaseError("The next release, \(release), must be greater than the latest release, \(latest).")
+    }
+
+    // The builds of this release on the remote, which numbers them.
+    var builds: [(number: Int, tag: String, commit: String)] = []
+    for (name, commit) in try git.remoteTags(remote: configuration.remote) where name.hasPrefix(configuration.tagPrefix) {
+      guard let version = Version(String(name.dropFirst(configuration.tagPrefix.count))), version.final == release,
+        let number = PrereleaseChannel.build(of: version, channel: channel)
+      else { continue }
+      builds.append((number, name, commit))
+    }
+    // A rerun finishes the build that an earlier run tagged, at the source commit itself or at the commit on top of it that sets the
+    // version references, instead of making another build of the same commit.
+    let earlier = try builds.sorted { $0.number > $1.number }.first { build in
+      if build.commit == source { return true }
+      guard !configuration.versionReferences.isEmpty else { return false }
+      if try git.parent(of: build.commit) == nil {
+        _ = try git.fetchCommit(remote: configuration.remote, ref: "refs/tags/\(build.tag)")
+      }
+      return try git.parent(of: build.commit) == source
+    }
+    let number = earlier?.number ?? (builds.map(\.number).max() ?? 0) + 1
+    let version = PrereleaseChannel.version(release, channel: channel, build: number)
+    let tag = configuration.tagPrefix + version.description
+    if earlier == nil {
+      if try git.localTagExists(tag) {
+        throw ReleaseError(
+          "The tag \(tag) exists here but not on \(configuration.remote). Delete it, since builds are numbered from the tags on \(configuration.remote)."
+        )
+      }
+      for reference in configuration.versionReferences {
+        _ = try References.updated(try read(reference.file), for: reference, version: version)
+      }
+    }
+    try checkPublishing(settings.destinations)
+
+    let notes: String
+    if let earlier {
+      notes = try buildNotes(tag: earlier.tag, version: version)
+    } else if let section {
+      let since = latest.map { configuration.tagPrefix + $0.description } ?? "the start of the history"
+      notes = section.entries.isEmpty ? "No changes in \(configuration.changelog) since \(since)." : Changelog.notes(for: section)
+    } else if let semantic {
+      let written = ConventionalCommits.notes(for: semantic.commits)
+      notes = written.isEmpty ? "No changes since \(semantic.baseline ?? "the start of the history")." : written
+    } else {
+      guard let releaseNotes else {
+        throw ReleaseError(
+          "The \(configuration.changelogFormat.rawValue) changelog format is configured but there is nothing to generate the notes.")
+      }
+      // The previous tag of any kind in the history of the source, an earlier build included, so that each build lists what changed
+      // since the one before. The commit of a build with version references is on no branch, but its parent is in the history.
+      let candidates = try git.tags().compactMap { name -> Version? in
+        guard name.hasPrefix(configuration.tagPrefix), let tagged = Version(String(name.dropFirst(configuration.tagPrefix.count))),
+          tagged < version
+        else { return nil }
+        return tagged
+      }.sorted(by: >).map { configuration.tagPrefix + $0.description }
+      let previous = try candidates.first { candidate in
+        if try git.isAncestor("refs/tags/\(candidate)", of: source) { return true }
+        guard let parent = try git.parent(of: "refs/tags/\(candidate)") else { return false }
+        return try git.isAncestor(parent, of: source)
+      }
+      notes = try releaseNotes.notes(for: ReleaseNotesRequest(version: version, tag: tag, commit: source, previousTag: previous))
+      guard !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        throw ReleaseError("The generated release notes for \(tag) are empty.")
+      }
+    }
+
+    return ReleasePlan(
+      branch: branch, maintenance: maintenance, latest: latest, version: version, next: release, tag: tag, date: date, notes: notes,
+      channel: channel, earlierBuild: earlier?.commit)
+  }
+
+  /// The release that a build of a channel leads to: the version the next release would have.
+  private func nextRelease(
+    section: Changelog.Section?, latest: Version?, latestFinal: Version?, semantic: (baseline: String?, commits: [ParsedCommit])?
+  ) throws -> Version {
+    if let semantic {
+      // Commits that call for no release still get a build, of the next patch.
+      let bump = ConventionalCommits.releaseType(of: semantic.commits)?.bump ?? .patch
+      return latestFinal?.bumped(bump) ?? Version(major: 1, minor: 0, patch: 0)
+    }
+    if let version = section?.version { return version.final }
+    // The next patch, or the release that the latest prerelease leads to.
+    let candidates = [latestFinal?.bumped(.patch), latest?.isPrerelease == true ? latest?.final : nil].compactMap { $0 }
+    guard let next = candidates.max() else {
+      throw ReleaseError(
+        "There is no release yet, so name the version that the builds lead to in the changelog heading, such as ## 1.0.0 (Next).")
+    }
+    return next
+  }
+
+  /// The notes that an earlier run kept in the tag of a build.
+  private func buildNotes(tag: String, version: Version) throws -> String {
+    var object = "refs/tags/\(tag)"
+    if try !git.localTagExists(tag) {
+      // Fetched without a local tag, since a dry run plans too.
+      try git.run(["fetch", "--quiet", "--no-tags", "--refmap=", configuration.remote, object])
+      object = "FETCH_HEAD"
+    }
+    guard let message = try git.tagMessage(object) else {
+      throw ReleaseError("The tag \(tag) is not an annotated tag, so it was not made by spr, which cannot finish it.")
+    }
+    let subject = "Release \(version)\n\n"
+    return message.hasPrefix(subject) ? String(message.dropFirst(subject.count)) : message
+  }
+
+  /// The error for a channel that `spr.json` does not declare, which lists the ones it does.
+  static func undeclaredChannel(_ channel: String, in configuration: Configuration) -> String {
+    let declared = configuration.channels.keys.sorted()
+    return declared.isEmpty
+      ? "\(channel) is not a channel in \(Configuration.fileName), which declares none. Declare it in \"channels\" to release builds to it."
+      : "\(channel) is not a channel in \(Configuration.fileName), which declares \(declared.joined(separator: ", "))."
+  }
+
+  /// Releases a build of a prerelease channel: tags the source commit, or a commit on no branch that sets the version references,
+  /// pushes only the tag, and creates a GitHub prerelease. Nothing is committed to a branch, and the changelog is not changed.
+  private func performBuild(plan: ReleasePlan, dryRun: Bool, progress: Progress) throws -> ReleasePlan {
+    let channel = plan.channel ?? ""
+    let destinations = configuration.channels[channel]?.destinations ?? []
+    let source = try git.head()
+    report(
+      "Releasing \(plan.version), a build of the \(channel) prerelease channel for \(plan.next), as tag \(plan.tag) from \(plan.branch) at \(source.prefix(7))."
+    )
+    if let earlier = plan.earlierBuild {
+      report("An earlier run already tagged \(plan.tag) at \(earlier.prefix(7)) for this commit, so this run finishes that build.")
+    }
+    if destinations.contains(.github) {
+      report("Its GitHub Release is marked as a prerelease, and not as the latest release.")
+    }
+    let edits = plan.earlierBuild == nil && !configuration.versionReferences.isEmpty
+    let referenceFiles = Set(configuration.versionReferences.map(\.file)).sorted()
+    if dryRun {
+      if plan.earlierBuild == nil {
+        report(
+          edits
+            ? "The version references would be set to \(plan.version) in a commit on no branch, which would get the tag."
+            : "The tag would point at \(source.prefix(7)).")
+      }
+      if !configuration.assets.isEmpty {
+        report(
+          "The package command would run, and the files that \(configuration.assets.joined(separator: ", ")) match would be checked and attached to the GitHub Release."
+        )
+      }
+      if attester != nil { report("Before the tag, the assets and their inventory would be attested, and the attestations checked.") }
+      report("Nothing would be pushed to a branch, and the changelog would not change.")
+      if destinations.contains(.swiftPackageIndex) {
+        report("After the build, the package would be checked on the Swift Package Index and submitted if it is not listed.")
+      }
+      if let command = configuration.success { report("After the build, \(command.joined(separator: " ")) would run.") }
+      report("Dry run: nothing was changed.")
+      report(plan.notes)
+      return plan
+    }
+
+    // The build commit is on no branch, so checking out the branch again puts its files back as they were.
+    var detached = false
+    defer {
+      if detached {
+        do {
+          try git.checkout(plan.branch)
+        } catch {
+          report("Warning: could not check out \(plan.branch) again: \((error as? ReleaseError)?.message ?? error.localizedDescription)")
+        }
+      }
+    }
+    let buildCommit: String
+    var retained: RetainedAssets?
+    do {
+      if let earlier = plan.earlierBuild {
+        if earlier != source {
+          try git.detach(at: earlier)
+          detached = true
+        }
+      } else if edits {
+        try git.detach()
+        detached = true
+        for reference in configuration.versionReferences {
+          try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
+        }
+        report("Updated \(referenceFiles.joined(separator: ", ")).")
+      }
+      if plan.earlierBuild == nil {
+        try runValidate(changed: edits ? referenceFiles : [])
+        if edits { try git.commit(paths: referenceFiles, message: "Release \(plan.version)") }
+      }
+      buildCommit = try git.head()
+      retained = try buildAssets(plan: plan, releaseCommit: buildCommit)
+      if let attester, let retained {
+        try attester.attest(retained.all.map { retained.directory.appendingPathComponent($0.name) })
+        try retained.verify()
+        report("Attested \(retained.all.map(\.name).joined(separator: ", ")), and checked the attestations.")
+      }
+      if plan.earlierBuild == nil { try git.tag(plan.tag, message: Self.tagMessage(plan)) }
+    } catch {
+      if let retained { try? FileManager.default.removeItem(at: retained.directory) }
+      // Edits that were not committed would follow the checkout back to the branch.
+      if detached { try? git.restore(referenceFiles) }
+      throw error
+    }
+    progress.releaseCommit = buildCommit
+
+    if plan.earlierBuild == nil {
+      report(
+        edits
+          ? "Committed \(buildCommit.prefix(7)) on no branch and tagged \(plan.tag)." : "Tagged \(buildCommit.prefix(7)) as \(plan.tag).")
+      do {
+        try git.run(["push", "--quiet", configuration.remote, "refs/tags/\(plan.tag)"])
+      } catch {
+        if let retained { try? FileManager.default.removeItem(at: retained.directory) }
+        let message = (error as? ReleaseError)?.message ?? error.localizedDescription
+        if try git.remoteTag(remote: configuration.remote, tag: plan.tag) != nil {
+          throw ReleaseError(
+            "\(message) The tag \(plan.tag) appeared on \(configuration.remote) while this build ran. Run the builds of a channel one at a time, in a concurrency group."
+          )
+        }
+        throw ReleaseError(message)
+      }
+      report("Pushed \(plan.tag) to \(configuration.remote), and no branch.")
+    }
+
+    do {
+      if destinations.contains(.github), let host {
+        if try host.releaseExists(tag: plan.tag) {
+          report("The GitHub Release \(plan.tag) already exists.")
+        } else {
+          // A build is never the latest release, so it never replaces a final release on the repository page.
+          try host.createRelease(tag: plan.tag, title: plan.tag, notes: plan.notes, latest: false, prerelease: true)
+          report("Created the GitHub Release \(plan.tag).")
+        }
+      }
+      if let retained, let host {
+        try retained.verify()
+        let uploaded = try host.attachAssets(tag: plan.tag, assets: retained.all, from: retained.directory)
+        report("Attached \(retained.all.count) assets to the GitHub Release \(plan.tag), \(uploaded.count) uploaded.")
+      }
+      guard try git.remoteTag(remote: configuration.remote, tag: plan.tag) == buildCommit else {
+        throw ReleaseError("The tag \(plan.tag) on \(configuration.remote) does not point at the build commit.")
+      }
+      if destinations.contains(.github), let host, try !host.releaseExists(tag: plan.tag) {
+        throw ReleaseError("The GitHub Release \(plan.tag) does not exist.")
+      }
+      report(destinations.contains(.github) ? "Verified the tag and the GitHub Release." : "Verified the tag.")
+    } catch {
+      if let retained { report("The retained assets are in \(retained.directory.path).") }
+      let message = (error as? ReleaseError)?.message ?? error.localizedDescription
+      throw ReleaseError("\(message) The tag \(plan.tag) is pushed, so run the build again to finish it.")
+    }
+    if let retained { try? FileManager.default.removeItem(at: retained.directory) }
+    submitToPackageIndex(destinations)
+    report("Released \(plan.version).")
+    return plan
   }
 }
