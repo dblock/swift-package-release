@@ -701,3 +701,179 @@ struct HookRunner: CommandRunner {
     return try ProcessRunner().run(executable, arguments, in: directory)
   }
 }
+
+@Suite struct PrereleaseRetentionTests {
+  let date = "2026/12/15"
+
+  private func repository(keep: Int, tags: [String]) throws -> TestRepository {
+    let repository = try TestRepository(
+      files: ReleaseWorkflowTests.files, configuration: #"{ "channels": { "next": { "keep": \#(keep) } } }"#, tags: tags)
+    try repository.write("Sources.swift", "// Work.\n")
+    try repository.commit("Work")
+    return repository
+  }
+
+  /// A host with the given releases, prereleases unless listed as final.
+  private func host(_ prereleases: [String], final: [String] = []) throws -> FakeHost {
+    let host = FakeHost()
+    for tag in final { try host.createRelease(tag: tag, title: tag, notes: "", latest: true, prerelease: false) }
+    for tag in prereleases { try host.createRelease(tag: tag, title: tag, notes: "", latest: false, prerelease: true) }
+    return host
+  }
+
+  private func workflow(_ repository: TestRepository, host: ReleaseHost, capture: Capture = Capture()) throws -> ReleaseWorkflow {
+    ReleaseWorkflow(
+      root: repository.work, configuration: try Configuration.load(from: repository.work), runner: ProcessRunner(), host: host,
+      report: capture.reporter)
+  }
+
+  @Test func deletesTheOldestBuildsOfTheChannel() throws {
+    let repository = try repository(keep: 2, tags: ["1.2.0", "1.3.0-next.1", "1.3.0-next.2", "1.3.0-next.3"])
+    defer { repository.remove() }
+    // Only prereleases whose tag is exactly a build of the channel can go.
+    let host = try host(
+      ["1.3.0-next.1", "1.3.0-next.2", "1.3.0-next.3", "1.3.0-nightly.1", "1.3.0-rc.1", "1.3.0-next.3.1", "v1.3.0-next.0", "1.3.0-next"],
+      final: ["1.2.0", "1.3.0-next.0"])
+    let capture = Capture()
+    let plan = try workflow(repository, host: host, capture: capture).run(bump: nil, date: date, dryRun: false, channel: "next")
+    #expect(plan.tag == "1.3.0-next.4")
+    #expect(host.deleted == ["1.3.0-next.1", "1.3.0-next.2"])
+    #expect(
+      Set(host.releases.map(\.tag)) == [
+        "1.2.0", "1.3.0-next.0", "1.3.0-next.3", "1.3.0-next.4", "1.3.0-nightly.1", "1.3.0-rc.1", "1.3.0-next.3.1", "v1.3.0-next.0",
+        "1.3.0-next",
+      ])
+    #expect(
+      capture.text.contains("Deleted the GitHub Releases and tags of 1.3.0-next.1, 1.3.0-next.2, to keep 2 builds of next."))
+  }
+
+  @Test func ordersBuildsByNumber() throws {
+    let repository = try TestRepository(
+      files: ReleaseWorkflowTests.files, configuration: #"{ "tagPrefix": "v", "channels": { "next": { "keep": 2 } } }"#,
+      tags: ["v1.2.0", "v1.3.0-next.9", "v1.3.0-next.10"])
+    defer { repository.remove() }
+    try repository.write("Sources.swift", "// Work.\n")
+    try repository.commit("Work")
+    // 10 sorts after 9 as a number, and a leading zero is no build.
+    let host = try host(["v1.3.0-next.9", "v1.3.0-next.10", "v1.3.0-next.01"])
+    let plan = try workflow(repository, host: host).run(bump: nil, date: date, dryRun: false, channel: "next")
+    #expect(plan.tag == "v1.3.0-next.11")
+    #expect(host.deleted == ["v1.3.0-next.9"])
+  }
+
+  @Test func submitsToTheIndexBeforeDeletingFails() throws {
+    let repository = try TestRepository(
+      files: ReleaseWorkflowTests.files,
+      configuration: #"{ "channels": { "next": { "keep": 1, "destinations": ["github", "swift-package-index"] } } }"#,
+      tags: ["1.2.0", "1.3.0-next.1"])
+    defer { repository.remove() }
+    try repository.write("Sources.swift", "// Work.\n")
+    try repository.commit("Work")
+    try repository.pretendToBeOnGitHub()
+    let host = try host(["1.3.0-next.1"])
+    host.failToDelete = true
+    let index = FakeIndex()
+    index.status = .indexed
+    let capture = Capture()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try Configuration.load(from: repository.work), runner: ProcessRunner(), host: host,
+      index: index, report: capture.reporter)
+    let error = thrownError { _ = try workflow.run(bump: nil, date: date, dryRun: false, channel: "next") }
+    #expect(error?.message.hasPrefix("Released 1.3.0-next.2, but deleting older builds of next failed") == true)
+    #expect(capture.text.contains("The Swift Package Index lists"))
+  }
+
+  @Test func alwaysKeepsTheCurrentBuild() throws {
+    let repository = try repository(keep: 1, tags: ["1.2.0"])
+    defer { repository.remove() }
+    // A build of a higher release sorts first, but the build just made stays.
+    let host = try host(["2.0.0-next.3"])
+    let plan = try workflow(repository, host: host).run(bump: nil, date: date, dryRun: false, channel: "next")
+    #expect(host.deleted == ["2.0.0-next.3"])
+    #expect(host.releases.map(\.tag) == [plan.tag])
+  }
+
+  @Test func deletesNothingWithinTheLimit() throws {
+    let repository = try repository(keep: 3, tags: ["1.2.0", "1.3.0-next.1"])
+    defer { repository.remove() }
+    let host = try host(["1.3.0-next.1"])
+    let capture = Capture()
+    _ = try workflow(repository, host: host, capture: capture).run(bump: nil, date: date, dryRun: true, channel: "next")
+    #expect(capture.text.contains("No older build of next would be deleted, since 3 are kept with this one."))
+    _ = try workflow(repository, host: host, capture: capture).run(bump: nil, date: date, dryRun: false, channel: "next")
+    #expect(host.deleted.isEmpty)
+    #expect(!capture.text.contains("Deleted"))
+  }
+
+  @Test func saysTheBuildIsReleasedWhenDeletingFails() throws {
+    let repository = try repository(keep: 1, tags: ["1.2.0", "1.3.0-next.1"])
+    defer { repository.remove() }
+    let host = try host(["1.3.0-next.1"])
+    host.failToDelete = true
+    let error = thrownError { _ = try workflow(repository, host: host).run(bump: nil, date: date, dryRun: false, channel: "next") }
+    #expect(
+      error?.message == "Released 1.3.0-next.2, but deleting older builds of next failed: Deleting the release failed.")
+    #expect(host.releases.map(\.tag).contains("1.3.0-next.2"))
+  }
+
+  @Test func deletesNothingInADryRunOrARelease() throws {
+    let repository = try repository(keep: 1, tags: ["1.2.0", "1.3.0-next.1"])
+    defer { repository.remove() }
+    let host = try host(["1.3.0-next.1"])
+    let capture = Capture()
+    _ = try workflow(repository, host: host, capture: capture).run(bump: nil, date: date, dryRun: true, channel: "next")
+    #expect(capture.text.contains("The GitHub Releases and tags of 1.3.0-next.1 would be deleted, to keep 1 builds of next with this one."))
+    _ = try workflow(repository, host: host).run(bump: nil, date: date, dryRun: false)
+    #expect(host.deleted.isEmpty)
+  }
+
+  @Test(arguments: [
+    (#"{ "channels": { "next": { "keep": 0 } } }"#, "Invalid spr.json: channels.next.keep must be 1 or more."),
+    (
+      #"{ "channels": { "next": { "keep": 2, "destinations": [] } } }"#,
+      "Invalid spr.json: channels.next.keep deletes old GitHub Releases, so the channel needs the github destination."
+    ),
+  ])
+  func refusesAnInvalidKeep(_ json: String, _ message: String) {
+    #expect(thrownError { _ = try JSONDecoder().decode(Configuration.self, from: Data(json.utf8)) }?.message == message)
+  }
+
+  @Test func readsTheKeep() throws {
+    let data = Data(#"{ "channels": { "next": { "keep": 5 } } }"#.utf8)
+    #expect(try JSONDecoder().decode(Configuration.self, from: data).channels["next"] == Configuration.Channel(keep: 5))
+    #expect(Configuration.Channel().keep == nil)
+  }
+
+  @Test func listsAndDeletesGitHubReleases() throws {
+    let runner = RoutedRunner { executable, arguments in
+      guard executable == "gh" else { return nil }
+      return arguments.first == "api" ? RoutedRunner.ok("1.2.0\tfalse\n1.3.0-next.1\ttrue") : RoutedRunner.ok()
+    }
+    let host = GitHubCLIHost(runner: runner, root: FileManager.default.temporaryDirectory)
+    #expect(
+      try host.publishedReleases() == [
+        HostedRelease(tag: "1.2.0", prerelease: false), HostedRelease(tag: "1.3.0-next.1", prerelease: true),
+      ])
+    try host.deleteRelease(tag: "1.3.0-next.1")
+    #expect(
+      runner.calls.map(\.arguments) == [
+        [
+          "api", "--paginate", "repos/{owner}/{repo}/releases?per_page=100", "--jq",
+          ".[] | select(.draft | not) | [.tag_name, (.prerelease | tostring)] | @tsv",
+        ],
+        ["release", "delete", "1.3.0-next.1", "--cleanup-tag", "--yes"],
+      ])
+  }
+
+  @Test func reportsAnUnreadableReleaseList() {
+    let runner = RoutedRunner { executable, _ in executable == "gh" ? RoutedRunner.ok("1.2.0") : nil }
+    #expect(throws: ReleaseError("Cannot read the list of GitHub Releases: 1.2.0")) {
+      _ = try GitHubCLIHost(runner: runner, root: FileManager.default.temporaryDirectory).publishedReleases()
+    }
+  }
+
+  @Test func needsAHostThatCanDelete() throws {
+    #expect(throws: ReleaseError("This release host cannot list releases.")) { _ = try MinimalHost().publishedReleases() }
+    #expect(throws: ReleaseError("This release host cannot delete releases.")) { try MinimalHost().deleteRelease(tag: "x") }
+  }
+}

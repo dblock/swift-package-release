@@ -44,6 +44,7 @@ A version such as `1.3.0-rc.1`, in the changelog heading or as the argument, is 
 - The checkout must be clean and on the release branch, or a listed [maintenance branch](configuration.md#maintenance-branches), and its commit must be in the history of that branch on the remote. It may be behind the tip, since CI can finish after newer commits are pushed. It may not be older than the latest release in the history of that branch, since its build would claim to follow that release.
 - Builds never become the latest release: `spr release` and `spr version` ignore the tags of every declared channel. A manual prerelease named like a build of a channel, such as `1.3.0-next.2`, is taken for one, so leave the channel's name to its builds.
 - Each build gets a new tag, and no tag ever moves. If another build pushes the same tag first, the push fails and says so. Run the builds of a channel one at a time, in a concurrency group, as RELEASING shows.
+- With [`keep`](configuration.md#prerelease-channels), older builds of the channel are deleted last, after each build. A dry run names them. A failure there says the build is released, fails the command, and leaves the rest for the next build. The `failure` command runs then, and `success` does not.
 - A rerun for a commit that already has a build of the same release finishes that build instead of making another: it reuses the tag and its notes, skips the `validate` commands, creates the GitHub Release if it is missing, and rebuilds the assets from the tagged commit. A hosted asset with the same SHA-256 is kept, and one that differs stops the build and is never replaced.
 
 #### Using Prerelease Builds
@@ -58,6 +59,8 @@ Swift Package Manager never picks a prerelease from a plain requirement such as 
 ```
 
 The range admits other prereleases too. `0.2.0-rc.1` sorts after `0.2.0-next.14`, and the final `0.2.0` sorts after both. Builds of `1.0.0`, such as `1.0.0-next.1`, are outside the range, since its upper bound has no prerelease identifiers.
+
+A channel with `keep` deletes old builds and their tags, so a package pinned to one, with `exact:` or in `Package.resolved`, stops resolving once its build is deleted. Pins to builds are short-lived, so prefer a `from:` range and run `swift package update`.
 
 GitHub's latest release skips prereleases. To find the newest build of the channel by version, list its tags, replacing `next` with the channel.
 

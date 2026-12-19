@@ -41,9 +41,12 @@ public struct Configuration: Equatable, Sendable {
   public struct Channel: Equatable, Sendable {
     /// Where each build is published besides its tag. Defaults to `["github"]`.
     public var destinations: [Destination] = [.github]
+    /// How many builds to keep. After a build, the GitHub Releases and tags of older ones are deleted. Absent keeps every build.
+    public var keep: Int?
 
-    public init(destinations: [Destination] = [.github]) {
+    public init(destinations: [Destination] = [.github], keep: Int? = nil) {
       self.destinations = destinations
+      self.keep = keep
     }
 
     /// Whether a build is published to the destination.
@@ -212,7 +215,7 @@ extension Configuration: Decodable {
     }
   }
 
-  private static let channelKeys: Set<String> = ["destinations"]
+  private static let channelKeys: Set<String> = ["destinations", "keep"]
 
   private mutating func decodeChannels(_ container: KeyedDecodingContainer<AnyKey>, _ key: (String) -> AnyKey) throws {
     guard container.contains(key("channels")) else { return }
@@ -236,6 +239,15 @@ extension Configuration: Decodable {
       var channel = Channel()
       if let names = try settings.decodeIfPresent([String].self, forKey: key("destinations")) {
         channel.destinations = try Self.destinations(names, in: "channels.\(name).destinations")
+      }
+      if let keep = try settings.decodeIfPresent(Int.self, forKey: key("keep")) {
+        guard keep >= 1 else { throw ReleaseError("Invalid \(Configuration.fileName): channels.\(name).keep must be 1 or more.") }
+        guard channel.publishes(to: .github) else {
+          throw ReleaseError(
+            "Invalid \(Configuration.fileName): channels.\(name).keep deletes old GitHub Releases, so the channel needs the github destination."
+          )
+        }
+        channel.keep = keep
       }
       if !assets.isEmpty, !channel.publishes(to: .github) {
         throw ReleaseError(

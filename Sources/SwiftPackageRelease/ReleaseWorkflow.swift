@@ -788,6 +788,15 @@ extension ReleaseWorkflow {
       }
       if attester != nil { report("Before the tag, the assets and their inventory would be attested, and the attestations checked.") }
       report("Nothing would be pushed to a branch, and the changelog would not change.")
+      if let keep = configuration.channels[channel]?.keep, let host {
+        // Listing is read-only, so the dry run names what would go, as of now.
+        let old = try oldBuilds(of: channel, keep: keep, current: plan.tag, host: host)
+        report(
+          old.isEmpty
+            ? "No older build of \(channel) would be deleted, since \(keep) are kept with this one."
+            : "The GitHub Releases and tags of \(old.joined(separator: ", ")) would be deleted, to keep \(keep) builds of \(channel) with this one."
+        )
+      }
       if destinations.contains(.swiftPackageIndex) {
         report("After the build, the package would be checked on the Swift Package Index and submitted if it is not listed.")
       }
@@ -892,7 +901,35 @@ extension ReleaseWorkflow {
     }
     if let retained { try? FileManager.default.removeItem(at: retained.directory) }
     submitToPackageIndex(destinations)
+    // Last, since the build is public: a failure fails the command, as a failed success command does, and leaves the rest for the
+    // next build.
+    if let keep = configuration.channels[channel]?.keep, let host {
+      do {
+        let old = try oldBuilds(of: channel, keep: keep, current: plan.tag, host: host)
+        for tag in old { try host.deleteRelease(tag: tag) }
+        if !old.isEmpty {
+          report("Deleted the GitHub Releases and tags of \(old.joined(separator: ", ")), to keep \(keep) builds of \(channel).")
+        }
+      } catch {
+        let message = (error as? ReleaseError)?.message ?? error.localizedDescription
+        throw ReleaseError("Released \(plan.version), but deleting older builds of \(channel) failed: \(message)")
+      }
+    }
     report("Released \(plan.version).")
     return plan
+  }
+
+  /// The tags of the builds of a channel to delete, oldest first: all but the current build and the newest `keep - 1` others. Only
+  /// prereleases whose tag is exactly a build of the channel count. A final release, another channel, and another prerelease never
+  /// do.
+  private func oldBuilds(of channel: String, keep: Int, current: String, host: ReleaseHost) throws -> [String] {
+    let builds = try host.publishedReleases().compactMap { release -> (version: Version, tag: String)? in
+      guard release.prerelease, release.tag.hasPrefix(configuration.tagPrefix),
+        let version = Version(String(release.tag.dropFirst(configuration.tagPrefix.count))),
+        PrereleaseChannel.build(of: version, channel: channel) != nil
+      else { return nil }
+      return (version, release.tag)
+    }.sorted { $0.version > $1.version }
+    return builds.filter { $0.tag != current }.dropFirst(keep - 1).reversed().map(\.tag)
   }
 }

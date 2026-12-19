@@ -9,11 +9,34 @@ public protocol ReleaseHost: Sendable {
   /// Attaches files from a directory to the release, in order. A hosted asset with the same name, size, and SHA-256 is kept, one that
   /// differs stops with an error and is never replaced, and the others are uploaded. Returns the names it uploaded.
   func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String]
+  /// The published releases, without drafts, for removing old builds of a prerelease channel.
+  func publishedReleases() throws -> [HostedRelease]
+  /// Deletes a release and its tag, for removing old builds of a prerelease channel.
+  func deleteRelease(tag: String) throws
+}
+
+/// A published release, as a host lists it.
+public struct HostedRelease: Equatable, Sendable {
+  public let tag: String
+  public let prerelease: Bool
+
+  public init(tag: String, prerelease: Bool) {
+    self.tag = tag
+    self.prerelease = prerelease
+  }
 }
 
 extension ReleaseHost {
   public func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String] {
     throw ReleaseError("This release host cannot attach assets.")
+  }
+
+  public func publishedReleases() throws -> [HostedRelease] {
+    throw ReleaseError("This release host cannot list releases.")
+  }
+
+  public func deleteRelease(tag: String) throws {
+    throw ReleaseError("This release host cannot delete releases.")
   }
 }
 
@@ -39,6 +62,27 @@ public struct GitHubCLIHost: ReleaseHost {
 
   public func releaseExists(tag: String) throws -> Bool {
     try runner.run("gh", ["release", "view", tag], in: root).status == 0
+  }
+
+  public func publishedReleases() throws -> [HostedRelease] {
+    // Every page, one tab-separated tag and prerelease flag per line. Tag names cannot have tabs or newlines.
+    let output = try runner.output(
+      "gh",
+      [
+        "api", "--paginate", "repos/{owner}/{repo}/releases?per_page=100", "--jq",
+        ".[] | select(.draft | not) | [.tag_name, (.prerelease | tostring)] | @tsv",
+      ], in: root)
+    return try output.split(separator: "\n").map { line in
+      let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+      guard fields.count == 2, ["true", "false"].contains(fields[1]) else {
+        throw ReleaseError("Cannot read the list of GitHub Releases: \(line)")
+      }
+      return HostedRelease(tag: String(fields[0]), prerelease: fields[1] == "true")
+    }
+  }
+
+  public func deleteRelease(tag: String) throws {
+    try runner.output("gh", ["release", "delete", tag, "--cleanup-tag", "--yes"], in: root)
   }
 
   public func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String] {
