@@ -78,6 +78,23 @@ jobs:
 
 The reusable workflow asks for `contents: write`, to push and create the GitHub Release, and `actions: read`, for [artifact downloads](docs/configuration.md#downloads). A called workflow cannot have more than its caller grants, so grant both. Pin both the workflow and `spr-ref` to a release tag of this repository once one exists. The job checks out the branch it was dispatched on, and `spr` refuses to release from a branch other than the default branch unless `branches` in `spr.json` lists it.
 
+### Running in a Container
+
+The release job runs on `macos-26` by default. To release on the same environment as the package's CI, set `runs-on` to another GitHub-hosted runner label, and `container` to a Swift image, which needs a Linux runner. Pin the image by digest. An empty `container`, the default, runs the job on the runner itself.
+
+The [Swift images](https://hub.docker.com/_/swift) have Git and `unzip`, but not the GitHub CLI, which `spr` uses for the GitHub Release, or `curl`, which the `swift-package-index` destination uses. Install them with `system-setup-command`, JSON argv that runs first in the job, before anything is checked out, as the image's user. It gets no token, no action inputs, and no `ACTIONS_*` runner credentials, and it cannot call a file from the package, which is not checked out yet.
+
+```yaml
+    with:
+      bump: ${{ inputs.bump }}
+      spr-ref: master
+      runs-on: ubuntu-24.04
+      container: swift:6.4@sha256:<digest>
+      system-setup-command: '["sh", "-c", "apt-get update && apt-get install -y --no-install-recommends gh curl"]'
+```
+
+The image must use glibc, because GitHub runs JavaScript actions, such as checkout and the system setup step, with its own Node.js inside the container. When an image defines no `PATH`, the job keeps the search path the container starts with. The workspace belongs to the runner's user, so the job marks it as a Git `safe.directory` for the image's user. Steps run as the image's user, which is root in the Swift images, so `validate` commands run as root too.
+
 ## Releasing Files Built by Other Jobs
 
 To attach binaries built on several runners, build them in earlier jobs of the release workflow, upload each as an artifact, and list the artifacts in [`download`](docs/configuration.md#downloads).
