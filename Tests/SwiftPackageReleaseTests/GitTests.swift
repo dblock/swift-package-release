@@ -103,7 +103,7 @@ import Testing
     defer { repository.remove() }
     try repository.write("a.txt", "a")
     try repository.git.commit(paths: ["a.txt"], message: "Add a")
-    try repository.git.tag("9.0.0")
+    try repository.git.tag("9.0.0", message: "Release 9.0.0\n")
     try repository.git.pushAtomically(remote: "origin", refspecs: ["HEAD:refs/heads/master", "refs/tags/9.0.0"])
     let actual = try repository.git.remoteTag(remote: "origin", tag: "9.0.0")
     let expected = try repository.git.head()
@@ -122,7 +122,7 @@ import Testing
 
     try repository.write("a.txt", "a")
     try repository.git.commit(paths: ["a.txt"], message: "Add a")
-    try repository.git.tag("9.0.0")
+    try repository.git.tag("9.0.0", message: "Release 9.0.0\n")
     #expect(throws: ReleaseError.self) {
       try repository.git.pushAtomically(remote: "origin", refspecs: ["HEAD:refs/heads/master", "refs/tags/9.0.0"])
     }
@@ -170,5 +170,26 @@ import Testing
     try repository.git.restore(["CHANGELOG.md"])
     #expect(try repository.read("CHANGELOG.md") == original)
     #expect(try repository.git.isClean())
+  }
+
+  @Test func tagsWithTheMessageVerbatim() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    let message = "Release 9.0.0\n\n## What's Changed\n\n# Not a comment\n  * Indented   \n\n\n**Full Changelog**: x\n"
+    try repository.git.tag("9.0.0", message: message)
+    #expect(try repository.gitWork("cat-file", "-t", "9.0.0") == "tag")
+    // Read without trimming, so the stored message is compared byte for byte.
+    let object = try ProcessRunner().run("git", ["cat-file", "tag", "9.0.0"], in: repository.work).output
+    #expect(object.hasSuffix("\n\n" + message))
+    let head = try repository.git.head()
+    #expect(try repository.gitWork("rev-parse", "9.0.0^{commit}") == head)
+  }
+
+  @Test func knowsWhetherThereIsAnIdentity() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    #expect(try repository.git.hasIdentity())
+    let runner = SelectiveRunner(failing: { $0 == ["git", "var", "GIT_COMMITTER_IDENT"] })
+    #expect(try !Git(runner: runner, root: repository.work).hasIdentity())
   }
 }
