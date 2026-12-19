@@ -4,7 +4,7 @@ Read [CONTRIBUTING](CONTRIBUTING.md) and [DESIGN](DESIGN.md) before changing any
 
 ## Purpose and Non-goals
 
-`spr` releases a Swift package: changelog, version references, commit, tag, push, GitHub Release, verification. It is not a registry client, a build system, or a CocoaPods publisher. See DESIGN for the full list of non-goals.
+`spr` releases a Swift package: changelog, version references, commit, project-built release assets, tag, push, GitHub Release, verification. It is not a registry client, a build system, or a CocoaPods publisher. See DESIGN for the full list of non-goals.
 
 ## Layout
 
