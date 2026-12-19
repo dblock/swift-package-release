@@ -11,6 +11,14 @@ on:
         description: Runner that builds spr and runs the validation commands.
         type: string
         default: macos-26
+      container:
+        description: Container image for the release job, such as swift:6.4 pinned by digest. Needs a Linux runner. Empty runs on the runner.
+        type: string
+        default: ''
+      system-setup-command:
+        description: JSON argv run first in the job, before checkout and without the token, such as to install the GitHub CLI in a container.
+        type: string
+        default: ''
       spr-repository:
         description: Repository that spr is built from.
         type: string
@@ -39,6 +47,7 @@ jobs:
     # spr decides which branches may release: the default branch, or the ones listed in `branches` in spr.json.
     if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') }}
     runs-on: ${{ inputs.runs-on }}
+    container: ${{ inputs.container }}
     environment: release
     timeout-minutes: 60
     env:
@@ -46,6 +55,35 @@ jobs:
       SPR_BUMP: ${{ inputs.bump }}
       SPR_DIRECTORY: ${{ inputs.directory }}
     steps:
+      - name: Keep Container Search Path
+        if: inputs.container != ''
+        shell: sh
+        # GitHub rebuilds PATH from the image's own PATH once a step adds to it, so an image without one would lose its system
+        # directories.
+        run: echo "$PATH" >> "$GITHUB_PATH"
+      - name: Set Up System
+        if: inputs.system-setup-command != ''
+        uses: actions/github-script@v9
+        env:
+          SPR_SYSTEM_SETUP_COMMAND: ${{ inputs.system-setup-command }}
+        with:
+          script: |
+            let argv;
+            try {
+              argv = JSON.parse(process.env.SPR_SYSTEM_SETUP_COMMAND);
+            } catch {}
+            if (!Array.isArray(argv) || argv.length === 0 || argv[0] === '' || !argv.every((arg) => typeof arg === 'string')) {
+              throw new Error('system-setup-command must be JSON argv.');
+            }
+            // The command gets no token, no action inputs, and no ACTIONS_* runner credentials for the cache, artifacts, or OIDC.
+            const env = Object.fromEntries(
+              Object.entries(process.env).filter(
+                ([name]) => !name.startsWith('INPUT_') && !name.startsWith('ACTIONS_') && name !== 'GH_TOKEN' && name !== 'GITHUB_TOKEN',
+              ),
+            );
+            const result = require('child_process').spawnSync(argv[0], argv.slice(1), { env, stdio: 'inherit' });
+            if (result.error) throw result.error;
+            if (result.status !== 0) throw new Error(`system-setup-command exited with ${result.status ?? result.signal}.`);
       - name: Check Out Release Branch
         uses: actions/checkout@v7
         with:
@@ -61,10 +99,14 @@ jobs:
           git -C "$RUNNER_TEMP/spr" fetch --quiet --depth 1 "https://github.com/$SPR_REPOSITORY.git" "$SPR_REF"
           git -C "$RUNNER_TEMP/spr" checkout --quiet FETCH_HEAD
       - name: Build spr
-        working-directory: ${{ runner.temp }}/spr
-        run: swift build -c release --product spr
+        # $RUNNER_TEMP, not runner.temp, which names the host's path in a container.
+        run: swift build -c release --product spr --package-path "$RUNNER_TEMP/spr"
       - name: Configure Git Identity
+        env:
+          SPR_CONTAINER: ${{ inputs.container }}
         run: |
+          # In a container, the workspace belongs to the runner's user and steps run as the image's, so Git refuses it otherwise.
+          if [ -n "$SPR_CONTAINER" ]; then git config --global --add safe.directory "$GITHUB_WORKSPACE"; fi
           git config --local user.name 'github-actions[bot]'
           git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
       - name: Release
