@@ -101,8 +101,22 @@ public struct Git: Sendable {
     try run(["commit", "--quiet", "-m", message, "--"] + paths)
   }
 
-  public func tag(_ name: String) throws {
-    try run(["tag", name])
+  /// Whether Git knows who commits and tags, from `user.name` and `user.email` or the environment.
+  public func hasIdentity() throws -> Bool {
+    try runner.run("git", ["var", "GIT_COMMITTER_IDENT"], in: root).status == 0
+  }
+
+  /// Creates an annotated tag at `HEAD` with the message exactly as given.
+  public func tag(_ name: String, message: String) throws {
+    // A file keeps a long message off the command line, and verbatim cleanup keeps its lines, including Markdown headings.
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("spr-tag-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: file) }
+    do {
+      try Data(message.utf8).write(to: file)
+    } catch {
+      throw ReleaseError("Cannot write the message of the tag \(name): \(error.localizedDescription)")
+    }
+    try run(["tag", "--annotate", "--cleanup=verbatim", "--file", file.path, name, "HEAD"])
   }
 
   /// Pushes the refs together, so that the remote gets all of them or none.

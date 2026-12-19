@@ -83,6 +83,10 @@ public struct ReleaseWorkflow: Sendable {
     for reference in configuration.versionReferences + configuration.releaseReferences {
       _ = try References.updated(try read(reference.file), for: reference, version: version)
     }
+    // The release commit and the annotated tag both record who made them.
+    guard try git.hasIdentity() else {
+      throw ReleaseError("Git does not know who is releasing. Set user.name and user.email.")
+    }
     if configuration.publishes(to: .github) && host == nil {
       throw ReleaseError("The github destination is configured but there is no host to create the release.")
     }
@@ -236,7 +240,8 @@ public struct ReleaseWorkflow: Sendable {
     var retained: RetainedAssets?
     do {
       retained = try buildAssets(plan: plan, releaseCommit: releaseCommit)
-      try git.tag(plan.tag)
+      // The tag keeps the notes, so a release that stops after the push can be finished with the text it would have published.
+      try git.tag(plan.tag, message: Self.tagMessage(plan))
     } catch {
       if let retained { try? FileManager.default.removeItem(at: retained.directory) }
       // Nothing is tagged or pushed, so undo the release commit and the checkout can release again.
@@ -310,6 +315,13 @@ public struct ReleaseWorkflow: Sendable {
       try? FileManager.default.removeItem(at: directory)
       throw error
     }
+  }
+
+  /// The message of the annotated release tag: a `Release X.Y.Z` subject, an empty line, and the release notes.
+  static func tagMessage(_ plan: ReleasePlan) -> String {
+    var notes = plan.notes
+    while notes.last?.isNewline == true { notes.removeLast() }
+    return "Release \(plan.version)\n\n\(notes)\n"
   }
 
   /// The package name in the inventory, from the URL of the remote.
