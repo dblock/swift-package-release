@@ -59,7 +59,7 @@ A GitHub Release can carry files that the project builds, such as an XCFramework
 - Each glob must match at least one regular file. A matching symbolic link, a path with `..` or a leading `/`, and two files with the same name, ignoring case, are rejected. Names may have letters, digits, and `. _ - +`, and must not start with a dot or be the name of the inventory, since GitHub would change them. A directory such as an `.xcframework` is not a file, so archive it in the package command.
 - `artifactCheckCommand` checks the files after `spr` has copied them, such as by unpacking an archive and comparing its checksum. It runs against the copies, not the files the package command wrote.
 
-All three are needed together, and they need the `github` destination. `packageCommand` or `artifactCheckCommand` without `assets` is an error. Without any of them, a release attaches nothing.
+All three are needed together, and they need the `github` destination. With [`download`](#downloads), `packageCommand` is optional. `packageCommand`, `artifactCheckCommand`, or `download` without `assets` is an error. Without any of them, a release attaches nothing.
 
 Both commands are programs with arguments, like `validate`, and run in the package root. These placeholders in their arguments are replaced, and the same values are set as environment variables.
 
@@ -71,13 +71,52 @@ Both commands are programs with arguments, like `validate`, and run in the packa
 
 The commands must not change the checkout, so write their output to an ignored directory, such as `.build`. A release with assets goes like this.
 
-1. After the release commit, the package command runs, and the checkout must still be clean.
+1. After the release commit, the [downloads](#downloads) run, then the package command, and the checkout must still be clean.
 2. The matching files are copied, unchanged, into a new temporary directory, with an inventory named `<name>-<version>.assets.json`. `<name>` is the last part of the remote's URL without `.git`, such as `swift-package-release`. The inventory lists the name, the version, the release commit, and the name, size, and SHA-256 of each file.
 3. The check command runs, the checkout must still be clean, and every copy must still have the size and SHA-256 it had.
 4. Only then is the release commit tagged and pushed. If any step before fails, `spr` undoes the release commit, which was not pushed, and nothing is published.
 5. After the GitHub Release is created, the copies are checked again and attached to it, the inventory last. GitHub's list of assets is read back, and each must have the size and SHA-256 of its copy.
 
 The inventory is attached too, so a consumer can check what was released and from which commit. `spr` creates the GitHub Release itself, so it normally has no assets yet. If it has one with the same name, that asset is kept when its size and SHA-256 match, and one that differs stops the release instead of being replaced. The temporary directory is removed after a release. When attaching fails, it is kept, its path is printed, and [RELEASING](../RELEASING.md#recovery) describes how to finish. The reusable workflow uploads no workflow artifacts of its own.
+
+## Downloads
+
+Assets can include files that `spr` does not build: binaries that other jobs built on macOS, Linux, or Windows runners, assets of an earlier release, or a pinned file from the web. List them in `download`. They are downloaded after the release commit and before the package command, so the package command can repackage them, or `assets` can select them as they are.
+
+```json
+{
+  "packageCommand": ["scripts/sign-binaries", ".build/tools/signer-2.1.tar.gz", ".build/release-assets"],
+  "artifactCheckCommand": ["scripts/check-binaries", "{artifact-directory}"],
+  "assets": [".build/release-assets/*", ".build/previous/*"],
+  "download": [
+    { "artifact": "binary-*", "into": ".build/release-assets" },
+    { "release": "1.2.0", "asset": "Widget-1.2.0-*.zip", "into": ".build/previous" },
+    { "url": "https://example.com/tools/signer-2.1.tar.gz", "sha256": "<64 hexadecimal digits>", "into": ".build/tools" }
+  ]
+}
+```
+
+Each entry has one source and an `into` directory.
+
+| Keys                        | Downloads                                                                                                                                                                                                                  |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `artifact`                  | Every artifact of the current GitHub Actions run whose name matches, each ZIP extracted into `into`. The run must have at least one match, none expired or empty, none from another run, and no two with the same name. |
+| `release` and `asset`       | Every asset of this repository's published release with that tag whose name matches `asset`. A draft does not count, and there must be at least one match.                                                               |
+| `url`, `sha256`, and `name` | One HTTPS file, saved as `name`, which defaults to the last part of the path of the URL. The download fails unless its SHA-256 equals `sha256`.                                                                              |
+
+`artifact` and `asset` are a name, or a glob when they have `*`, `?`, `[`, or `{`. With `download`, `packageCommand` is optional. Swift Package Manager has no registry and no package archive, so downloaded files can only feed the package command and the assets, and `download` needs `assets`.
+
+`spr` checks every `into` in the plan, including a dry run, and again before anything is downloaded.
+
+- It is relative to the package root, outside `.git`, and does not pass through a file or a symbolic link.
+- Git ignores it, such as a directory under `.build`. A pattern that only matches directories, such as `/dist/`, works before the directory exists.
+- It is empty or does not exist yet. A failed download leaves files behind, so remove the directory to try again.
+
+Files land under `into` unchanged. Two downloads that produce the same path fail instead of replacing each other. A ZIP entry that is not a regular file, such as a symbolic link, or whose path leaves the directory is rejected before anything is extracted, and the sizes an artifact declares may add up to at most 1 GiB. Each extracted file must have its declared size. `spr` lists the entries itself and then extracts the ZIP with `unzip`, which macOS and the GitHub runners have.
+
+Artifact and release downloads use `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`. They check the SHA-256 digest that GitHub reports when it reports one, and release assets also check their size. Each download is at most 1 GiB. The token goes only to GitHub's API, and follows a redirect only to the same host. It never reaches the signed storage location that the API redirects to, or a `url` download, and redirects must stay on HTTPS. `GITHUB_API_URL` and `GITHUB_REPOSITORY` are used when they are set, as they are in Actions, and otherwise the API is `https://api.github.com` and the repository comes from the remote.
+
+Artifact downloads work only inside GitHub Actions, where `GITHUB_RUN_ID` names the run, and need the `actions: read` permission. A release that has no artifact entry does not need a run. Every run of `spr release` downloads again, since `spr` keeps no state between runs. See [Releasing Files Built by Other Jobs](../RELEASING.md#releasing-files-built-by-other-jobs) for a workflow.
 
 ## Other Options
 

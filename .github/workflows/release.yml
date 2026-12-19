@@ -26,6 +26,8 @@ on:
 
 permissions:
   contents: write
+  # Lists and downloads the artifacts of the run, for `download` entries in spr.json.
+  actions: read
 
 concurrency:
   group: swift-package-release-${{ github.repository }}

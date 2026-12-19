@@ -332,3 +332,54 @@ extension TestRepository {
     try gitWork("config", "url.\(remote.path).insteadOf", url)
   }
 }
+
+extension Fetcher {
+  /// Collects what a fetcher hands over, for tests.
+  func artifacts(matching: (String) -> Bool) throws -> [FetchedFile] {
+    var files: [FetchedFile] = []
+    try artifacts(matching: matching) { files.append($0) }
+    return files
+  }
+
+  func releaseAssets(tag: String, matching: (String) -> Bool) throws -> [FetchedFile] {
+    var files: [FetchedFile] = []
+    try releaseAssets(tag: tag, matching: matching) { files.append($0) }
+    return files
+  }
+}
+
+/// Fetches canned files and records what was asked for.
+final class FakeFetcher: Fetcher, @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: [String] = []
+  var artifactFiles: [FetchedFile] = []
+  var releaseFiles: [FetchedFile] = []
+  var urlData = Data()
+
+  var calls: [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    return storage
+  }
+
+  private func record(_ call: String) {
+    lock.lock()
+    storage.append(call)
+    lock.unlock()
+  }
+
+  func artifacts(matching: (String) -> Bool, each: (FetchedFile) throws -> Void) throws {
+    record("artifacts")
+    for file in artifactFiles where matching(file.name) { try each(file) }
+  }
+
+  func releaseAssets(tag: String, matching: (String) -> Bool, each: (FetchedFile) throws -> Void) throws {
+    record("release \(tag)")
+    for file in releaseFiles where matching(file.name) { try each(file) }
+  }
+
+  func file(at url: URL) throws -> Data {
+    record("url \(url.absoluteString)")
+    return urlData
+  }
+}

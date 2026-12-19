@@ -62,7 +62,7 @@ To publish GitHub's generated release notes, which list the merged pull requests
 
 - [Commands](docs/commands.md) covers `spr release`, `spr version`, `spr index`, the version argument, and the checks that stop a release.
 - [Changelog](docs/changelog.md) covers the two heading styles, what `spr` rewrites, and GitHub's generated release notes.
-- [Configuration](docs/configuration.md) covers `spr.json`: version references, validation commands, release assets, maintenance branches, the Swift Package Index step, and the other options.
+- [Configuration](docs/configuration.md) covers `spr.json`: version references, validation commands, release assets and downloads, maintenance branches, the Swift Package Index step, and the other options.
 - [RELEASING](RELEASING.md) covers releasing from GitHub Actions, and recovering a release that stopped part way.
 
 ## Contributing
