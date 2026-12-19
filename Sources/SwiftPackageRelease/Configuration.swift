@@ -37,6 +37,19 @@ public struct Configuration: Equatable, Sendable {
     case semantic
   }
 
+  /// Where the builds of a prerelease channel go.
+  public struct Channel: Equatable, Sendable {
+    /// Where each build is published besides its tag. Defaults to `["github"]`.
+    public var destinations: [Destination] = [.github]
+
+    public init(destinations: [Destination] = [.github]) {
+      self.destinations = destinations
+    }
+
+    /// Whether a build is published to the destination.
+    public func publishes(to destination: Destination) -> Bool { destinations.contains(destination) }
+  }
+
   public static let fileName = "spr.json"
 
   /// The changelog, relative to the root.
@@ -73,6 +86,8 @@ public struct Configuration: Equatable, Sendable {
   public var success: [String]?
   /// The command run in the root after a release fails, with the error in `SPR_ERROR`. Its own failure is only reported.
   public var failure: [String]?
+  /// The prerelease channels by name, such as `next`. `spr release next` releases the next build of a channel. None by default.
+  public var channels: [String: Channel] = [:]
 
   /// Whether a release is published to the destination.
   public func publishes(to destination: Destination) -> Bool { destinations.contains(destination) }
@@ -87,7 +102,7 @@ public struct Configuration: Equatable, Sendable {
       && lhs.validate == rhs.validate && lhs.destinations == rhs.destinations && lhs.assets == rhs.assets
       && lhs.packageCommand == rhs.packageCommand && lhs.artifactCheckCommand == rhs.artifactCheckCommand
       && lhs.download.elementsEqual(rhs.download) { $0.isEqual(to: $1) } && lhs.success == rhs.success && lhs.failure == rhs.failure
-      && lhs.workflow == rhs.workflow
+      && lhs.workflow == rhs.workflow && lhs.channels == rhs.channels
   }
 
   /// Reads `spr.json` from the root, or returns the defaults when there is none.
@@ -125,6 +140,7 @@ extension Configuration: Decodable {
   private static let knownKeys: Set<String> = [
     "changelog", "changelogFormat", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate",
     "destinations", "assets", "packageCommand", "artifactCheckCommand", "download", "success", "failure", "workflow",
+    "channels",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -183,6 +199,7 @@ extension Configuration: Decodable {
     try decodeAssets(container, key)
     success = try Self.command("success", container, key)
     failure = try Self.command("failure", container, key)
+    try decodeChannels(container, key)
     if changelogFormat == .githubReleaseNotes {
       // The format never reads a changelog file, so a path for one would be silently ignored.
       if container.contains(key("changelog")) {
@@ -193,6 +210,55 @@ extension Configuration: Decodable {
         throw ReleaseError("Invalid \(Configuration.fileName): the github-release-notes changelogFormat needs the github destination.")
       }
     }
+  }
+
+  private static let channelKeys: Set<String> = ["destinations"]
+
+  private mutating func decodeChannels(_ container: KeyedDecodingContainer<AnyKey>, _ key: (String) -> AnyKey) throws {
+    guard container.contains(key("channels")) else { return }
+    let channels = try container.nestedContainer(keyedBy: AnyKey.self, forKey: key("channels"))
+    for name in channels.allKeys.map(\.stringValue).sorted() {
+      guard PrereleaseChannel.isValid(name) else {
+        throw ReleaseError(
+          "Invalid \(Configuration.fileName): the channel \"\(name)\" must be lowercase letters, digits, and hyphens, and start with a letter."
+        )
+      }
+      guard !PrereleaseChannel.reserved.contains(name) else {
+        throw ReleaseError("Invalid \(Configuration.fileName): \(name) is a bump, so it cannot name a channel.")
+      }
+      guard try !channels.decodeNil(forKey: key(name)) else {
+        throw ReleaseError("Invalid \(Configuration.fileName): channels.\(name) must be an object, such as {}.")
+      }
+      let settings = try channels.nestedContainer(keyedBy: AnyKey.self, forKey: key(name))
+      for setting in settings.allKeys where !Self.channelKeys.contains(setting.stringValue) {
+        throw ReleaseError("Invalid \(Configuration.fileName): unknown key \"\(setting.stringValue)\" in channels.\(name).")
+      }
+      var channel = Channel()
+      if let names = try settings.decodeIfPresent([String].self, forKey: key("destinations")) {
+        channel.destinations = try Self.destinations(names, in: "channels.\(name).destinations")
+      }
+      if !assets.isEmpty, !channel.publishes(to: .github) {
+        throw ReleaseError(
+          "Invalid \(Configuration.fileName): assets are attached to the GitHub Release, so channels.\(name) needs the github destination.")
+      }
+      self.channels[name] = channel
+    }
+  }
+
+  /// Parses a list of destination names, which must be known and listed once.
+  private static func destinations(_ names: [String], in field: String) throws -> [Destination] {
+    var destinations: [Destination] = []
+    for name in names {
+      guard let destination = Destination(rawValue: name) else {
+        let known = Destination.allCases.map(\.rawValue).joined(separator: ", ")
+        throw ReleaseError("Invalid \(Configuration.fileName): unknown destination \"\(name)\" in \(field). Use \(known).")
+      }
+      guard !destinations.contains(destination) else {
+        throw ReleaseError("Invalid \(Configuration.fileName): destination \"\(name)\" is listed twice in \(field).")
+      }
+      destinations.append(destination)
+    }
+    return destinations
   }
 
   /// A program with its arguments, which must name a program.

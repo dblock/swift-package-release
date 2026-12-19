@@ -26,6 +26,20 @@ import Testing
     #expect(try repository.git.remoteBranchTip(remote: "origin", branch: "missing") == nil)
   }
 
+  @Test func readsATagMessageWithoutItsSignature() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    let signed = "Release 1.3.0\n\n- Added a thing.\n-----BEGIN PGP SIGNATURE-----\n\nabc\n-----END PGP SIGNATURE-----\n"
+    try repository.write("message", signed)
+    try repository.gitWork(
+      "tag", "--annotate", "--cleanup=verbatim", "--file", repository.work.appendingPathComponent("message").path, "1.3.0")
+    #expect(try repository.git.tagMessage("refs/tags/1.3.0") == "Release 1.3.0\n\n- Added a thing.")
+    #expect(try repository.git.tagMessage("refs/tags/1.2.0") == nil)
+    #expect(try repository.git.remoteTags(remote: "origin") == ["1.2.0": repository.git.head()])
+    #expect(try repository.git.isAncestor("refs/tags/1.2.0", of: "HEAD"))
+    #expect(throws: ReleaseError.self) { try repository.git.isAncestor("missing", of: "HEAD") }
+  }
+
   @Test func rejectsADetachedHead() throws {
     let repository = try TestRepository()
     defer { repository.remove() }

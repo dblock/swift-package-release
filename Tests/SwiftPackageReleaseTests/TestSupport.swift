@@ -52,6 +52,13 @@ final class FakeHost: ReleaseHost, @unchecked Sendable {
     lock.unlock()
   }
 
+  /// Forgets the releases, as if creating them had failed, and keeps the assets.
+  func removeReleases() {
+    lock.lock()
+    storage.removeAll()
+    lock.unlock()
+  }
+
   func releaseExists(tag: String) throws -> Bool {
     !hidesReleases && releases.contains { $0.tag == tag }
   }

@@ -6,8 +6,9 @@ public enum CLI {
     Usage: spr <command> [options]
 
     Commands:
-      release [major|minor|patch|X.Y.Z[-PRERELEASE]]
+      release [major|minor|patch|X.Y.Z[-PRERELEASE]|CHANNEL]
                                          Release the package. Without an argument, release the version in the changelog heading.
+                                         A channel in spr.json, such as next, releases its next prerelease build.
       version                            Print the latest released version.
       index                              Show where the package stands on the Swift Package Index, and ask to list it if it is not.
 
@@ -156,15 +157,23 @@ public enum CLI {
       case "release":
         guard rest.count <= 1 else { return usageError("release takes at most one argument.", errorOutput) }
         var bump: Bump?
+        var channel: String?
         if let argument = rest.first {
-          guard let parsed = Bump(argument: argument) else {
-            return usageError("\"\(argument)\" is not major, minor, patch, or a version such as 1.2.3 or 1.3.0-rc.1.", errorOutput)
+          if configuration.channels[argument] != nil {
+            channel = argument
+          } else if let parsed = Bump(argument: argument) {
+            bump = parsed
+          } else if PrereleaseChannel.isValid(argument), !PrereleaseChannel.reserved.contains(argument), !configuration.channels.isEmpty {
+            return usageError(ReleaseWorkflow.undeclaredChannel(argument, in: configuration), errorOutput)
+          } else {
+            return usageError(
+              "\"\(argument)\" is not major, minor, patch, a version such as 1.2.3 or 1.3.0-rc.1, or a channel such as next.", errorOutput)
           }
-          bump = parsed
         }
-        let host = configuration.publishes(to: .github) ? GitHubCLIHost(runner: runner, root: directory) : nil
+        let destinations = channel.flatMap { configuration.channels[$0]?.destinations } ?? configuration.destinations
+        let host = destinations.contains(.github) ? GitHubCLIHost(runner: runner, root: directory) : nil
         let index =
-          configuration.publishes(to: .swiftPackageIndex)
+          destinations.contains(.swiftPackageIndex)
           ? SwiftPackageIndexClient(runner: runner, root: directory, attempts: indexAttempts, interval: indexInterval) : nil
         var releaseNotes: ReleaseNotesProvider?
         if configuration.changelogFormat == .githubReleaseNotes {
@@ -199,7 +208,7 @@ public enum CLI {
         let workflow = ReleaseWorkflow(
           root: directory, configuration: configuration, runner: runner, host: host, index: index, releaseNotes: releaseNotes,
           fetcher: fetcher, attester: attester, report: output)
-        try workflow.run(bump: bump, date: date ?? today(now), dryRun: dryRun)
+        try workflow.run(bump: bump, date: date ?? today(now), dryRun: dryRun, channel: channel)
         return 0
       default:
         return usageError("Unknown command \(command).", errorOutput)
