@@ -57,11 +57,23 @@ public struct Configuration: Equatable, Sendable {
   public var packageCommand: [String]?
   /// The command that checks the retained copies of the assets before the release commit is tagged.
   public var artifactCheckCommand: [String]?
+  /// Files built elsewhere, downloaded after the release commit and before the package command, for the assets.
+  public var download: [any Download] = []
 
   /// Whether a release is published to the destination.
   public func publishes(to destination: Destination) -> Bool { destinations.contains(destination) }
 
   public init() {}
+
+  // Written out because downloads are of several types. Compare every stored property.
+  public static func == (lhs: Configuration, rhs: Configuration) -> Bool {
+    lhs.changelog == rhs.changelog && lhs.changelogFormat == rhs.changelogFormat && lhs.tagPrefix == rhs.tagPrefix
+      && lhs.remote == rhs.remote && lhs.branch == rhs.branch && lhs.branches == rhs.branches
+      && lhs.versionReferences == rhs.versionReferences && lhs.releaseReferences == rhs.releaseReferences
+      && lhs.validate == rhs.validate && lhs.destinations == rhs.destinations && lhs.assets == rhs.assets
+      && lhs.packageCommand == rhs.packageCommand && lhs.artifactCheckCommand == rhs.artifactCheckCommand
+      && lhs.download.elementsEqual(rhs.download) { $0.isEqual(to: $1) }
+  }
 
   /// Reads `spr.json` from the root, or returns the defaults when there is none.
   public static func load(from root: URL) throws -> Configuration {
@@ -97,7 +109,7 @@ extension Configuration: Decodable {
 
   private static let knownKeys: Set<String> = [
     "changelog", "changelogFormat", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate",
-    "destinations", "assets", "packageCommand", "artifactCheckCommand",
+    "destinations", "assets", "packageCommand", "artifactCheckCommand", "download",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -163,19 +175,22 @@ extension Configuration: Decodable {
     }
     packageCommand = try command("packageCommand")
     artifactCheckCommand = try command("artifactCheckCommand")
+    download = try container.decodeIfPresent([AnyDownload].self, forKey: key("download"))?.map(\.download) ?? []
     if let assets = try container.decodeIfPresent([String].self, forKey: key("assets")) {
       guard !assets.isEmpty else { throw ReleaseError("Invalid \(Configuration.fileName): assets lists no file.") }
       for pattern in assets { try ReleaseAssets.validate(pattern: pattern) }
       self.assets = assets
     }
     guard !assets.isEmpty else {
-      // Without assets, the commands would run for nothing.
-      for name in ["packageCommand", "artifactCheckCommand"] where container.contains(key(name)) {
+      // Without assets, the commands would run for nothing, and Swift has no package that downloads could go into.
+      for name in ["packageCommand", "artifactCheckCommand", "download"] where container.contains(key(name)) {
         throw ReleaseError("Invalid \(Configuration.fileName): \(name) needs assets.")
       }
       return
     }
-    guard packageCommand != nil else { throw ReleaseError("Invalid \(Configuration.fileName): assets need a packageCommand.") }
+    guard packageCommand != nil || !download.isEmpty else {
+      throw ReleaseError("Invalid \(Configuration.fileName): assets need a packageCommand or a download.")
+    }
     guard artifactCheckCommand != nil else {
       throw ReleaseError("Invalid \(Configuration.fileName): assets need an artifactCheckCommand.")
     }

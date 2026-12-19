@@ -25,12 +25,15 @@ public struct ReleaseWorkflow: Sendable {
   public let index: PackageIndex?
   /// Writes the notes when the changelog format is not a file, such as `github-release-notes`.
   public let releaseNotes: ReleaseNotesProvider?
+  /// Fetches the files of `download`.
+  public let fetcher: Fetcher?
   public let report: Reporter
 
   public init(
     root: URL, configuration: Configuration, runner: CommandRunner, host: ReleaseHost?, index: PackageIndex? = nil,
-    releaseNotes: ReleaseNotesProvider? = nil, report: @escaping Reporter = { _ in }
+    releaseNotes: ReleaseNotesProvider? = nil, fetcher: Fetcher? = nil, report: @escaping Reporter = { _ in }
   ) {
+    self.fetcher = fetcher
     self.root = root
     self.configuration = configuration
     self.runner = runner
@@ -83,6 +86,11 @@ public struct ReleaseWorkflow: Sendable {
       throw ReleaseError("The github destination is configured but there is no host to create the release.")
     }
     if !configuration.assets.isEmpty { _ = try assetInventoryName() }
+    if !configuration.download.isEmpty {
+      guard fetcher != nil else { throw ReleaseError("\(Configuration.fileName) has downloads but there is nothing to fetch them.") }
+      // Checked again before downloading, but a directory that cannot be used is better found before anything changes.
+      try Downloads.check(configuration.download, root: root, runner: runner)
+    }
 
     let notes: String
     if let section {
@@ -209,6 +217,9 @@ public struct ReleaseWorkflow: Sendable {
   private func buildAssets(plan: ReleasePlan, releaseCommit: String) throws -> RetainedAssets? {
     guard !configuration.assets.isEmpty else { return nil }
     let identity = ["release-version": plan.version.description, "release-commit": releaseCommit]
+    if let fetcher, !configuration.download.isEmpty {
+      try Downloads.run(configuration.download, root: root, fetcher: fetcher, runner: runner, report: report)
+    }
     if let command = configuration.packageCommand {
       try runAssetCommand(command, placeholders: identity, name: "packageCommand")
     }

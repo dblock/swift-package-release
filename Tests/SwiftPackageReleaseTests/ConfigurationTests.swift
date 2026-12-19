@@ -162,7 +162,7 @@ import Testing
 
   @Test(arguments: [
     (#"{ "assets": [] }"#, "Invalid spr.json: assets lists no file."),
-    (#"{ "assets": ["a"], "artifactCheckCommand": ["true"] }"#, "Invalid spr.json: assets need a packageCommand."),
+    (#"{ "assets": ["a"], "artifactCheckCommand": ["true"] }"#, "Invalid spr.json: assets need a packageCommand or a download."),
     (#"{ "assets": ["a"], "packageCommand": ["true"] }"#, "Invalid spr.json: assets need an artifactCheckCommand."),
     (#"{ "packageCommand": ["true"] }"#, "Invalid spr.json: packageCommand needs assets."),
     (#"{ "artifactCheckCommand": ["true"] }"#, "Invalid spr.json: artifactCheckCommand needs assets."),
