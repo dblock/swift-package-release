@@ -23,6 +23,8 @@ Patterns are JSON strings, so a backslash is written twice. Use `^` and `$` to a
 
 `validate` is a list of commands, each an array with the program and its arguments. They run in the package directory after the files are updated and before anything is committed, in order, and the first failure stops the release and puts the files back.
 
+The commands must not change the checkout, including the files `spr` updated, so that the release commit has exactly what was validated. Write build output to an ignored directory. When the commands leave other changes or untracked files, `spr` stops, puts its own files back, and lists the changes. When they are what Swift Package Manager writes, such as `.build/` after `swift build`, it also names the lines to add to the `.gitignore` at the root of the repository, or suggests committing `Package.resolved`. The `packageCommand` and the `artifactCheckCommand` list their changes in the same way.
+
 ```json
 { "validate": [["swift", "build", "-c", "release"], ["swift", "test"]] }
 ```

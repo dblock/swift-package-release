@@ -271,7 +271,8 @@ import Testing
   @Test func undoesTheReleaseCommitWhenThePackageCommandChangesTheCheckout() throws {
     try expectUndone(
       #"{ "packageCommand": ["sh", "-c", "echo x > built.zip"], "artifactCheckCommand": ["true"], "assets": ["*.zip"] }"#,
-      "The packageCommand in spr.json changed the checkout. Write its output to an ignored directory, such as .build.")
+      "The packageCommand in spr.json changed the checkout (1 path):\n  ?? built.zip\nWrite its output to an ignored directory, such as .build."
+    )
   }
 
   @Test func undoesTheReleaseCommitWhenTheCheckFails() throws {
