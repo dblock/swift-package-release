@@ -1162,3 +1162,195 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     #expect(!FileManager.default.fileExists(atPath: record.path))
   }
 }
+
+@Suite struct SemanticWorkflowTests {
+  let date = "2026/12/15"
+
+  /// A repository with the semantic workflow, a released 1.2.0 or the given tags, and the commits on top, all pushed.
+  private func repository(
+    _ messages: [String], configuration: String = #"{ "workflow": "semantic" }"#, tags: [String] = ["1.2.0"]
+  ) throws -> TestRepository {
+    let repository = try TestRepository(configuration: configuration, tags: tags)
+    for (index, message) in messages.enumerated() {
+      try repository.write("file\(index).txt", message)
+      try repository.commit(message)
+    }
+    return repository
+  }
+
+  @Test func releasesTheVersionTheCommitsCallFor() throws {
+    let repository = try repository(["fix: read tabs", "feat(cli): add --json", "docs: explain"])
+    defer { repository.remove() }
+    let changelog = try repository.read("CHANGELOG.md")
+    let host = FakeHost()
+    let plan = try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false)
+    #expect(plan.version == Version(major: 1, minor: 3, patch: 0))
+    let fix = try repository.gitWork("rev-parse", "--short=7", "HEAD~2")
+    let feat = try repository.gitWork("rev-parse", "--short=7", "HEAD~1")
+    let docs = try repository.gitWork("rev-parse", "--short=7", "HEAD")
+    let notes = """
+      ### Features
+
+      - **cli:** add --json (\(feat))
+
+      ### Bug Fixes
+
+      - read tabs (\(fix))
+
+      ### Other Changes
+
+      - explain (\(docs))
+      """
+    #expect(plan.notes == notes)
+    #expect(host.releases == [FakeHost.Release(tag: "1.3.0", title: "1.3.0", notes: notes)])
+    // No changelog is read or written, and with nothing that carries the version, the checked out commit is tagged.
+    #expect(try repository.read("CHANGELOG.md") == changelog)
+    let master = try repository.gitRemote("rev-parse", "master")
+    #expect(try repository.gitRemote("rev-list", "-n", "1", "1.3.0") == master)
+    #expect(try repository.gitRemote("tag", "--list", "--format=%(contents:body)", "1.3.0") == notes)
+  }
+
+  @Test(arguments: [
+    ("1.2.0", "feat!: change the format", "2.0.0"),
+    ("0.4.2", "fix: x\n\nBREAKING CHANGE: renamed", "1.0.0"),
+    ("1.2.0", "perf: faster", "1.2.1"),
+    ("1.2.0", "Revert \"feat: old\"\n\nThis reverts commit 1234567.", "1.2.1"),
+  ])
+  func choosesTheVersion(_ tag: String, _ message: String, _ expected: String) throws {
+    let repository = try repository([message], tags: [tag])
+    defer { repository.remove() }
+    #expect(try repository.workflow().plan(bump: nil, date: date).version.description == expected)
+  }
+
+  @Test func releasesAFirstVersionAsOneZeroZero() throws {
+    let repository = try repository(["feat: start"], tags: [])
+    defer { repository.remove() }
+    let plan = try repository.workflow().plan(bump: nil, date: date)
+    #expect(plan.version == Version(major: 1, minor: 0, patch: 0))
+    // The whole history counts, including the initial commit.
+    #expect(plan.notes.contains("- start ("))
+    #expect(plan.notes.contains("- Initial commit ("))
+  }
+
+  @Test func stopsWithoutACommitThatReleases() throws {
+    let repository = try repository(["docs: explain", "chore: tidy"])
+    defer { repository.remove() }
+    let head = try repository.git.head()
+    #expect(
+      throws: ReleaseError(
+        "No commit since 1.2.0 is a feat, a fix, a perf, a revert, or a breaking change, so there is nothing to release. Give major, minor, patch, or a version to release anyway."
+      )
+    ) { try repository.workflow().run(bump: nil, date: date, dryRun: false) }
+    #expect(try repository.git.head() == head)
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.2.1") == nil)
+  }
+
+  @Test func cancelsARevertedFeature() throws {
+    let repository = try repository(["feat: try something"])
+    defer { repository.remove() }
+    let feature = try repository.git.head()
+    try repository.write("file0.txt", "undone")
+    try repository.commit("Revert \"feat: try something\"\n\nThis reverts commit \(feature).")
+    #expect(
+      throws: ReleaseError(
+        "No commit since 1.2.0 is a feat, a fix, a perf, a revert, or a breaking change, so there is nothing to release. Give major, minor, patch, or a version to release anyway."
+      )
+    ) { try repository.workflow().plan(bump: nil, date: date) }
+    // A version given anyway says that nothing changed.
+    #expect(try repository.workflow().plan(bump: .patch, date: date).notes == "No changes since 1.2.0.")
+  }
+
+  @Test func anArgumentOverridesTheCommits() throws {
+    let repository = try repository(["docs: explain"])
+    defer { repository.remove() }
+    let plan = try repository.workflow().plan(bump: .patch, date: date)
+    #expect(plan.version == Version(major: 1, minor: 2, patch: 1))
+    #expect(plan.notes.hasPrefix("### Other Changes\n\n- explain ("))
+  }
+
+  @Test func writesNotesForAnExactVersionWithoutCommits() throws {
+    let repository = try repository([])
+    defer { repository.remove() }
+    let plan = try repository.workflow().plan(bump: .exact(Version(major: 1, minor: 2, patch: 1)), date: date)
+    #expect(plan.notes == "No changes since 1.2.0.")
+  }
+
+  @Test func countsOnlyTheTagsInTheHistory() throws {
+    let repository = try repository(["feat: new"], configuration: #"{ "workflow": "semantic", "tagPrefix": "v" }"#, tags: ["v1.2.0"])
+    defer { repository.remove() }
+    // A tag on a commit that is not in the history of the release does not become the baseline.
+    let other = try repository.clone()
+    try repository.git(in: other, "checkout", "--quiet", "-b", "side", "v1.2.0")
+    try repository.git(in: other, "commit", "--quiet", "--allow-empty", "-m", "Side")
+    try repository.git(in: other, "tag", "v1.2.9")
+    try repository.git(in: other, "push", "--quiet", "origin", "v1.2.9")
+    try repository.gitWork("fetch", "--quiet", "--tags")
+    let plan = try repository.workflow().plan(bump: nil, date: date)
+    #expect(plan.tag == "v1.3.0")
+    #expect(plan.notes.contains("- new ("))
+    #expect(!plan.notes.contains("Initial commit"))
+  }
+
+  @Test func comparesWithTheReleaseInTheHistory() throws {
+    let repository = try repository(["fix: x"])
+    defer { repository.remove() }
+    // A higher release on another line does not stop a release from this one.
+    let other = try repository.clone()
+    try repository.git(in: other, "checkout", "--quiet", "-b", "side", "1.2.0")
+    try repository.git(in: other, "commit", "--quiet", "--allow-empty", "-m", "Side")
+    try repository.git(in: other, "tag", "1.5.0")
+    try repository.git(in: other, "push", "--quiet", "origin", "1.5.0")
+    try repository.gitWork("fetch", "--quiet", "--tags")
+    let plan = try repository.workflow().plan(bump: nil, date: date)
+    #expect(plan.latest == Version(major: 1, minor: 2, patch: 0))
+    #expect(plan.version == Version(major: 1, minor: 2, patch: 1))
+  }
+
+  @Test func startsTheNextPatchVersionInVersionReferences() throws {
+    let repository = try repository(
+      ["feat: new"],
+      configuration: #"{ "workflow": "semantic", "versionReferences": [{ "file": "X.podspec", "pattern": "s\\.version = \"([^\"]+)\"" }] }"#
+    )
+    defer { repository.remove() }
+    try repository.write("X.podspec", "s.version = \"1.2.0\"\n")
+    try repository.commit("chore: add a podspec")
+    let changelog = try repository.read("CHANGELOG.md")
+    try repository.workflow().run(bump: nil, date: date, dryRun: false)
+    #expect(try repository.gitRemote("show", "1.3.0:X.podspec") == "s.version = \"1.3.0\"")
+    #expect(try repository.read("X.podspec") == "s.version = \"1.3.1\"\n")
+    #expect(try repository.gitRemote("log", "--format=%s", "-2", "master") == "Preparing next development iteration, 1.3.1.\nRelease 1.3.0")
+    #expect(try repository.read("CHANGELOG.md") == changelog)
+  }
+
+  @Test func needsAFirstVersionToBump() throws {
+    let repository = try repository(["feat: start"], tags: [])
+    defer { repository.remove() }
+    #expect(throws: ReleaseError("There is no release to bump yet. Give the first version, such as 1.0.0.")) {
+      try repository.workflow().plan(bump: .minor, date: date)
+    }
+  }
+
+  @Test func aDryRunPrintsTheNotesAndChangesNothing() throws {
+    let repository = try repository(["feat: new"])
+    defer { repository.remove() }
+    let head = try repository.git.head()
+    let capture = Capture()
+    try repository.workflow(capture: capture).run(bump: nil, date: date, dryRun: true)
+    #expect(capture.lines.last?.hasPrefix("### Features\n\n- new (") == true)
+    #expect(try repository.git.head() == head)
+    #expect(try !repository.git.localTagExists("1.3.0"))
+  }
+
+  @Test func refusesAShallowClone() throws {
+    let repository = try repository(["feat: new"])
+    defer { repository.remove() }
+    let shallow = repository.directory.appendingPathComponent("shallow")
+    try repository.git(in: repository.directory, "clone", "--quiet", "--depth=1", "file://\(repository.remote.path)", shallow.path)
+    let workflow = ReleaseWorkflow(
+      root: shallow, configuration: try Configuration.load(from: shallow), runner: ProcessRunner(), host: FakeHost())
+    #expect(
+      throws: ReleaseError(
+        "The semantic workflow reads the history since the last release, so fetch all of it, not a shallow clone.")
+    ) { try workflow.plan(bump: nil, date: date) }
+  }
+}

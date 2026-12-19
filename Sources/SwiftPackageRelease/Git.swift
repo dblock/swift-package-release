@@ -101,6 +101,25 @@ public struct Git: Sendable {
     try run(["commit", "--quiet", "-m", message, "--"] + paths)
   }
 
+  /// Whether the checkout has only part of the history, as a shallow clone does.
+  public func isShallow() throws -> Bool { try run(["rev-parse", "--is-shallow-repository"]) == "true" }
+
+  /// The commits after `base` up to `head`, or all of the history of `head` without a base, oldest first, with their whole messages.
+  public func commits(after base: String?, upTo head: String) throws -> [SemanticCommit] {
+    let range = base.map { "\($0)..\(head)" } ?? head
+    let output = try run(["log", "--reverse", "-z", "--format=%H%x00%B", range, "--"])
+    var fields = output.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+    if fields.last?.isEmpty == true { fields.removeLast() }
+    var commits: [SemanticCommit] = []
+    var index = 0
+    while index + 1 < fields.count {
+      // Git ends each commit with a NUL, so the fields alternate between a hash and a message.
+      commits.append(SemanticCommit(sha: fields[index], message: fields[index + 1]))
+      index += 2
+    }
+    return commits
+  }
+
   /// Whether Git knows who commits and tags, from `user.name` and `user.email` or the environment.
   public func hasIdentity() throws -> Bool {
     try runner.run("git", ["var", "GIT_COMMITTER_IDENT"], in: root).status == 0

@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       bump:
-        description: major, minor, patch, or an exact version. Empty uses the version in the changelog heading.
+        description: major, minor, patch, or an exact version. Empty uses the version in the changelog heading, or the commits with the semantic workflow.
         type: string
         default: ''
       runs-on:

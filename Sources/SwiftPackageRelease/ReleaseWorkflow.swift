@@ -70,9 +70,12 @@ public struct ReleaseWorkflow: Sendable {
       throw ReleaseError("The checkout is not at the tip of \(configuration.remote)/\(branch). Push or pull first.")
     }
 
-    // A maintenance branch continues an older version, so only the tags in its own history count.
-    let latest = try latestVersion(mergedInto: maintenance ? "HEAD" : nil)
-    let version = try chooseVersion(bump: bump, section: section, latest: latest)
+    // A maintenance branch continues an older version, so only the tags in its own history count. The semantic workflow reads the
+    // commits since a release in the history, so it compares with that release too.
+    let semanticWorkflow = configuration.workflow == .semantic
+    let latest = try latestVersion(mergedInto: maintenance || semanticWorkflow ? "HEAD" : nil)
+    let semantic = try semanticCommits(after: latest, upTo: tip)
+    let version = try chooseVersion(bump: bump, section: section, latest: latest, semantic: semantic)
     if let latest, version <= latest {
       throw ReleaseError("Version \(version) must be greater than the latest release, \(latest).")
     }
@@ -100,6 +103,10 @@ public struct ReleaseWorkflow: Sendable {
     let notes: String
     if let section {
       notes = Changelog.notes(for: section)
+    } else if let semantic {
+      let written = ConventionalCommits.notes(for: semantic.commits)
+      // An explicit version can release history without changes, which still needs notes.
+      notes = written.isEmpty ? "No changes since \(semantic.baseline ?? "the start of the history")." : written
     } else {
       // Asked once, after every check passed, so that the release and its recovery use exactly this text.
       guard let releaseNotes else {
@@ -427,7 +434,29 @@ public struct ReleaseWorkflow: Sendable {
     }.max()
   }
 
-  private func chooseVersion(bump: Bump?, section: Changelog.Section?, latest: Version?) throws -> Version {
+  /// The commits since the highest release tag in the history of the source commit, for the semantic workflow, or nil for another.
+  private func semanticCommits(after latest: Version?, upTo tip: String) throws -> (baseline: String?, commits: [ParsedCommit])? {
+    guard configuration.workflow == .semantic else { return nil }
+    guard try !git.isShallow() else {
+      throw ReleaseError("The semantic workflow reads the history since the last release, so fetch all of it, not a shallow clone.")
+    }
+    let baseline = latest.map { configuration.tagPrefix + $0.description }
+    let commits = try git.commits(after: baseline.map { "refs/tags/\($0)" }, upTo: tip)
+    return (baseline, try ConventionalCommits.parse(commits))
+  }
+
+  private func chooseVersion(
+    bump: Bump?, section: Changelog.Section?, latest: Version?, semantic: (baseline: String?, commits: [ParsedCommit])?
+  ) throws -> Version {
+    if bump == nil, let semantic {
+      guard let type = ConventionalCommits.releaseType(of: semantic.commits) else {
+        throw ReleaseError(
+          "No commit since \(semantic.baseline ?? "the start of the history") is a feat, a fix, a perf, a revert, or a breaking change, so there is nothing to release. Give major, minor, patch, or a version to release anyway."
+        )
+      }
+      // The first release of a package is 1.0.0, as in the semantic workflows of the sibling projects.
+      return latest?.bumped(type.bump) ?? Version(major: 1, minor: 0, patch: 0)
+    }
     switch bump {
     case .exact(let version)?:
       return version
@@ -451,6 +480,8 @@ public struct ReleaseWorkflow: Sendable {
 
   /// The unreleased section of the changelog, or nil when the notes do not come from a changelog file.
   private func nextSection() throws -> Changelog.Section? {
+    // The semantic workflow writes its notes from the commits, and reads no changelog.
+    guard configuration.workflow == .standard else { return nil }
     switch configuration.changelogFormat {
     case .intridea: return try readChangelog().nextSection()
     case .githubReleaseNotes: return nil

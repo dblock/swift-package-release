@@ -29,12 +29,22 @@ public struct Configuration: Equatable, Sendable {
     case githubReleaseNotes = "github-release-notes"
   }
 
+  /// How the version and the notes of a release are chosen.
+  public enum Workflow: String, CaseIterable, Sendable {
+    /// The version comes from the changelog heading or the argument, and the notes from the changelog format.
+    case standard
+    /// The version and the notes come from the Conventional Commits since the last release, unless an argument gives the version.
+    case semantic
+  }
+
   public static let fileName = "spr.json"
 
   /// The changelog, relative to the root.
   public var changelog = "CHANGELOG.md"
   /// Where the notes of a release come from.
   public var changelogFormat = ChangelogFormat.intridea
+  /// How the version and the notes of a release are chosen.
+  public var workflow = Workflow.standard
   /// A prefix for tag names, such as `v`. Empty by default, which is what Swift Package Manager examples use.
   public var tagPrefix = ""
   /// The remote that receives the release.
@@ -77,6 +87,7 @@ public struct Configuration: Equatable, Sendable {
       && lhs.validate == rhs.validate && lhs.destinations == rhs.destinations && lhs.assets == rhs.assets
       && lhs.packageCommand == rhs.packageCommand && lhs.artifactCheckCommand == rhs.artifactCheckCommand
       && lhs.download.elementsEqual(rhs.download) { $0.isEqual(to: $1) } && lhs.success == rhs.success && lhs.failure == rhs.failure
+      && lhs.workflow == rhs.workflow
   }
 
   /// Reads `spr.json` from the root, or returns the defaults when there is none.
@@ -113,7 +124,7 @@ extension Configuration: Decodable {
 
   private static let knownKeys: Set<String> = [
     "changelog", "changelogFormat", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate",
-    "destinations", "assets", "packageCommand", "artifactCheckCommand", "download", "success", "failure",
+    "destinations", "assets", "packageCommand", "artifactCheckCommand", "download", "success", "failure", "workflow",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -131,6 +142,19 @@ extension Configuration: Decodable {
         throw ReleaseError("Invalid \(Configuration.fileName): unknown changelogFormat \"\(name)\". Use \(known).")
       }
       changelogFormat = format
+    }
+    if let name = try container.decodeIfPresent(String.self, forKey: key("workflow")) {
+      guard let workflow = Workflow(rawValue: name) else {
+        let known = Workflow.allCases.map(\.rawValue).joined(separator: ", ")
+        throw ReleaseError("Invalid \(Configuration.fileName): unknown workflow \"\(name)\". Use \(known).")
+      }
+      self.workflow = workflow
+      if workflow == .semantic {
+        // The notes come from the commits, and a maintenance branch could choose a version that belongs to a newer line.
+        for name in ["changelog", "changelogFormat", "branches"] where container.contains(key(name)) {
+          throw ReleaseError("Invalid \(Configuration.fileName): the semantic workflow does not take \"\(name)\".")
+        }
+      }
     }
     tagPrefix = try container.decodeIfPresent(String.self, forKey: key("tagPrefix")) ?? tagPrefix
     remote = try container.decodeIfPresent(String.self, forKey: key("remote")) ?? remote
