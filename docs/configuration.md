@@ -193,11 +193,12 @@ The callbacks run once `spr release` has read `spr.json` and found what it needs
 `channels` declares the [prerelease channels](commands.md#prerelease-channels) that `spr release <channel>` releases builds to, such as `1.3.0-next.14`. Each one maps a name to its settings, and an empty object takes the defaults.
 
 ```json
-{ "channels": { "next": {}, "nightly": { "destinations": ["github", "swift-package-index"] } } }
+{ "channels": { "next": { "keep": 10 }, "nightly": { "destinations": ["github", "swift-package-index"] } } }
 ```
 
 - Names are lowercase letters, digits, and hyphens, and start with a letter. `major`, `minor`, and `patch` are bumps, so they cannot name a channel.
 - `destinations` lists where each build goes besides its tag, with the values of the release's [destinations](#destinations). It defaults to `["github"]`, and an empty list only tags. With `assets`, it must include `github`.
+- `keep` is how many builds to keep, 1 or more. After each build, `spr` deletes the GitHub Releases and tags of the older builds of the channel, oldest first, with `gh release delete --cleanup-tag`. It counts the builds by version, always keeps the build just made, and touches only prereleases whose tag is exactly `<prefix><version>-<channel>.<n>`. Final releases, other channels, and other prereleases stay. It needs the `github` destination. Without `keep`, every build stays.
 
 ## Maintenance Branches
 

@@ -52,6 +52,22 @@ final class FakeHost: ReleaseHost, @unchecked Sendable {
     lock.unlock()
   }
 
+  /// The tags whose releases were deleted, in order.
+  var deleted: [String] = []
+  var failToDelete = false
+
+  func publishedReleases() throws -> [HostedRelease] {
+    releases.map { HostedRelease(tag: $0.tag, prerelease: $0.prerelease) }
+  }
+
+  func deleteRelease(tag: String) throws {
+    if failToDelete { throw ReleaseError("Deleting the release failed.") }
+    lock.lock()
+    storage.removeAll { $0.tag == tag }
+    deleted.append(tag)
+    lock.unlock()
+  }
+
   /// Forgets the releases, as if creating them had failed, and keeps the assets.
   func removeReleases() {
     lock.lock()
