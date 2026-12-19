@@ -158,7 +158,24 @@ import Testing
     let repository = try TestRepository()
     defer { repository.remove() }
     try repository.write("untracked.txt", "x")
-    #expect(throws: ReleaseError("The checkout has uncommitted changes.")) { try repository.workflow().plan(bump: nil, date: date) }
+    #expect(throws: ReleaseError("The checkout has uncommitted changes (1 path):\n  ?? untracked.txt")) {
+      try repository.workflow().plan(bump: nil, date: date)
+    }
+  }
+
+  @Test func namesTheIgnoreLinesForBuildOutput() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.write(".build/debug/spr", "x")
+    #expect(
+      throws: ReleaseError(
+        """
+        The checkout has uncommitted changes (1 path):
+          ?? .build/
+        Swift Package Manager wrote these into the checkout; add them to .gitignore:
+          /.build/
+        """)
+    ) { try repository.workflow().plan(bump: nil, date: date) }
   }
 
   @Test func requiresTheReleaseBranch() throws {
@@ -254,6 +271,76 @@ import Testing
     #expect(try repository.git.head() == head)
     #expect(try repository.git.isClean())
     #expect(try !repository.git.localTagExists("1.3.0"))
+  }
+
+  @Test func rejectsValidationThatChangesTheCheckout() throws {
+    let repository = try TestRepository(
+      files: Self.files,
+      configuration: """
+        {
+          "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
+          "validate": [["sh", "-c", "mkdir -p .build && touch .build/out Package.resolved && echo more >> X.podspec"]]
+        }
+        """)
+    defer { repository.remove() }
+    let head = try repository.git.head()
+    #expect(
+      throws: ReleaseError(
+        """
+        The validate commands changed the checkout (3 paths):
+           M X.podspec
+          ?? .build/
+          ?? Package.resolved
+        Swift Package Manager wrote these into the checkout; add them to .gitignore (or commit Package.resolved):
+          /.build/
+          /Package.resolved
+        """)
+    ) { try repository.workflow().run(bump: nil, date: date, dryRun: false) }
+    // The release edits are put back, and nothing is committed or tagged.
+    #expect(try repository.git.head() == head)
+    #expect(try repository.git.changes().map(\.path).sorted() == [".build/", "Package.resolved", "X.podspec"])
+    #expect(try !repository.git.localTagExists("1.3.0"))
+  }
+
+  @Test func acceptsValidationThatWritesIgnoredFiles() throws {
+    let repository = try TestRepository(
+      files: [".gitignore": "/.build/\n"], configuration: #"{ "validate": [["sh", "-c", "mkdir -p .build && touch .build/out"]] }"#)
+    defer { repository.remove() }
+    try repository.workflow().run(bump: nil, date: date, dryRun: false)
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") != nil)
+  }
+
+  @Test func rejectsValidationThatStagesAReleaseEdit() throws {
+    let repository = try TestRepository(configuration: #"{ "validate": [["git", "add", "CHANGELOG.md"]] }"#)
+    defer { repository.remove() }
+    let error = thrownError { try repository.workflow().run(bump: nil, date: date, dryRun: false) }
+    #expect(error?.message == "The validate commands changed the checkout (1 path):\n  M  CHANGELOG.md")
+    // The staged release edit is put back too, so the checkout can release again.
+    #expect(try repository.git.isClean())
+    #expect(try repository.read("CHANGELOG.md") == TestRepository.changelog)
+  }
+
+  @Test func rejectsValidationThatDeletesAReleaseEdit() throws {
+    let repository = try TestRepository(
+      files: Self.files,
+      configuration: """
+        {
+          "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
+          "validate": [["rm", "README.md"]]
+        }
+        """)
+    defer { repository.remove() }
+    let error = thrownError { try repository.workflow().run(bump: nil, date: date, dryRun: false) }
+    #expect(error?.message == "The validate commands changed the checkout (1 path):\n   D README.md")
+    #expect(try repository.git.isClean())
+  }
+
+  @Test func rejectsValidationThatChangesAReleaseEditAgain() throws {
+    let repository = try TestRepository(configuration: #"{ "validate": [["sh", "-c", "echo more >> CHANGELOG.md"]] }"#)
+    defer { repository.remove() }
+    let error = thrownError { try repository.workflow().run(bump: nil, date: date, dryRun: false) }
+    #expect(error?.message == "The validate commands changed the checkout (1 path):\n   M CHANGELOG.md")
+    #expect(try repository.git.isClean())
   }
 
   @Test func rejectsAnEmptyValidateCommand() throws {
@@ -834,7 +921,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     defer { repository.remove() }
     try repository.write("untracked.txt", "x")
     let notes = FakeNotes()
-    #expect(throws: ReleaseError("The checkout has uncommitted changes.")) {
+    #expect(throws: ReleaseError("The checkout has uncommitted changes (1 path):\n  ?? untracked.txt")) {
       try workflow(repository, notes: notes).plan(bump: .minor, date: date)
     }
     #expect(notes.requests.isEmpty)
@@ -1002,7 +1089,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     defer { repository.remove() }
     try repository.write("untracked.txt", "x")
     let capture = Capture()
-    #expect(throws: ReleaseError("The checkout has uncommitted changes.")) {
+    #expect(throws: ReleaseError("The checkout has uncommitted changes (1 path):\n  ?? untracked.txt")) {
       try repository.workflow(capture: capture).run(bump: nil, date: date, dryRun: false)
     }
     #expect(

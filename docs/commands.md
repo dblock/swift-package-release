@@ -11,7 +11,7 @@ The latest released version is the highest `MAJOR.MINOR.PATCH` tag, after the `t
 `spr release` stops before it changes anything unless all of these hold.
 
 - The changelog has an unreleased section with at least one entry besides the placeholder. With GitHub Release Notes, GitHub generates notes with at least one entry instead, which `spr` asks for after the other checks.
-- The checkout has no uncommitted or untracked files.
+- The checkout has no uncommitted or untracked files. Otherwise `spr` lists them. For what Swift Package Manager writes, which is `.build/`, `.swiftpm/`, and `Package.resolved`, it also names the lines to add to the `.gitignore` at the root of the repository, such as `/.build/`.
 - It is on the release branch, which is the remote's default branch unless `branch` says otherwise, or on a branch listed in `branches`, and at the tip of that branch on the remote.
 - The new version is greater than the latest released version, and its tag does not exist locally or on the remote.
 - Every reference pattern in `spr.json` matches its file.

@@ -128,4 +128,47 @@ import Testing
     }
     #expect(try repository.git.remoteTag(remote: "origin", tag: "9.0.0") == nil)
   }
+
+  @Test func listsChanges() throws {
+    let repository = try TestRepository(files: ["README.md": "read me"])
+    defer { repository.remove() }
+    try repository.write("CHANGELOG.md", "changed")
+    try repository.write("new file.txt", "new")
+    try repository.write(".build/debug/out", "built")
+    try repository.gitWork("mv", "README.md", "MOVED.md")
+    #expect(
+      try repository.git.changes().sorted { $0.path < $1.path } == [
+        CheckoutChange(status: "??", path: ".build/"), CheckoutChange(status: " M", path: "CHANGELOG.md"),
+        CheckoutChange(status: "R ", path: "MOVED.md"), CheckoutChange(status: "??", path: "new file.txt"),
+      ])
+    #expect(try !repository.git.isClean())
+  }
+
+  @Test func reportsAFailedStatus() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spr-not-a-repository-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let error = thrownError { _ = try Git(runner: ProcessRunner(), root: directory).changes() }
+    let expected = "git status --porcelain=v1 -z --untracked-files=normal failed with status 128: fatal: not a git repository"
+    #expect(error?.message.hasPrefix(expected) == true)
+  }
+
+  @Test func listsUntrackedDirectoriesWhateverTheConfiguration() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.gitWork("config", "status.showUntrackedFiles", "all")
+    try repository.write(".build/debug/out", "built")
+    #expect(try repository.git.changes() == [CheckoutChange(status: "??", path: ".build/")])
+  }
+
+  @Test func restoresStagedFiles() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    let original = try repository.read("CHANGELOG.md")
+    try repository.write("CHANGELOG.md", "changed")
+    try repository.gitWork("add", "CHANGELOG.md")
+    try repository.git.restore(["CHANGELOG.md"])
+    #expect(try repository.read("CHANGELOG.md") == original)
+    #expect(try repository.git.isClean())
+  }
 }
