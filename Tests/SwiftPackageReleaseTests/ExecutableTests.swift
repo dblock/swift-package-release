@@ -25,6 +25,21 @@ import Testing
     #expect(result.output == "spr \(toolVersion)\n")
   }
 
+  @Test func ignoresAReaderThatWentAway() throws {
+    // As `spr release --dry-run | grep -q` does, the reader closes the pipe before spr writes its lines.
+    let process = Process()
+    process.executableURL = Self.executable
+    process.arguments = ["--help"]
+    let pipe = Pipe()
+    process.standardOutput = pipe
+    try pipe.fileHandleForReading.close()
+    try process.run()
+    process.waitUntilExit()
+    // Exiting normally, or by SIGPIPE as a C program would, are both fine, but an uncaught exception aborts.
+    #expect(process.terminationReason == .exit || process.terminationStatus == SIGPIPE)
+    #expect(process.terminationStatus != SIGABRT)
+  }
+
   @Test func exitsWithUsageStatusOnBadUsage() throws {
     let result = try run(["bogus"], in: FileManager.default.temporaryDirectory)
     #expect(result.status == 64)

@@ -14,6 +14,12 @@ public enum CLI {
       --dry-run          Check the release and print its notes, or the index status, without changing anything.
       --date YYYY/MM/DD  The release date, today by default.
       --directory PATH   The package directory, the current directory by default.
+      --attestations KINDS
+                         Attest the release assets before the tag, with build-provenance, the only kind.
+      --attestation-directory PATH
+                         The handoff directory with the attestation step. --attestations needs it.
+      --attestation-signer OWNER/NAME
+                         The repository of the reusable workflow that signs the attestations, for checking them.
       --version          Print the version of spr.
       --help             Print this help.
     """
@@ -34,7 +40,11 @@ public enum CLI {
     var arguments = arguments
     var dryRun = false
     var date: String?
+    let workingDirectory = directory
     var directory = directory
+    var attestationDirectory: URL?
+    var attestations: [String]?
+    var attestationSigner: String?
     var positional: [String] = []
 
     while !arguments.isEmpty {
@@ -48,7 +58,7 @@ public enum CLI {
         return 0
       case "--dry-run":
         dryRun = true
-      case "--date", "--directory":
+      case "--date", "--directory", "--attestations", "--attestation-directory", "--attestation-signer":
         guard !arguments.isEmpty else {
           errorOutput("\(argument) needs a value.")
           return 64
@@ -60,9 +70,20 @@ public enum CLI {
             return 64
           }
           date = value
+        } else if argument == "--attestation-signer" {
+          attestationSigner = value
+        } else if argument == "--attestations" {
+          let kinds = value.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
+          guard !kinds.isEmpty, kinds.allSatisfy({ $0 == "build-provenance" }) else {
+            errorOutput("--attestations takes build-provenance, the only kind of attestation, and \"\(value)\" is not that.")
+            return 64
+          }
+          attestations = kinds
         } else {
-          directory =
-            (value.hasPrefix("/") ? URL(fileURLWithPath: value) : directory.appendingPathComponent(value)).standardizedFileURL
+          // A relative --attestation-directory is relative to the working directory, wherever --directory points.
+          let base = argument == "--attestation-directory" ? workingDirectory : directory
+          let url = (value.hasPrefix("/") ? URL(fileURLWithPath: value) : base.appendingPathComponent(value)).standardizedFileURL
+          if argument == "--attestation-directory" { attestationDirectory = url } else { directory = url }
         }
       default:
         guard !argument.hasPrefix("-") else {
@@ -78,6 +99,15 @@ public enum CLI {
       return 64
     }
     let rest = Array(positional.dropFirst())
+    if attestations != nil || attestationDirectory != nil || attestationSigner != nil, command != "release" {
+      return usageError("--attestations, --attestation-directory, and --attestation-signer are options of release.", errorOutput)
+    }
+    if attestations == nil, attestationDirectory != nil || attestationSigner != nil {
+      return usageError("--attestation-directory and --attestation-signer need --attestations build-provenance.", errorOutput)
+    }
+    if attestations != nil, attestationDirectory == nil {
+      return usageError("--attestations needs --attestation-directory, through which a workflow step attests.", errorOutput)
+    }
 
     do {
       let configuration = try Configuration.load(from: directory)
@@ -152,9 +182,22 @@ public enum CLI {
           }
           fetcher = GitHubFetcher(repository: repository, runner: runner, root: directory, environment: environment)
         }
+        var attester: Attester?
+        if let attestationDirectory {
+          let repository =
+            try environment["GITHUB_REPOSITORY"]
+            ?? PackageRepository(remoteURL: Git(runner: runner, root: directory).remoteURL(configuration.remote)).map {
+              "\($0.owner)/\($0.name)"
+            }
+          guard let repository else {
+            throw ReleaseError("Attestations need a GitHub repository, and \(configuration.remote) is not one.")
+          }
+          attester = WorkflowAttester(
+            directory: attestationDirectory, repository: repository, signerRepository: attestationSigner, runner: runner, root: directory)
+        }
         let workflow = ReleaseWorkflow(
           root: directory, configuration: configuration, runner: runner, host: host, index: index, releaseNotes: releaseNotes,
-          fetcher: fetcher, report: output)
+          fetcher: fetcher, attester: attester, report: output)
         try workflow.run(bump: bump, date: date ?? today(now), dryRun: dryRun)
         return 0
       default:

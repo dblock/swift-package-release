@@ -76,7 +76,7 @@ jobs:
       spr-ref: master
 ```
 
-The reusable workflow asks for `contents: write`, to push and create the GitHub Release, and `actions: read`, for [artifact downloads](docs/configuration.md#downloads). A called workflow cannot have more than its caller grants, so grant both. Pin both the workflow and `spr-ref` to a release tag of this repository once one exists. The job checks out the branch it was dispatched on, and `spr` refuses to release from a branch other than the default branch unless `branches` in `spr.json` lists it.
+The reusable workflow has no permissions block of its own, so the release job has exactly what the caller grants, and grant nothing else. Grant `contents: write`, to push and create the GitHub Release, and `actions: read`, for [artifact downloads](docs/configuration.md#downloads). With [attestations](#attesting-release-assets), grant `id-token: write` and `attestations: write` too. Pin both the workflow and `spr-ref` to a release tag of this repository once one exists. The job checks out the branch it was dispatched on, and `spr` refuses to release from a branch other than the default branch unless `branches` in `spr.json` lists it.
 
 ### Running in a Container
 
@@ -94,6 +94,32 @@ The [Swift images](https://hub.docker.com/_/swift) have Git and `unzip`, but not
 ```
 
 The image must use glibc, because GitHub runs JavaScript actions, such as checkout and the system setup step, with its own Node.js inside the container. When an image defines no `PATH`, the job keeps the search path the container starts with. The workspace belongs to the runner's user, so the job marks it as a Git `safe.directory` for the image's user. Steps run as the image's user, which is root in the Swift images, so `validate` commands run as root too.
+
+### Attesting Release Assets
+
+With `attestations: build-provenance`, the reusable workflow attests the [release assets](docs/configuration.md#release-assets) and their inventory with [build provenance](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations), after `spr` has checked them and before it tags and pushes. A failed attestation publishes nothing. It is off by default, so callers that do not grant the extra permissions keep working.
+
+```yaml
+permissions:
+  contents: write
+  actions: read
+  id-token: write
+  attestations: write
+jobs:
+  release:
+    uses: dblock/swift-package-release/.github/workflows/release.yml@master
+    with:
+      bump: ${{ inputs.bump }}
+      spr-ref: master
+      attestations: build-provenance
+```
+
+- GitHub creates attestations only from a workflow step, with an OIDC token. The workflow runs `spr release --attestations build-provenance` in the background, `actions/attest-build-provenance` attests the files that `spr` lists, and `spr` checks each one with `gh attestation verify` before the tag. See [Commands](docs/commands.md#release).
+- `spr` and the project's commands run without the OIDC request variables, with or without `attestations`, so only the attestation step can request a token.
+- The reusable workflow signs the attestations, so `spr` checks them with `--signer-repo` set to `spr-repository`. Keep `spr-repository` the repository of the reusable workflow, as it is by default.
+- The release needs `assets` in `spr.json`. Swift Package Manager resolves a release from its Git tag, and has no package archive, so the source of a release is covered by the tag and the release commit, not by an attestation.
+- Attestations need a public repository, or GitHub Enterprise Cloud for a private one.
+- Check an asset with `gh attestation verify <file> --repo <owner>/<name> --signer-repo dblock/swift-package-release`.
 
 ## Releasing Files Built by Other Jobs
 
