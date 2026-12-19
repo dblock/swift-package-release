@@ -905,3 +905,151 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     #expect(notes.requests.isEmpty)
   }
 }
+
+@Suite struct CallbackTests {
+  let date = "2026/12/15"
+
+  /// A repository whose callbacks write their directory and `SPR_` variables to a file outside the checkout.
+  private func repository(extra: String = "") throws -> (TestRepository, URL) {
+    let record = FileManager.default.temporaryDirectory.appendingPathComponent("spr-callback-\(UUID().uuidString)")
+    let command = #"["sh", "-c", "{ echo \"PWD=$(pwd -P)\"; env | grep '^SPR_'; } > \"$0\"", "\#(record.path)"]"#
+    let repository = try TestRepository(configuration: #"{ "success": \#(command), "failure": \#(command)\#(extra) }"#)
+    return (repository, record)
+  }
+
+  /// The documented variables a callback saw, and the directory it ran in, which is checked to be the package root.
+  private func variables(_ record: URL, root: URL) throws -> [String: String] {
+    let text = try String(contentsOf: record, encoding: .utf8)
+    try FileManager.default.removeItem(at: record)
+    var result: [String: String] = [:]
+    for line in text.split(separator: "\n") {
+      let parts = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+      result[parts[0]] = parts.count > 1 ? parts[1] : ""
+    }
+    // Compared with the shell's own physical path, since macOS reaches temporary directories through a symbolic link.
+    let expected = try ProcessRunner().output("pwd", ["-P"], in: root)
+    #expect(result["PWD"] == expected)
+    let documented = ["SPR_STATUS", "SPR_RELEASE_VERSION", "SPR_RELEASE_TAG", "SPR_RELEASE_COMMIT", "SPR_ERROR"]
+    return result.filter { documented.contains($0.key) }
+  }
+
+  @Test func runsTheSuccessCommandAfterTheRelease() throws {
+    let (repository, record) = try repository()
+    defer { repository.remove() }
+    let capture = Capture()
+    try repository.workflow(capture: capture).run(bump: nil, date: date, dryRun: false)
+    let releaseCommit = try #require(try repository.git.remoteTag(remote: "origin", tag: "1.3.0"))
+    #expect(
+      try variables(record, root: repository.work) == [
+        "SPR_STATUS": "success", "SPR_RELEASE_VERSION": "1.3.0", "SPR_RELEASE_TAG": "1.3.0", "SPR_RELEASE_COMMIT": releaseCommit,
+        "SPR_ERROR": "",
+      ])
+    // It runs after everything else.
+    #expect(capture.lines.last?.hasPrefix("Running sh -c") == true)
+  }
+
+  @Test func runsTheFailureCommandWhenACheckFails() throws {
+    let (repository, record) = try repository()
+    defer { repository.remove() }
+    try repository.write("a.txt", "a")
+    try repository.commit("Unpushed", push: false)
+    let message = "The checkout is not at the tip of origin/master. Push or pull first."
+    #expect(throws: ReleaseError(message)) { try repository.workflow().run(bump: nil, date: date, dryRun: false) }
+    // Nothing was planned, so there is no version yet.
+    #expect(
+      try variables(record, root: repository.work) == [
+        "SPR_STATUS": "failure", "SPR_RELEASE_VERSION": "", "SPR_RELEASE_TAG": "", "SPR_RELEASE_COMMIT": "", "SPR_ERROR": message,
+      ])
+  }
+
+  @Test func tellsTheFailureCommandTheVersionWhenValidationFails() throws {
+    let (repository, record) = try repository(extra: #", "validate": [["false"]]"#)
+    defer { repository.remove() }
+    let error = thrownError { try repository.workflow().run(bump: nil, date: date, dryRun: false) }
+    #expect(
+      try variables(record, root: repository.work) == [
+        "SPR_STATUS": "failure", "SPR_RELEASE_VERSION": "1.3.0", "SPR_RELEASE_TAG": "1.3.0", "SPR_RELEASE_COMMIT": "",
+        "SPR_ERROR": error?.message ?? "",
+      ])
+  }
+
+  @Test func tellsTheFailureCommandWhatWasReleased() throws {
+    let (repository, record) = try repository()
+    defer { repository.remove() }
+    let host = FakeHost()
+    host.failToCreate = true
+    let error = thrownError { try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false) }
+    let variables = try variables(record, root: repository.work)
+    let releaseCommit = try repository.git.remoteTag(remote: "origin", tag: "1.3.0")
+    #expect(variables["SPR_STATUS"] == "failure")
+    #expect(variables["SPR_RELEASE_VERSION"] == "1.3.0")
+    #expect(variables["SPR_RELEASE_COMMIT"] == releaseCommit)
+    #expect(variables["SPR_ERROR"] == error?.message)
+  }
+
+  @Test func leavesOutAReleaseCommitThatWasUndone() throws {
+    let (repository, record) = try repository()
+    defer { repository.remove() }
+    let runner = SelectiveRunner(failing: { $0 == ["git", "tag", "1.3.0"] })
+    #expect(throws: ReleaseError.self) { try repository.workflow(runner: runner).run(bump: nil, date: date, dryRun: false) }
+    let variables = try variables(record, root: repository.work)
+    #expect(variables["SPR_RELEASE_VERSION"] == "1.3.0")
+    #expect(variables["SPR_RELEASE_COMMIT"] == "")
+  }
+
+  @Test func keepsTheReleaseErrorWhenTheFailureCommandFails() throws {
+    let repository = try TestRepository(configuration: #"{ "failure": ["sh", "-c", "echo unreachable >&2; exit 3"] }"#)
+    defer { repository.remove() }
+    try repository.write("untracked.txt", "x")
+    let capture = Capture()
+    #expect(throws: ReleaseError("The checkout has uncommitted changes.")) {
+      try repository.workflow(capture: capture).run(bump: nil, date: date, dryRun: false)
+    }
+    #expect(
+      capture.text.contains("Warning: the failure command failed: sh -c echo unreachable >&2; exit 3 failed with status 3: unreachable"))
+  }
+
+  @Test func keepsAnErrorThatIsNotAReleaseError() throws {
+    struct Broken: Error {}
+    struct BrokenNotes: ReleaseNotesProvider {
+      func notes(for request: ReleaseNotesRequest) throws -> String { throw Broken() }
+    }
+    let (repository, record) = try repository(extra: #", "changelogFormat": "github-release-notes""#)
+    defer { repository.remove() }
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try Configuration.load(from: repository.work), runner: ProcessRunner(), host: FakeHost(),
+      releaseNotes: BrokenNotes())
+    #expect(throws: Broken.self) { try workflow.run(bump: .minor, date: date, dryRun: false) }
+    #expect(try variables(record, root: repository.work)["SPR_ERROR"]?.isEmpty == false)
+  }
+
+  @Test func failsWhenTheSuccessCommandFailsAfterTheRelease() throws {
+    let repository = try TestRepository(configuration: #"{ "success": ["sh", "-c", "exit 2"], "failure": ["sh", "-c", "exit 9"] }"#)
+    defer { repository.remove() }
+    let capture = Capture()
+    #expect(throws: ReleaseError("Released 1.3.0, but the success command failed: sh -c exit 2 failed with status 2.")) {
+      try repository.workflow(capture: capture).run(bump: nil, date: date, dryRun: false)
+    }
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") != nil)
+    // The release itself succeeded, so the failure command does not run.
+    #expect(!capture.text.contains("exit 9"))
+  }
+
+  @Test func aDryRunRunsNeither() throws {
+    let (repository, record) = try repository()
+    defer { repository.remove() }
+    let capture = Capture()
+    try repository.workflow(capture: capture).run(bump: nil, date: date, dryRun: true)
+    #expect(!FileManager.default.fileExists(atPath: record.path))
+    #expect(capture.text.contains("After the release, sh -c"))
+    #expect(capture.text.contains("would run."))
+  }
+
+  @Test func aFailedDryRunDoesNotRunTheFailureCommand() throws {
+    let (repository, record) = try repository()
+    defer { repository.remove() }
+    try repository.write("untracked.txt", "x")
+    #expect(throws: ReleaseError.self) { try repository.workflow().run(bump: nil, date: date, dryRun: true) }
+    #expect(!FileManager.default.fileExists(atPath: record.path))
+  }
+}

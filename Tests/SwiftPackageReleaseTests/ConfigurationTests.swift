@@ -184,4 +184,22 @@ import Testing
   func rejectsIncompleteAssets(_ json: String, _ message: String) throws {
     #expect(throws: ReleaseError(message)) { try Configuration.load(from: directory(with: json)) }
   }
+
+  @Test func readsTheCallbacks() throws {
+    let configuration = try Configuration.load(
+      from: directory(with: #"{ "success": ["scripts/notify", "released"], "failure": ["scripts/notify", "failed"] }"#))
+    #expect(configuration.success == ["scripts/notify", "released"])
+    #expect(configuration.failure == ["scripts/notify", "failed"])
+    #expect(Configuration().success == nil)
+    #expect(Configuration().failure == nil)
+  }
+
+  @Test(arguments: [
+    (#"{ "success": [] }"#, "Invalid spr.json: success is empty."),
+    (#"{ "failure": [""] }"#, "Invalid spr.json: failure is empty."),
+    (#"{ "success": "scripts/notify" }"#, "Invalid spr.json: success has the wrong type."),
+  ])
+  func rejectsInvalidCallbacks(_ json: String, _ message: String) throws {
+    #expect(throws: ReleaseError(message)) { try Configuration.load(from: directory(with: json)) }
+  }
 }

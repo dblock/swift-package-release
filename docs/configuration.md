@@ -118,6 +118,33 @@ Artifact and release downloads use `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh aut
 
 Artifact downloads work only inside GitHub Actions, where `GITHUB_RUN_ID` names the run, and need the `actions: read` permission. A release that has no artifact entry does not need a run. Every run of `spr release` downloads again, since `spr` keeps no state between runs. See [Releasing Files Built by Other Jobs](../RELEASING.md#releasing-files-built-by-other-jobs) for a workflow.
 
+## Callbacks
+
+`success` and `failure` are commands, programs with arguments like `validate`, that run in the package root when a release ends, such as to post a notification.
+
+```json
+{ "success": ["scripts/notify", "released"], "failure": ["scripts/notify", "failed"] }
+```
+
+- `success` runs once after everything else, including the [Swift Package Index](#swift-package-index) step. If it fails, `spr release` fails and says that the release is published.
+- `failure` runs when `spr release` fails at any step, from the first check on. If it fails too, `spr` prints a warning and reports the release's own error.
+- Their output is not shown, like that of `validate`, unless they fail. Write what should be kept to a file, or send it where it is needed.
+- A dry run runs neither. It says that the `success` command would run.
+
+They get these environment variables.
+
+| Variable              | Value                                                                                    |
+| --------------------- | ---------------------------------------------------------------------------------------- |
+| `SPR_STATUS`          | `success` or `failure`.                                                                  |
+| `SPR_RELEASE_VERSION` | The version being released, once the checks have passed.                                 |
+| `SPR_RELEASE_TAG`     | The tag of the release, once the checks have passed. It may not have been pushed.        |
+| `SPR_RELEASE_COMMIT`  | The full hash of the release commit, once it is tagged. It may not have been pushed.     |
+| `SPR_ERROR`           | The error that stopped the release, for `failure`.                                       |
+
+A variable that is not known yet is set but empty, so a value from the environment that `spr` runs in never passes for one. Other `SPR_` variables may be set, such as those of the reusable workflow.
+
+The callbacks run once `spr release` has read `spr.json` and found what it needs to start, so they do not run when the release fails before that. Examples are a reusable workflow that cannot check out or build `spr`, an invalid `spr.json`, and a `github-release-notes` format or a `download` without a GitHub remote.
+
 ## Other Options
 
 | Key               | Default              | Meaning                                                                                                                                    |

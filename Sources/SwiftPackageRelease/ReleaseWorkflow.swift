@@ -113,10 +113,61 @@ public struct ReleaseWorkflow: Sendable {
       notes: notes)
   }
 
-  /// Plans the release and, unless this is a dry run, performs it.
+  /// What a release has done so far, for the `success` and `failure` commands.
+  private final class Progress {
+    var plan: ReleasePlan?
+    var releaseCommit: String?
+  }
+
+  /// Plans the release and, unless this is a dry run, performs it, then runs the `success` or the `failure` command.
   @discardableResult
   public func run(bump: Bump?, date: String, dryRun: Bool) throws -> ReleasePlan {
+    // A dry run changes nothing, so there is nothing to report to the callbacks.
+    if dryRun { return try perform(bump: bump, date: date, dryRun: true, progress: Progress()) }
+    let progress = Progress()
+    let plan: ReleasePlan
+    do {
+      plan = try perform(bump: bump, date: date, dryRun: false, progress: progress)
+    } catch {
+      if let command = configuration.failure {
+        do {
+          let message = (error as? ReleaseError)?.message ?? error.localizedDescription
+          try runCallback(command, status: "failure", progress: progress, error: message)
+        } catch {
+          // The release already failed, and its error is the one that matters.
+          report("Warning: the failure command failed: \((error as? ReleaseError)?.message ?? error.localizedDescription)")
+        }
+      }
+      throw error
+    }
+    if let command = configuration.success {
+      do {
+        try runCallback(command, status: "success", progress: progress, error: nil)
+      } catch {
+        let message = (error as? ReleaseError)?.message ?? error.localizedDescription
+        throw ReleaseError("Released \(plan.version), but the success command failed: \(message)")
+      }
+    }
+    return plan
+  }
+
+  /// Runs a callback in the root with the release status and what is known about the release as `SPR_` variables. Every variable
+  /// is set, empty when it is not known, so that a value from the environment `spr` runs in cannot pass for one.
+  private func runCallback(_ command: [String], status: String, progress: Progress, error: String?) throws {
+    let environment = [
+      "SPR_STATUS": status,
+      "SPR_RELEASE_VERSION": progress.plan?.version.description ?? "",
+      "SPR_RELEASE_TAG": progress.plan?.tag ?? "",
+      "SPR_RELEASE_COMMIT": progress.releaseCommit ?? "",
+      "SPR_ERROR": error ?? "",
+    ]
+    report("Running \(command.joined(separator: " ")).")
+    try runner.output(command[0], Array(command.dropFirst()), in: root, environment: environment)
+  }
+
+  private func perform(bump: Bump?, date: String, dryRun: Bool, progress: Progress) throws -> ReleasePlan {
     let plan = try plan(bump: bump, date: date)
+    progress.plan = plan
     report("Releasing \(plan.version) as tag \(plan.tag) from \(plan.branch)" + (plan.latest.map { ", after \($0)." } ?? "."))
     if dryRun {
       if !configuration.assets.isEmpty {
@@ -126,6 +177,9 @@ public struct ReleaseWorkflow: Sendable {
       }
       if configuration.publishes(to: .swiftPackageIndex) {
         report("After the release, the package would be checked on the Swift Package Index and submitted if it is not listed.")
+      }
+      if let command = configuration.success {
+        report("After the release, \(command.joined(separator: " ")) would run.")
       }
       report("Dry run: nothing was changed.")
       report(plan.notes)
@@ -181,6 +235,8 @@ public struct ReleaseWorkflow: Sendable {
       }
       throw ReleaseError("\(failure.message) Undid the release commit, which was not pushed.")
     }
+    // Only a tagged commit is reported, since a commit that failed before the tag is undone.
+    progress.releaseCommit = releaseCommit
     report(
       changed.isEmpty ? "Tagged \(releaseCommit.prefix(7)) as \(plan.tag)." : "Committed \(releaseCommit.prefix(7)) and tagged \(plan.tag)."
     )
