@@ -7,6 +7,7 @@
 - [#12](https://github.com/dblock/swift-package-release/pull/12): Added `assets`, `packageCommand`, and `artifactCheckCommand`, to attach files the project builds to the GitHub Release - [@dblock](https://github.com/dblock).
 - [#13](https://github.com/dblock/swift-package-release/pull/13): Added `download`, to attach files built by other jobs, earlier releases, or pinned URLs as release assets. Breaking: the reusable workflow now asks for `actions: read`, so add it next to `contents: write` in the calling workflow - [@dblock](https://github.com/dblock).
 - [#15](https://github.com/dblock/swift-package-release/pull/15): Added the `container` and `system-setup-command` inputs to the reusable workflow, to release in a container on a Linux runner - [@dblock](https://github.com/dblock).
+- [#16](https://github.com/dblock/swift-package-release/pull/16): Added the `success` and `failure` commands, which run when a release ends - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/15)

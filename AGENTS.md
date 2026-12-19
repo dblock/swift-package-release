@@ -19,7 +19,7 @@ README holds installation and the smallest working release. `docs/commands.md`, 
 
 ## Invariants
 
-- Release side effects happen only after every check has passed, in the order DESIGN documents, and never from a dry run. The tool never moves or deletes a tag.
+- Release side effects happen only after every check has passed, in the order DESIGN documents, and never from a dry run. The `failure` command is the exception: it runs when a check fails too. The tool never moves or deletes a tag.
 - Keep Swift 6.0 compatibility. Do not use the value that `#expect(throws:)` returns in Swift 6.1 and later; use `thrownError` from the test support file.
 - Git and the GitHub CLI are called through the injectable command runner, never directly with `Process` elsewhere.
 - Tests never leave the machine or touch the real GitHub, a registry, or the checkout under test. Use temporary repositories, a local bare remote, and the loopback HTTP server in the tests.
