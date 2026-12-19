@@ -51,6 +51,12 @@ public struct Configuration: Equatable, Sendable {
   public var validate: [[String]] = []
   /// Where a release is announced after the tag is pushed. A release is always a tag, so an empty list only tags.
   public var destinations: [Destination] = [.github]
+  /// Globs, relative to the root, of the files the package command builds, which are attached to the GitHub Release.
+  public var assets: [String] = []
+  /// The command that builds the assets, run in the root on the release commit before it is tagged.
+  public var packageCommand: [String]?
+  /// The command that checks the retained copies of the assets before the release commit is tagged.
+  public var artifactCheckCommand: [String]?
 
   /// Whether a release is published to the destination.
   public func publishes(to destination: Destination) -> Bool { destinations.contains(destination) }
@@ -91,7 +97,7 @@ extension Configuration: Decodable {
 
   private static let knownKeys: Set<String> = [
     "changelog", "changelogFormat", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate",
-    "destinations",
+    "destinations", "assets", "packageCommand", "artifactCheckCommand",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -134,6 +140,7 @@ extension Configuration: Decodable {
       }
       self.destinations = destinations
     }
+    try decodeAssets(container, key)
     if changelogFormat == .githubReleaseNotes {
       // The format never reads a changelog file, so a path for one would be silently ignored.
       if container.contains(key("changelog")) {
@@ -143,6 +150,38 @@ extension Configuration: Decodable {
       guard publishes(to: .github) else {
         throw ReleaseError("Invalid \(Configuration.fileName): the github-release-notes changelogFormat needs the github destination.")
       }
+    }
+  }
+
+  private mutating func decodeAssets(_ container: KeyedDecodingContainer<AnyKey>, _ key: (String) -> AnyKey) throws {
+    func command(_ name: String) throws -> [String]? {
+      guard let command = try container.decodeIfPresent([String].self, forKey: key(name)) else { return nil }
+      guard let program = command.first, !program.isEmpty else {
+        throw ReleaseError("Invalid \(Configuration.fileName): \(name) is empty.")
+      }
+      return command
+    }
+    packageCommand = try command("packageCommand")
+    artifactCheckCommand = try command("artifactCheckCommand")
+    if let assets = try container.decodeIfPresent([String].self, forKey: key("assets")) {
+      guard !assets.isEmpty else { throw ReleaseError("Invalid \(Configuration.fileName): assets lists no file.") }
+      for pattern in assets { try ReleaseAssets.validate(pattern: pattern) }
+      self.assets = assets
+    }
+    guard !assets.isEmpty else {
+      // Without assets, the commands would run for nothing.
+      for name in ["packageCommand", "artifactCheckCommand"] where container.contains(key(name)) {
+        throw ReleaseError("Invalid \(Configuration.fileName): \(name) needs assets.")
+      }
+      return
+    }
+    guard packageCommand != nil else { throw ReleaseError("Invalid \(Configuration.fileName): assets need a packageCommand.") }
+    guard artifactCheckCommand != nil else {
+      throw ReleaseError("Invalid \(Configuration.fileName): assets need an artifactCheckCommand.")
+    }
+    guard publishes(to: .github) else {
+      throw ReleaseError(
+        "Invalid \(Configuration.fileName): assets are attached to the GitHub Release, so they need the github destination.")
     }
   }
 }

@@ -54,6 +54,46 @@ final class FakeHost: ReleaseHost, @unchecked Sendable {
   func releaseExists(tag: String) throws -> Bool {
     !hidesReleases && releases.contains { $0.tag == tag }
   }
+
+  /// Assets by tag and name, with their SHA-256. Set one before a release to stand for an asset that is already attached.
+  var assets: [String: [String: String]] {
+    get {
+      lock.lock()
+      defer { lock.unlock() }
+      return assetStorage
+    }
+    set {
+      lock.lock()
+      assetStorage = newValue
+      lock.unlock()
+    }
+  }
+  private var assetStorage: [String: [String: String]] = [:]
+  /// The names of the files attached, in order.
+  var uploads: [String] = []
+  var failToAttach = false
+
+  func attachAssets(tag: String, assets list: [ReleaseAsset], from directory: URL) throws -> [String] {
+    if failToAttach { throw ReleaseError("Attaching the assets failed.") }
+    var uploaded: [String] = []
+    for asset in list {
+      let sha256 = try SHA256.file(directory.appendingPathComponent(asset.name)).sha256
+      if let existing = assets[tag]?[asset.name] {
+        guard existing == sha256 else { throw ReleaseError("The asset \(asset.name) differs.") }
+        continue
+      }
+      assets[tag, default: [:]][asset.name] = sha256
+      uploaded.append(asset.name)
+    }
+    uploads += uploaded
+    return uploaded
+  }
+}
+
+/// A host that only implements what every host must, to check the default of the optional parts.
+struct MinimalHost: ReleaseHost {
+  func createRelease(tag: String, title: String, notes: String, latest: Bool) throws {}
+  func releaseExists(tag: String) throws -> Bool { true }
 }
 
 /// Runs real commands, except those a test wants to fail or observe.

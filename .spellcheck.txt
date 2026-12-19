@@ -4,3 +4,4 @@ js
 maintainer's
 podspec
 SVG
+XCFramework

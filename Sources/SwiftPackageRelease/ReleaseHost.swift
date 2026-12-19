@@ -5,6 +5,15 @@ public protocol ReleaseHost: Sendable {
   /// Creates the release. When `latest` is false, it must not replace the release that is shown as the latest.
   func createRelease(tag: String, title: String, notes: String, latest: Bool) throws
   func releaseExists(tag: String) throws -> Bool
+  /// Attaches files from a directory to the release, in order. A hosted asset with the same name, size, and SHA-256 is kept, one that
+  /// differs stops with an error and is never replaced, and the others are uploaded. Returns the names it uploaded.
+  func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String]
+}
+
+extension ReleaseHost {
+  public func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String] {
+    throw ReleaseError("This release host cannot attach assets.")
+  }
 }
 
 /// Creates GitHub Releases with the GitHub CLI, which authenticates with `GH_TOKEN` in Actions.
@@ -29,5 +38,82 @@ public struct GitHubCLIHost: ReleaseHost {
 
   public func releaseExists(tag: String) throws -> Bool {
     try runner.run("gh", ["release", "view", tag], in: root).status == 0
+  }
+
+  public func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String] {
+    let hosted = try hostedAssets(tag: tag)
+    var uploaded: [String] = []
+    for asset in assets {
+      if let existing = hosted[asset.name] {
+        guard try matches(existing, asset, tag: tag) else {
+          throw ReleaseError(
+            "The GitHub Release \(tag) already has an asset \(asset.name) that differs from the retained file, and spr never replaces one."
+          )
+        }
+        continue
+      }
+      try runner.output("gh", ["release", "upload", tag, directory.appendingPathComponent(asset.name).path], in: root)
+      uploaded.append(asset.name)
+    }
+    // Read back what GitHub has, instead of trusting the uploads.
+    let fresh = try hostedAssets(tag: tag)
+    for asset in assets {
+      guard let existing = fresh[asset.name], try matches(existing, asset, tag: tag) else {
+        throw ReleaseError("The asset \(asset.name) of the GitHub Release \(tag) does not match the retained file after the upload.")
+      }
+    }
+    return uploaded
+  }
+
+  struct HostedAsset: Decodable, Equatable {
+    let name: String
+    let size: Int
+    let state: String?
+    let digest: String?
+  }
+
+  /// The assets of a release by name, read from the API since `gh release view` does not show digests.
+  func hostedAssets(tag: String) throws -> [String: HostedAsset] {
+    let output = try runner.output(
+      "gh", ["api", "repos/{owner}/{repo}/releases/tags/\(Self.pathSegment(tag))", "--jq", "[.assets[] | {name, size, state, digest}]"],
+      in: root)
+    let assets: [HostedAsset]
+    do {
+      assets = try JSONDecoder().decode([HostedAsset].self, from: Data(output.utf8))
+    } catch {
+      throw ReleaseError("Cannot read the assets of the GitHub Release \(tag): \(error.localizedDescription)")
+    }
+    return Dictionary(assets.map { ($0.name, $0) }) { first, _ in first }
+  }
+
+  /// Whether a hosted asset has the size and SHA-256 of a file, downloading it when GitHub reports no digest.
+  func matches(_ hosted: HostedAsset, _ asset: ReleaseAsset, tag: String) throws -> Bool {
+    guard hosted.size == asset.size, hosted.state ?? "uploaded" == "uploaded" else { return false }
+    if let digest = hosted.digest {
+      guard digest.hasPrefix("sha256:") else { throw ReleaseError("GitHub reports a digest for \(asset.name) that is not SHA-256.") }
+      return digest.dropFirst(7).lowercased() == asset.sha256
+    }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spr-asset-\(UUID().uuidString)")
+    do {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    } catch {
+      throw ReleaseError("Cannot create \(directory.path): \(error.localizedDescription)")
+    }
+    defer { try? FileManager.default.removeItem(at: directory) }
+    // The pattern is a glob, so escape the characters that would make the name one.
+    let pattern = asset.name.reduce(into: "") { text, character in
+      if "*?[]\\".contains(character) { text.append("\\") }
+      text.append(character)
+    }
+    try runner.output("gh", ["release", "download", tag, "--pattern", pattern, "--dir", directory.path], in: root)
+    let file = directory.appendingPathComponent(asset.name)
+    guard try ReleaseAssets.isRegularFile(file) else { return false }
+    return try SHA256.file(file) == (asset.sha256, asset.size)
+  }
+
+  /// A value percent-encoded as one URL path segment, so that a tag such as `release/1.0` stays one segment.
+  static func pathSegment(_ value: String) -> String {
+    let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+    return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
   }
 }

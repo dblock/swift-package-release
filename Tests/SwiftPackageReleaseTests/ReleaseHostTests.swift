@@ -49,4 +49,149 @@ import Testing
     runner.status = 1
     #expect(try !host.releaseExists(tag: "1.2.3"))
   }
+
+  // MARK: Assets
+
+  /// What GitHub holds for one release, changed by the uploads that the stand-in `gh` receives.
+  final class Hosted: @unchecked Sendable {
+    let lock = NSLock()
+    var assets: [[String: Any]] = []
+    var withoutDigests = false
+    var ignoresUploads = false
+    /// The bytes that `gh release download` writes, by name.
+    var bytes: [String: Data] = [:]
+
+    func json() -> String {
+      lock.lock()
+      defer { lock.unlock() }
+      let list = assets.map { asset -> [String: Any] in
+        var asset = asset
+        if withoutDigests { asset["digest"] = NSNull() }
+        return asset
+      }
+      return String(decoding: try! JSONSerialization.data(withJSONObject: list), as: UTF8.self)
+    }
+
+    func add(_ name: String, _ data: Data, state: String = "uploaded") {
+      lock.lock()
+      assets.append(["name": name, "size": data.count, "state": state, "digest": "sha256:\(SHA256.hex(data))"])
+      bytes[name] = data
+      lock.unlock()
+    }
+  }
+
+  private func assetHost(_ hosted: Hosted) -> (GitHubCLIHost, RoutedRunner) {
+    let runner = RoutedRunner { executable, arguments in
+      guard executable == "gh" else { return nil }
+      if arguments.first == "api" { return RoutedRunner.ok(hosted.json()) }
+      if arguments.starts(with: ["release", "upload"]) {
+        let url = URL(fileURLWithPath: arguments[3])
+        if !hosted.ignoresUploads { hosted.add(url.lastPathComponent, try! Data(contentsOf: url)) }
+        return RoutedRunner.ok()
+      }
+      if arguments.starts(with: ["release", "download"]) {
+        let pattern = arguments[arguments.firstIndex(of: "--pattern")! + 1].replacingOccurrences(of: "\\", with: "")
+        let directory = URL(fileURLWithPath: arguments[arguments.firstIndex(of: "--dir")! + 1])
+        if let data = hosted.bytes[pattern] { try! data.write(to: directory.appendingPathComponent(pattern)) }
+        return RoutedRunner.ok()
+      }
+      return nil
+    }
+    return (GitHubCLIHost(runner: runner, root: root), runner)
+  }
+
+  private func retained(_ files: [String: String]) throws -> (URL, [ReleaseAsset]) {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spr-host-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    var assets: [ReleaseAsset] = []
+    for (name, text) in files.sorted(by: { $0.key < $1.key }) {
+      try text.write(to: directory.appendingPathComponent(name), atomically: true, encoding: .utf8)
+      assets.append(ReleaseAsset(name: name, size: text.utf8.count, sha256: SHA256.hex(Data(text.utf8))))
+    }
+    return (directory, assets)
+  }
+
+  @Test func uploadsMissingAssetsAndKeepsMatchingOnes() throws {
+    let hosted = Hosted()
+    hosted.add("a.zip", Data("a".utf8))
+    let (host, runner) = assetHost(hosted)
+    let (directory, assets) = try retained(["a.zip": "a", "b[1].zip": "b"])
+    defer { try? FileManager.default.removeItem(at: directory) }
+    #expect(try host.attachAssets(tag: "release/1.0", assets: assets, from: directory) == ["b[1].zip"])
+    let calls = runner.calls.map(\.arguments)
+    #expect(
+      calls.first == ["api", "repos/{owner}/{repo}/releases/tags/release%2F1.0", "--jq", "[.assets[] | {name, size, state, digest}]"])
+    #expect(calls.dropFirst().first == ["release", "upload", "release/1.0", directory.appendingPathComponent("b[1].zip").path])
+    #expect(calls.count == 3)
+  }
+
+  @Test func refusesToReplaceADifferingAsset() throws {
+    let hosted = Hosted()
+    hosted.add("a.zip", Data("other".utf8))
+    let (host, runner) = assetHost(hosted)
+    let (directory, assets) = try retained(["a.zip": "a"])
+    defer { try? FileManager.default.removeItem(at: directory) }
+    #expect(
+      throws: ReleaseError(
+        "The GitHub Release 1.0 already has an asset a.zip that differs from the retained file, and spr never replaces one.")
+    ) { try host.attachAssets(tag: "1.0", assets: assets, from: directory) }
+    #expect(!runner.calls.contains { $0.arguments.starts(with: ["release", "upload"]) })
+  }
+
+  @Test func refusesAnUnfinishedUpload() throws {
+    let hosted = Hosted()
+    hosted.add("a.zip", Data("a".utf8), state: "starter")
+    let (host, _) = assetHost(hosted)
+    let (directory, assets) = try retained(["a.zip": "a"])
+    defer { try? FileManager.default.removeItem(at: directory) }
+    #expect(throws: ReleaseError.self) { try host.attachAssets(tag: "1.0", assets: assets, from: directory) }
+  }
+
+  @Test func comparesTheBytesWhenGitHubHasNoDigest() throws {
+    let hosted = Hosted()
+    hosted.withoutDigests = true
+    hosted.add("a*.zip", Data("a".utf8))
+    let (host, runner) = assetHost(hosted)
+    let (directory, assets) = try retained(["a*.zip": "a"])
+    defer { try? FileManager.default.removeItem(at: directory) }
+    #expect(try host.attachAssets(tag: "1.0", assets: assets, from: directory).isEmpty)
+    let download = try #require(runner.calls.first { $0.arguments.starts(with: ["release", "download"]) })
+    #expect(Array(download.arguments.prefix(5)) == ["release", "download", "1.0", "--pattern", "a\\*.zip"])
+
+    hosted.bytes["a*.zip"] = Data("b".utf8)
+    #expect(throws: ReleaseError.self) { try host.attachAssets(tag: "1.0", assets: assets, from: directory) }
+    hosted.bytes["a*.zip"] = nil
+    #expect(throws: ReleaseError.self) { try host.attachAssets(tag: "1.0", assets: assets, from: directory) }
+  }
+
+  @Test func rejectsADigestThatIsNotSHA256() throws {
+    let hosted = Hosted()
+    hosted.assets = [["name": "a.zip", "size": 1, "state": "uploaded", "digest": "md5:abc"]]
+    let (host, _) = assetHost(hosted)
+    let (directory, assets) = try retained(["a.zip": "a"])
+    defer { try? FileManager.default.removeItem(at: directory) }
+    #expect(throws: ReleaseError("GitHub reports a digest for a.zip that is not SHA-256.")) {
+      try host.attachAssets(tag: "1.0", assets: assets, from: directory)
+    }
+  }
+
+  @Test func checksTheUploadsAfterwards() throws {
+    let hosted = Hosted()
+    hosted.ignoresUploads = true
+    let (host, _) = assetHost(hosted)
+    let (directory, assets) = try retained(["a.zip": "a"])
+    defer { try? FileManager.default.removeItem(at: directory) }
+    #expect(throws: ReleaseError("The asset a.zip of the GitHub Release 1.0 does not match the retained file after the upload.")) {
+      try host.attachAssets(tag: "1.0", assets: assets, from: directory)
+    }
+  }
+
+  @Test func reportsAnUnreadableAssetList() throws {
+    let runner = RoutedRunner { executable, _ in executable == "gh" ? RoutedRunner.ok("not json") : nil }
+    #expect(throws: ReleaseError.self) { try GitHubCLIHost(runner: runner, root: root).hostedAssets(tag: "1.0") }
+  }
+
+  @Test func encodesATagAsOnePathSegment() {
+    #expect(GitHubCLIHost.pathSegment("release/1.0 ü") == "release%2F1.0%20%C3%BC")
+  }
 }
