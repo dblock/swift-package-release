@@ -58,6 +58,8 @@ The changelog now has a dated `## 1.3.0` section and an empty `## 1.3.1 (Next)` 
 
 To publish GitHub's generated release notes, which list the merged pull requests, instead of keeping a changelog, set `"changelogFormat": "github-release-notes"` in `spr.json` and give the version, as in `spr release minor`. See [GitHub Release Notes](docs/changelog.md#github-release-notes).
 
+For a complete project that releases this way from GitHub Actions, see [ARTiledImageView](https://github.com/dblock/ARTiledImageView): its [release workflow](https://github.com/dblock/ARTiledImageView/blob/master/.github/workflows/release.yml), [`spr.json`](https://github.com/dblock/ARTiledImageView/blob/master/spr.json), and [RELEASING](https://github.com/dblock/ARTiledImageView/blob/master/RELEASING.md).
+
 ## Documentation
 
 - [Commands](docs/commands.md) covers `spr release`, `spr version`, `spr index`, the version argument, and the checks that stop a release.
