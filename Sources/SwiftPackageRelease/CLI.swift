@@ -6,7 +6,8 @@ public enum CLI {
     Usage: spr <command> [options]
 
     Commands:
-      release [major|minor|patch|X.Y.Z]  Release the package. Without an argument, release the version in the changelog heading.
+      release [major|minor|patch|X.Y.Z[-PRERELEASE]]
+                                         Release the package. Without an argument, release the version in the changelog heading.
       version                            Print the latest released version.
       index                              Show where the package stands on the Swift Package Index, and ask to list it if it is not.
 
@@ -157,7 +158,7 @@ public enum CLI {
         var bump: Bump?
         if let argument = rest.first {
           guard let parsed = Bump(argument: argument) else {
-            return usageError("\"\(argument)\" is not major, minor, patch, or a version such as 1.2.3.", errorOutput)
+            return usageError("\"\(argument)\" is not major, minor, patch, or a version such as 1.2.3 or 1.3.0-rc.1.", errorOutput)
           }
           bump = parsed
         }

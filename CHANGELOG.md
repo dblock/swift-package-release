@@ -12,6 +12,7 @@
 - [#18](https://github.com/dblock/swift-package-release/pull/18): Made the release tag an annotated tag that keeps the release notes, including generated notes, so a release that stops after the push can be finished with the same notes - [@dblock](https://github.com/dblock).
 - [#19](https://github.com/dblock/swift-package-release/pull/19): Added `"workflow": "semantic"`, which chooses the version and writes the notes from Conventional Commits - [@dblock](https://github.com/dblock).
 - [#20](https://github.com/dblock/swift-package-release/pull/20): Added `spr release --attestations build-provenance` and the `attestations` input of the reusable workflow, to attest the release assets and their inventory with build provenance before the tag. Breaking: the reusable workflow no longer caps its permissions at `contents: write` and `actions: read`, so its job has exactly what the caller grants, and callers should grant only what RELEASING lists - [@dblock](https://github.com/dblock).
+- [#21](https://github.com/dblock/swift-package-release/pull/21): Added SemVer prerelease versions, such as `1.3.0-rc.1`, released as GitHub prereleases that are not the latest. Breaking: prerelease tags now count as releases, and `ReleaseHost.createRelease` takes `prerelease` - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/15)

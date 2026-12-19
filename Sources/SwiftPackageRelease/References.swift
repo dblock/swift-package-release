@@ -27,6 +27,15 @@ public enum References {
       }
       result.replaceSubrange(range, with: version.description)
     }
+    // A pattern such as `(\d+\.\d+\.\d+)` captures only part of a prerelease, so the next release would append to what is left.
+    if version.isPrerelease {
+      for match in expression.matches(in: result, range: NSRange(result.startIndex..., in: result)) {
+        guard let range = Range(match.range(at: 1), in: result), result[range] == version.description else {
+          throw ReleaseError(
+            "The pattern for \(reference.file) does not capture all of the prerelease version \(version): \(reference.pattern)")
+        }
+      }
+    }
     return result
   }
 

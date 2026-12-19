@@ -40,6 +40,24 @@ import Testing
     #expect(throws: ReleaseError.self) { try References.updated("a", for: reference, version: version) }
   }
 
+  @Test func writesAPrerelease() throws {
+    let reference = Configuration.Reference(file: "README.md", pattern: #"from: "([^"]+)""#)
+    let rc = try #require(Version("2.0.0-rc.1"))
+    #expect(try References.updated("from: \"1.2.3\"", for: reference, version: rc) == "from: \"2.0.0-rc.1\"")
+    #expect(try References.updated("from: \"2.0.0-rc.1\"", for: reference, version: version) == "from: \"2.0.0\"")
+  }
+
+  @Test func rejectsAPatternThatCapturesPartOfAPrerelease() throws {
+    let reference = Configuration.Reference(file: "README.md", pattern: #"from: "(\d+\.\d+\.\d+)"#)
+    let rc = try #require(Version("2.0.0-rc.1"))
+    #expect(
+      throws: ReleaseError(
+        #"The pattern for README.md does not capture all of the prerelease version 2.0.0-rc.1: from: "(\d+\.\d+\.\d+)"#)
+    ) {
+      try References.updated("from: \"1.2.3\"", for: reference, version: rc)
+    }
+  }
+
   @Test func readsTheFirstVersion() throws {
     let reference = Configuration.Reference(file: "README.md", pattern: #"from: "([^"]+)""#)
     #expect(try References.version(in: "from: \"1.2.3\" from: \"4.5.6\"", for: reference) == Version(major: 1, minor: 2, patch: 3))

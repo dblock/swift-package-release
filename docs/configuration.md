@@ -14,10 +14,10 @@
 
 A reference is a file and a regular expression with exactly one capture group. The capture group is replaced with the version, in every match. A pattern that matches nothing stops the release, so a renamed file or a reworded line cannot go unnoticed.
 
-- `versionReferences` hold the version of the package itself, such as a podspec or a Swift constant. They are set to the release version in the release commit, and to the next patch version in the commit that starts the next version.
-- `releaseReferences` point at the latest release, such as an installation snippet in a README. They are set to the release version only.
+- `versionReferences` hold the version of the package itself, such as a podspec or a Swift constant. They are set to the release version in the release commit, and to the next patch version, or the next prerelease after a prerelease, in the commit that starts the next version.
+- `releaseReferences` point at the latest release, such as an installation snippet in a README. They are set to the release version only, and a prerelease leaves them alone, since it is not the latest release.
 
-Patterns are JSON strings, so a backslash is written twice. Use `^` and `$` to anchor a line, since each line is matched on its own.
+To release [prereleases](commands.md#prereleases), the capture group must take the whole version, such as `"([^"]+)"`, not `(\\d+\\.\\d+\\.\\d+)`, which would leave the `-rc.1` behind. A prerelease, or the next prerelease after it, whose version a pattern does not capture in full stops the release before anything changes. Patterns are JSON strings, so a backslash is written twice. Use `^` and `$` to anchor a line, since each line is matched on its own.
 
 ## Validation
 
@@ -214,4 +214,4 @@ Swift Package Manager has no registry to upload to, and the [Swift Package Index
 - If a request to list it is already open, `spr` reports it.
 - Otherwise `spr` opens an "Add Package" issue on the index's `SwiftPackageIndex/PackageList` repository with the package's GitHub URL, as the index's form does, and waits about a minute for the index's automated check to reply. The check validates the package and opens a pull request that adds it. This is a public request on another project's repository, so it is off by default.
 
-The step runs after the release is public, so a problem with it is reported as a warning and never fails the release. The package must be public, on GitHub, and have a `Package.swift` in its root and at least one semantic version tag. The default `GITHUB_TOKEN` of a GitHub Actions workflow cannot open issues on other repositories, so a release from a workflow warns about an unlisted package and prints a link that opens the index's form with the package filled in. Submit that form once, or list the package with [`spr index`](commands.md) from a machine where `gh` is signed in, and later releases only need the status check.
+A prerelease runs the same step. Listing is once per package, the index finds every tag by itself, and it shows prereleases apart from releases, so the step does nothing that only suits a final release. The step runs after the release is public, so a problem with it is reported as a warning and never fails the release. The package must be public, on GitHub, and have a `Package.swift` in its root and at least one semantic version tag. The default `GITHUB_TOKEN` of a GitHub Actions workflow cannot open issues on other repositories, so a release from a workflow warns about an unlisted package and prints a link that opens the index's form with the package filled in. Submit that form once, or list the package with [`spr index`](commands.md) from a machine where `gh` is signed in, and later releases only need the status check.

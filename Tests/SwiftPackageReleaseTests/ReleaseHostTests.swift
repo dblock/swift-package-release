@@ -9,7 +9,7 @@ import Testing
   @Test func createsReleasesFromANotesFile() throws {
     let runner = ScriptedRunner()
     let host = GitHubCLIHost(runner: runner, root: root)
-    try host.createRelease(tag: "1.2.3", title: "1.2.3", notes: "- Added a thing.\n- --not-an-option", latest: true)
+    try host.createRelease(tag: "1.2.3", title: "1.2.3", notes: "- Added a thing.\n- --not-an-option", latest: true, prerelease: false)
     let call = try #require(runner.calls.first)
     #expect(call.executable == "gh")
     #expect(Array(call.arguments.prefix(6)) == ["release", "create", "1.2.3", "--verify-tag", "--title", "1.2.3"])
@@ -22,15 +22,26 @@ import Testing
   @Test func keepsAMaintenanceReleaseFromBecomingTheLatest() throws {
     let runner = ScriptedRunner()
     let host = GitHubCLIHost(runner: runner, root: root)
-    try host.createRelease(tag: "1.2.3", title: "1.2.3", notes: "- Fixed a thing.", latest: false)
+    try host.createRelease(tag: "1.2.3", title: "1.2.3", notes: "- Fixed a thing.", latest: false, prerelease: false)
     let call = try #require(runner.calls.first)
     #expect(Array(call.arguments.prefix(7)) == ["release", "create", "1.2.3", "--verify-tag", "--latest=false", "--title", "1.2.3"])
     #expect(call.notes == "- Fixed a thing.")
   }
 
+  @Test func marksAPrerelease() throws {
+    let runner = ScriptedRunner()
+    let host = GitHubCLIHost(runner: runner, root: root)
+    try host.createRelease(tag: "1.3.0-rc.1", title: "1.3.0-rc.1", notes: "x", latest: false, prerelease: true)
+    let call = try #require(runner.calls.first)
+    #expect(
+      Array(call.arguments.prefix(8)) == [
+        "release", "create", "1.3.0-rc.1", "--verify-tag", "--latest=false", "--prerelease", "--title", "1.3.0-rc.1",
+      ])
+  }
+
   @Test func leavesTheLatestReleaseToGitHubOtherwise() throws {
     let runner = ScriptedRunner()
-    try GitHubCLIHost(runner: runner, root: root).createRelease(tag: "1.2.3", title: "1.2.3", notes: "x", latest: true)
+    try GitHubCLIHost(runner: runner, root: root).createRelease(tag: "1.2.3", title: "1.2.3", notes: "x", latest: true, prerelease: false)
     #expect(try !#require(runner.calls.first).arguments.contains { $0.hasPrefix("--latest") })
   }
 
@@ -38,7 +49,7 @@ import Testing
     let runner = ScriptedRunner()
     runner.status = 1
     let host = GitHubCLIHost(runner: runner, root: root)
-    #expect(throws: ReleaseError.self) { try host.createRelease(tag: "1.2.3", title: "1.2.3", notes: "x", latest: true) }
+    #expect(throws: ReleaseError.self) { try host.createRelease(tag: "1.2.3", title: "1.2.3", notes: "x", latest: true, prerelease: false) }
   }
 
   @Test func checksWhetherAReleaseExists() throws {
