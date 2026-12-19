@@ -1,6 +1,6 @@
 # Configuration
 
-`spr` needs no configuration for a package whose version lives only in Git tags. To keep other files in step, add a `spr.json` to the package root. Every key is optional, and unknown keys are rejected.
+`spr` needs no configuration for a package whose version lives only in Git tags. To keep other files in step, or to attach built files to the GitHub Release, add a `spr.json` to the package root. Every key is optional, and unknown keys are rejected.
 
 ```json
 {
@@ -41,6 +41,43 @@ A release is always a Git tag, pushed with the release commit. `destinations` li
 | `swift-package-index` | Makes sure the package is on the [Swift Package Index](#swift-package-index), and asks it to list it if not.   |
 
 An empty list only tags. An unknown or repeated destination stops `spr` before it does anything.
+
+## Release Assets
+
+A GitHub Release can carry files that the project builds, such as an XCFramework archive that a `binaryTarget(url:checksum:)` points at, or command line binaries. `spr` runs the project's own build command on the release commit, checks what it built, and attaches the files to the GitHub Release.
+
+```json
+{
+  "packageCommand": ["scripts/build-xcframework", "{release-version}"],
+  "artifactCheckCommand": ["scripts/check-xcframework", "{artifact-directory}"],
+  "assets": [".build/artifacts/*.xcframework.zip"]
+}
+```
+
+- `packageCommand` builds the files. It runs in the package root after the release commit is made and before it is tagged, so it builds exactly the commit that is released.
+- `assets` lists globs, relative to the package root, of the files to attach. `*` and `?` stay within a directory, `**` matches any number of directories, and `[a-z]` and `{a,b}` match one of a set. Unlike in a shell, `*` and `**` also match names that start with a dot, so `**/*.zip` searches all of `.build`, including dependencies, and a specific path is safer. `.git` and directories that are symbolic links are never searched.
+- Each glob must match at least one regular file. A matching symbolic link, a path with `..` or a leading `/`, and two files with the same name, ignoring case, are rejected. Names may have letters, digits, and `. _ - +`, and must not start with a dot or be the name of the inventory, since GitHub would change them. A directory such as an `.xcframework` is not a file, so archive it in the package command.
+- `artifactCheckCommand` checks the files after `spr` has copied them, such as by unpacking an archive and comparing its checksum. It runs against the copies, not the files the package command wrote.
+
+All three are needed together, and they need the `github` destination. `packageCommand` or `artifactCheckCommand` without `assets` is an error. Without any of them, a release attaches nothing.
+
+Both commands are programs with arguments, like `validate`, and run in the package root. These placeholders in their arguments are replaced, and the same values are set as environment variables.
+
+| Placeholder            | Variable                 | Value                                                         |
+| ---------------------- | ------------------------ | ------------------------------------------------------------- |
+| `{release-version}`    | `SPR_RELEASE_VERSION`    | The version being released, such as `1.3.0`.                  |
+| `{release-commit}`     | `SPR_RELEASE_COMMIT`     | The full hash of the release commit, which gets the tag.      |
+| `{artifact-directory}` | `SPR_ARTIFACT_DIRECTORY` | The directory with the copies. Only the check command has it. |
+
+The commands must not change the checkout, so write their output to an ignored directory, such as `.build`. A release with assets goes like this.
+
+1. After the release commit, the package command runs, and the checkout must still be clean.
+2. The matching files are copied, unchanged, into a new temporary directory, with an inventory named `<name>-<version>.assets.json`. `<name>` is the last part of the remote's URL without `.git`, such as `swift-package-release`. The inventory lists the name, the version, the release commit, and the name, size, and SHA-256 of each file.
+3. The check command runs, the checkout must still be clean, and every copy must still have the size and SHA-256 it had.
+4. Only then is the release commit tagged and pushed. If any step before fails, `spr` undoes the release commit, which was not pushed, and nothing is published.
+5. After the GitHub Release is created, the copies are checked again and attached to it, the inventory last. GitHub's list of assets is read back, and each must have the size and SHA-256 of its copy.
+
+The inventory is attached too, so a consumer can check what was released and from which commit. `spr` creates the GitHub Release itself, so it normally has no assets yet. If it has one with the same name, that asset is kept when its size and SHA-256 match, and one that differs stops the release instead of being replaced. The temporary directory is removed after a release. When attaching fails, it is kept, its path is printed, and [RELEASING](../RELEASING.md#recovery) describes how to finish. The reusable workflow uploads no workflow artifacts of its own.
 
 ## Other Options
 

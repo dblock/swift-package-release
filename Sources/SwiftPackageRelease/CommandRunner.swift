@@ -15,13 +15,23 @@ public struct CommandResult: Equatable, Sendable {
 /// Runs external programs. Git and the GitHub CLI are only ever called through this, so tests can replace it.
 public protocol CommandRunner: Sendable {
   func run(_ executable: String, _ arguments: [String], in directory: URL) throws -> CommandResult
+  /// Runs a command with variables added to the environment.
+  func run(_ executable: String, _ arguments: [String], in directory: URL, environment: [String: String]) throws -> CommandResult
 }
 
 extension CommandRunner {
+  /// Adds the variables with `env`, so that a runner that only implements the plain `run` still passes them. Such a runner sees
+  /// `env` as the program, followed by the variables and the command.
+  public func run(_ executable: String, _ arguments: [String], in directory: URL, environment: [String: String]) throws -> CommandResult {
+    guard !environment.isEmpty else { return try run(executable, arguments, in: directory) }
+    let variables = environment.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+    return try run("env", variables + [executable] + arguments, in: directory)
+  }
+
   /// Runs a command and returns its trimmed output, or throws with the command and its error output when it fails.
   @discardableResult
-  public func output(_ executable: String, _ arguments: [String], in directory: URL) throws -> String {
-    let result = try run(executable, arguments, in: directory)
+  public func output(_ executable: String, _ arguments: [String], in directory: URL, environment: [String: String] = [:]) throws -> String {
+    let result = try run(executable, arguments, in: directory, environment: environment)
     guard result.status == 0 else {
       let detail = result.error.trimmingCharacters(in: .whitespacesAndNewlines)
       let command = ([executable] + arguments).joined(separator: " ")
@@ -36,12 +46,19 @@ public struct ProcessRunner: CommandRunner {
   public init() {}
 
   public func run(_ executable: String, _ arguments: [String], in directory: URL) throws -> CommandResult {
+    try run(executable, arguments, in: directory, environment: [:])
+  }
+
+  public func run(_ executable: String, _ arguments: [String], in directory: URL, environment extra: [String: String]) throws
+    -> CommandResult
+  {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = [executable] + arguments
     process.currentDirectoryURL = directory
     var environment = ProcessInfo.processInfo.environment
     environment["GIT_TERMINAL_PROMPT"] = "0"
+    environment.merge(extra) { _, new in new }
     process.environment = environment
 
     // Files instead of pipes, so that large output on either stream cannot block the child.

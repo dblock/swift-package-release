@@ -4,13 +4,14 @@
 
 `spr` releases a Swift package from a clean checkout. It is the Swift sibling of [ruby-gem-release](https://github.com/dblock/ruby-gem-release) and [npm-package-release](https://github.com/dblock/npm-package-release), and follows the release sequence of the latter. README and the pages in `docs/` describe how to use it, the changelog styles, and `spr.json`.
 
-Swift Package Manager resolves versions from Git tags and has no registry, so there is nothing to upload. A release is a changelog edit, a commit, a tag, a push, and a GitHub Release. CocoaPods trunk is read-only, so `spr` never pushes a podspec. A podspec is a file whose version a reference keeps in step.
+Swift Package Manager resolves versions from Git tags and has no registry, so there is no package to upload. A release is a changelog edit, a commit, a tag, a push, and a GitHub Release. Files that the project builds, such as an XCFramework archive for a binary target, can be attached to that GitHub Release. CocoaPods trunk is read-only, so `spr` never pushes a podspec. A podspec is a file whose version a reference keeps in step.
 
 ## Non-goals
 
 - Publishing to CocoaPods trunk or any registry.
 - Pre-release versions, build metadata, and per-package versions in one repository.
-- Building or signing binary artifacts. Run those in a `validate` command or a workflow.
+- Building binary artifacts. The project builds them, in its `packageCommand` or in other workflow jobs, and `spr` retains, checks, and attaches the files it is given.
+- Signing binary artifacts.
 - Replacing a build system.
 
 ## Shape
@@ -18,7 +19,7 @@ Swift Package Manager resolves versions from Git tags and has no registry, so th
 - A Swift library, `SwiftPackageRelease`, holds all behavior, and the `spr` executable only passes the arguments and the output streams to it.
 - No third-party dependencies, only Foundation, Git, and the GitHub CLI. The command line is small enough not to need an argument parser.
 - Git and `gh` run through one injectable command runner, so tests substitute a failing or recording runner and everything else runs real Git against a local bare remote.
-- A release is a tag plus a list of `destinations`, `github` and `swift-package-index`, instead of one boolean per service, so a new place to publish is one more name. The GitHub Release goes through a `ReleaseHost` protocol, and the index through a `PackageIndex` protocol, so tests and other hosts can replace them.
+- A release is a tag plus a list of `destinations`, `github` and `swift-package-index`, instead of one boolean per service, so a new place to publish is one more name. The GitHub Release and its assets go through a `ReleaseHost` protocol, and the index through a `PackageIndex` protocol, so tests and other hosts can replace them.
 - Notes that do not come from the changelog go through a `ReleaseNotesProvider` protocol, which is told the version, the new tag, the source commit, and the previous tag. The workflow does not know that GitHub writes them, so another generator, such as a command that writes notes with AI, can be one more provider.
 
 ## Benchmarks
@@ -37,13 +38,13 @@ swift scripts/generate-logo.swift > assets/logo.svg
 
 1. **Plan.** Without side effects, check that the changelog has entries, the checkout is clean, it is on a release branch at the tip of the remote, the tag is free locally and remotely, the version is greater than the latest release, and every reference pattern matches. With `github-release-notes`, there is no changelog to check, and once every other check has passed, the notes are generated, which creates nothing on GitHub. A dry run stops here.
 2. **Prepare.** Date the changelog section, set the references, and run the `validate` commands. If anything fails, restore the files, since nothing has been committed.
-3. **Commit and tag.** Commit only the files `spr` changed as "Release X.Y.Z", and tag that commit. When nothing changed, which happens with generated notes and no references, tag the checked out commit.
-4. **Push.** Push the branch and the tag in one atomic push, so the remote has both or neither.
-5. **Announce.** Create the GitHub Release with the changelog entries, or the generated notes, as its notes. The tag is already on the remote, so `gh release create --verify-tag` never creates one.
-6. **Start the next version.** Add a new unreleased section, set the version references to the next patch version, commit, and push. Skip this when there is neither a changelog nor a version reference.
-7. **Verify.** Check that the remote tag points at the release commit, the remote branch is at the last commit the release pushed, and the GitHub Release exists.
-
-8. **Package index.** When the `swift-package-index` destination is listed, check the Swift Package Index and ask it to list the package if it does not. This runs last, since the release is already public, and its problems are warnings.
+3. **Commit.** Commit only the files `spr` changed as "Release X.Y.Z". When nothing changed, which happens with generated notes and no references, the checked out commit is the release commit.
+4. **Build assets.** With `assets`, run the `packageCommand` on the release commit, copy the matching files and an inventory into a temporary directory, run the `artifactCheckCommand` against the copies, and check that the copies did not change and the checkout is still clean. If anything fails, undo the release commit, since nothing has been tagged or pushed.
+5. **Tag and push.** Tag the release commit, and push the branch and the tag in one atomic push, so the remote has both or neither.
+6. **Announce.** Create the GitHub Release with the changelog entries, or the generated notes, as its notes. The tag is already on the remote, so `gh release create --verify-tag` never creates one. Then attach the retained assets, the inventory last, and read GitHub's list back to check them.
+7. **Start the next version.** Add a new unreleased section, set the version references to the next patch version, commit, and push. Skip this when there is neither a changelog nor a version reference.
+8. **Verify.** Check that the remote tag points at the release commit, the remote branch is at the last commit the release pushed, and the GitHub Release exists.
+9. **Package index.** When the `swift-package-index` destination is listed, check the Swift Package Index and ask it to list the package if it does not. This runs last, since the release is already public, and its problems are warnings.
 
 Failures after the push say so and point to RELEASING, since the release is public and the tool never moves or deletes a tag.
 
@@ -57,4 +58,6 @@ Failures after the push say so and point to RELEASING, since the release is publ
 - **References are regular expressions with one capture group**, not templates, so a podspec, a README snippet, and a Swift constant are handled the same way, and a pattern that matches nothing is an error instead of a silent skip.
 - **The next version is always a patch.** `spr` does not guess whether the next release is a feature, so a contributor who adds one renames the heading.
 - **Generated notes are asked for once.** With `github-release-notes`, GitHub's generate-notes API is called once per release, from the plan, with the source commit as the target and the highest release tag in its history as the previous tag. The plan keeps the text, and the GitHub Release uses exactly that text, so pull requests merged or tags pushed during a long validation cannot change the notes. `spr` has no saved state between runs, so the text is printed before the release edits, for finishing a release that stopped after the push. The format is a value of `changelogFormat` instead of a separate switch, because it is where the notes come from, and it is not combined with a changelog file, so the changelog stays the single record when there is one.
+- **Assets are built on the release commit and checked as copies.** The package command runs after the release commit and before the tag, so the files come from exactly the source that is tagged, and a failed build or check leaves nothing published. The files are copied unchanged into a temporary directory, and the check command and the upload use the copies, so the files that are checked are the ones that are attached. An inventory with the SHA-256 of each file and the release commit is attached last, and an asset GitHub already has is kept only when its SHA-256 matches, never replaced. `spr` has no saved state between runs, so the copies live only for the run, and are kept and printed when attaching fails.
+- **Hashing is plain Swift.** Foundation has no SHA-256 on Linux and the package takes no dependencies, so `SHA256.swift` implements it, and `Glob.swift` matches asset globs, since `fnmatch` behaves differently across platforms.
 - **Dates are written `YYYY/MM/DD`** in the local time zone of the machine that runs the release.

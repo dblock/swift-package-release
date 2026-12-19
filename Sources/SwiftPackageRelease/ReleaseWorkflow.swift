@@ -82,6 +82,7 @@ public struct ReleaseWorkflow: Sendable {
     if configuration.publishes(to: .github) && host == nil {
       throw ReleaseError("The github destination is configured but there is no host to create the release.")
     }
+    if !configuration.assets.isEmpty { _ = try assetInventoryName() }
 
     let notes: String
     if let section {
@@ -110,6 +111,11 @@ public struct ReleaseWorkflow: Sendable {
     let plan = try plan(bump: bump, date: date)
     report("Releasing \(plan.version) as tag \(plan.tag) from \(plan.branch)" + (plan.latest.map { ", after \($0)." } ?? "."))
     if dryRun {
+      if !configuration.assets.isEmpty {
+        report(
+          "After the release commit, the package command would run, and the files that \(configuration.assets.joined(separator: ", ")) match would be checked and attached to the GitHub Release."
+        )
+      }
       if configuration.publishes(to: .swiftPackageIndex) {
         report("After the release, the package would be checked on the Swift Package Index and submitted if it is not listed.")
       }
@@ -147,10 +153,26 @@ public struct ReleaseWorkflow: Sendable {
       throw error
     }
 
+    let start = try git.head()
     // Without a changelog or references, nothing changes, so the checked out commit is the release.
     if !changed.isEmpty { try git.commit(paths: changed, message: "Release \(plan.version)") }
     let releaseCommit = try git.head()
-    try git.tag(plan.tag)
+    var retained: RetainedAssets?
+    do {
+      retained = try buildAssets(plan: plan, releaseCommit: releaseCommit)
+      try git.tag(plan.tag)
+    } catch {
+      if let retained { try? FileManager.default.removeItem(at: retained.directory) }
+      // Nothing is tagged or pushed, so undo the release commit and the checkout can release again.
+      let failure = error as? ReleaseError ?? ReleaseError(error.localizedDescription)
+      guard releaseCommit != start else { throw failure }
+      do {
+        try git.undoCommits(to: start)
+      } catch {
+        throw ReleaseError("\(failure.message) The release commit \(releaseCommit.prefix(7)) is not pushed; reset to \(start.prefix(7)).")
+      }
+      throw ReleaseError("\(failure.message) Undid the release commit, which was not pushed.")
+    }
     report(
       changed.isEmpty ? "Tagged \(releaseCommit.prefix(7)) as \(plan.tag)." : "Committed \(releaseCommit.prefix(7)) and tagged \(plan.tag)."
     )
@@ -164,14 +186,70 @@ public struct ReleaseWorkflow: Sendable {
         try host.createRelease(tag: plan.tag, title: plan.tag, notes: plan.notes, latest: !plan.maintenance)
         report("Created the GitHub Release \(plan.tag).")
       }
+      if let retained, let host {
+        try retained.verify()
+        let uploaded = try host.attachAssets(tag: plan.tag, assets: retained.all, from: retained.directory)
+        report("Attached \(retained.all.count) assets to the GitHub Release \(plan.tag), \(uploaded.count) uploaded.")
+      }
       try startNextVersion(plan: plan, like: section)
       try verify(plan: plan, releaseCommit: releaseCommit)
-    } catch let error as ReleaseError {
-      throw ReleaseError("\(error.message) The release commit may already be pushed, see RELEASING for recovery.")
+    } catch {
+      // The copies are kept, so that missing assets can be attached by hand.
+      if let retained { report("The retained assets are in \(retained.directory.path).") }
+      let message = (error as? ReleaseError)?.message ?? error.localizedDescription
+      throw ReleaseError("\(message) The release commit may already be pushed, see RELEASING for recovery.")
     }
+    if let retained { try? FileManager.default.removeItem(at: retained.directory) }
     submitToPackageIndex()
     report("Released \(plan.version).")
     return plan
+  }
+
+  /// Runs the package command on the release commit, retains the matching files with their inventory, and checks the copies.
+  private func buildAssets(plan: ReleasePlan, releaseCommit: String) throws -> RetainedAssets? {
+    guard !configuration.assets.isEmpty else { return nil }
+    let identity = ["release-version": plan.version.description, "release-commit": releaseCommit]
+    if let command = configuration.packageCommand {
+      try runAssetCommand(command, placeholders: identity, name: "packageCommand")
+    }
+    let paths = try ReleaseAssets.select(patterns: configuration.assets, in: root)
+    let name = try assetInventoryName()
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spr-assets-\(UUID().uuidString)")
+    do {
+      let retained = try ReleaseAssets.retain(
+        paths: paths, from: root, into: directory, name: name, version: plan.version.description, commit: releaseCommit)
+      report("Retained the assets and \(retained.inventoryAsset.name) in \(directory.path).")
+      if let command = configuration.artifactCheckCommand {
+        try runAssetCommand(
+          command, placeholders: identity.merging(["artifact-directory": directory.path]) { _, new in new }, name: "artifactCheckCommand")
+      }
+      try retained.verify()
+      return retained
+    } catch {
+      try? FileManager.default.removeItem(at: directory)
+      throw error
+    }
+  }
+
+  /// The package name in the inventory, from the URL of the remote.
+  private func assetInventoryName() throws -> String {
+    guard let name = AssetInventory.packageName(remoteURL: try git.remoteURL(configuration.remote)) else {
+      throw ReleaseError("Cannot name the asset inventory after the URL of \(configuration.remote).")
+    }
+    return name
+  }
+
+  /// Runs a project command with the release identity as placeholders and as `SPR_` variables, and checks it left the checkout clean.
+  private func runAssetCommand(_ command: [String], placeholders: [String: String], name: String) throws {
+    let expanded = ReleaseAssets.expand(command, placeholders: placeholders)
+    let environment = Dictionary(
+      uniqueKeysWithValues: placeholders.map { ("SPR_" + $0.key.uppercased().replacingOccurrences(of: "-", with: "_"), $0.value) })
+    report("Running \(expanded.joined(separator: " ")).")
+    try runner.output(expanded[0], Array(expanded.dropFirst()), in: root, environment: environment)
+    guard try git.isClean() else {
+      throw ReleaseError(
+        "The \(name) in \(Configuration.fileName) changed the checkout. Write its output to an ignored directory, such as .build.")
+    }
   }
 
   /// Makes sure the package is listed. The release is already public, so a problem here is reported, never thrown.

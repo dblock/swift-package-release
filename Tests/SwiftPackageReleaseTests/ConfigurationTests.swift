@@ -146,4 +146,42 @@ import Testing
     try FileManager.default.createDirectory(at: url.appendingPathComponent(Configuration.fileName), withIntermediateDirectories: true)
     #expect(throws: ReleaseError.self) { try Configuration.load(from: url) }
   }
+
+  @Test func readsAssets() throws {
+    let configuration = try Configuration.load(
+      from: directory(
+        with:
+          #"{ "assets": ["out/*.zip"], "packageCommand": ["make", "zip"], "artifactCheckCommand": ["make", "check", "{artifact-directory}"] }"#
+      ))
+    #expect(configuration.assets == ["out/*.zip"])
+    #expect(configuration.packageCommand == ["make", "zip"])
+    #expect(configuration.artifactCheckCommand == ["make", "check", "{artifact-directory}"])
+    #expect(Configuration().assets.isEmpty)
+    #expect(Configuration().packageCommand == nil)
+  }
+
+  @Test(arguments: [
+    (#"{ "assets": [] }"#, "Invalid spr.json: assets lists no file."),
+    (#"{ "assets": ["a"], "artifactCheckCommand": ["true"] }"#, "Invalid spr.json: assets need a packageCommand."),
+    (#"{ "assets": ["a"], "packageCommand": ["true"] }"#, "Invalid spr.json: assets need an artifactCheckCommand."),
+    (#"{ "packageCommand": ["true"] }"#, "Invalid spr.json: packageCommand needs assets."),
+    (#"{ "artifactCheckCommand": ["true"] }"#, "Invalid spr.json: artifactCheckCommand needs assets."),
+    (#"{ "assets": ["a"], "packageCommand": [], "artifactCheckCommand": ["true"] }"#, "Invalid spr.json: packageCommand is empty."),
+    (#"{ "assets": ["a"], "packageCommand": ["true"], "artifactCheckCommand": [""] }"#, "Invalid spr.json: artifactCheckCommand is empty."),
+    (
+      #"{ "assets": ["a"], "packageCommand": ["true"], "artifactCheckCommand": ["true"], "destinations": [] }"#,
+      "Invalid spr.json: assets are attached to the GitHub Release, so they need the github destination."
+    ),
+    (
+      #"{ "assets": ["../a"], "packageCommand": ["true"], "artifactCheckCommand": ["true"] }"#,
+      "Invalid spr.json: the assets pattern \"../a\" must be relative to the package root, without .. or empty segments."
+    ),
+    (
+      #"{ "assets": ["a{b"], "packageCommand": ["true"], "artifactCheckCommand": ["true"] }"#,
+      "Invalid spr.json: the assets pattern is not a glob. The glob \"a{b\" has a { without a closing }."
+    ),
+  ])
+  func rejectsIncompleteAssets(_ json: String, _ message: String) throws {
+    #expect(throws: ReleaseError(message)) { try Configuration.load(from: directory(with: json)) }
+  }
 }

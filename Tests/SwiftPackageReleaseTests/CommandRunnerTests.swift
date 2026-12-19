@@ -46,4 +46,18 @@ import Testing
       try ProcessRunner().output("false", [], in: directory)
     }
   }
+
+  @Test func addsVariablesToTheEnvironment() throws {
+    let output = try ProcessRunner().output("sh", ["-c", "printf '%s' \"$SPR_X\""], in: directory, environment: ["SPR_X": "a b"])
+    #expect(output == "a b")
+  }
+
+  @Test func addsVariablesWithEnvForARunnerThatOnlyRuns() throws {
+    let runner = ScriptedRunner()
+    try runner.output("make", ["zip"], in: directory, environment: ["B": "2", "A": "1"])
+    #expect(runner.calls.first?.executable == "env")
+    #expect(runner.calls.first?.arguments == ["A=1", "B=2", "make", "zip"])
+    try runner.output("make", [], in: directory, environment: [:])
+    #expect(runner.calls.last?.executable == "make")
+  }
 }

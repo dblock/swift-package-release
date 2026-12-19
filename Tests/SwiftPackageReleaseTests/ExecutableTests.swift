@@ -109,4 +109,49 @@ import Testing
     #expect(try repository.gitRemote("show", "1.3.0:CHANGELOG.md") + "\n" == changelog)
     #expect(try repository.gitRemote("show", "1.3.0:X.podspec") == "s.version = \"1.3.0\"")
   }
+
+  /// Releases built assets through a stand-in `gh` that keeps the uploaded assets in a file, as GitHub would list them.
+  @Test func attachesAssetsInARealCheckout() throws {
+    let repository = try TestRepository(
+      files: [".gitignore": ".build/\n"],
+      configuration: """
+        {
+          "packageCommand": ["sh", "-c", "mkdir -p .build/dist && echo built > .build/dist/tool-$SPR_RELEASE_VERSION.tar.gz"],
+          "artifactCheckCommand": ["test", "-f", "{artifact-directory}/tool-{release-version}.tar.gz"],
+          "assets": [".build/dist/*.tar.gz"]
+        }
+        """)
+    defer { repository.remove() }
+    let bin = repository.directory.appendingPathComponent("bin")
+    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+    let gh = bin.appendingPathComponent("gh")
+    try #"""
+    #!/bin/sh
+    dir=$(dirname "$0")
+    printf '%s\n' "$*" >> "$dir/calls.log"
+    case "$1 $2" in
+      "api "*) printf '['; cat "$dir/assets" 2>/dev/null; printf ']\n' ;;
+      "release upload")
+        file="$4"
+        sum=$( (sha256sum "$file" 2>/dev/null || shasum -a 256 "$file") | cut -d' ' -f1)
+        size=$(wc -c < "$file" | tr -d ' ')
+        [ -s "$dir/assets" ] && printf ',' >> "$dir/assets"
+        printf '{"name":"%s","size":%s,"state":"uploaded","digest":"sha256:%s"}' "$(basename "$file")" "$size" "$sum" >> "$dir/assets" ;;
+    esac
+    """#.write(to: gh, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
+    let path = "\(bin.path):\(ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")"
+
+    let result = try ProcessRunner().run("env", ["PATH=\(path)", Self.executable.path, "release"], in: repository.work)
+    #expect(result.status == 0, "\(result.error)")
+    let calls = try String(contentsOf: bin.appendingPathComponent("calls.log"), encoding: .utf8).split(separator: "\n")
+    #expect(
+      calls.filter { $0.hasPrefix("release upload 1.3.0 ") }.map { $0.split(separator: "/").last ?? "" } == [
+        "tool-1.3.0.tar.gz", "remote-1.3.0.assets.json",
+      ])
+    let assets = try String(contentsOf: bin.appendingPathComponent("assets"), encoding: .utf8)
+    #expect(
+      assets.contains(#""name":"tool-1.3.0.tar.gz","size":6,"state":"uploaded","digest":"sha256:\#(SHA256.hex(Data("built\n".utf8)))""#))
+    #expect(result.output.contains("Attached 2 assets to the GitHub Release 1.3.0, 2 uploaded."))
+  }
 }

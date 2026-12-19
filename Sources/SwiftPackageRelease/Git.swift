@@ -84,6 +84,11 @@ public struct Git: Sendable {
     try run(["push", "--atomic", "--quiet", remote] + refspecs)
   }
 
+  /// Moves the branch back to a commit and keeps uncommitted changes, which undoes a release commit that was not pushed.
+  public func undoCommits(to commit: String) throws {
+    try run(["reset", "--quiet", "--keep", commit])
+  }
+
   /// Discards uncommitted changes to the given files.
   public func restore(_ paths: [String]) throws {
     guard !paths.isEmpty else { return }
