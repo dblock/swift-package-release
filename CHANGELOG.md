@@ -15,6 +15,7 @@
 - [#21](https://github.com/dblock/swift-package-release/pull/21): Added SemVer prerelease versions, such as `1.3.0-rc.1`, released as GitHub prereleases that are not the latest. Breaking: prerelease tags now count as releases, and `ReleaseHost.createRelease` takes `prerelease` - [@dblock](https://github.com/dblock).
 - [#22](https://github.com/dblock/swift-package-release/pull/22): Added prerelease channels: with `"channels": { "next": {} }` in `spr.json`, `spr release next` and `bump: next` in the reusable workflow release a build such as `1.3.0-next.14` as a GitHub prerelease, without committing to a branch - [@dblock](https://github.com/dblock).
 - [#23](https://github.com/dblock/swift-package-release/pull/23): Added `keep` to prerelease channels, to delete the GitHub Releases and tags of older builds after each build - [@dblock](https://github.com/dblock).
+- [#24](https://github.com/dblock/swift-package-release/pull/24): Recorded in AGENTS that public parameters take values, not booleans - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/15)

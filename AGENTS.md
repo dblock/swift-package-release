@@ -20,6 +20,7 @@ README holds installation and the smallest working release. `docs/commands.md`, 
 ## Invariants
 
 - Release side effects happen only after every check has passed, in the order DESIGN documents, and never from a dry run. The `failure` command is the exception: it runs when a check fails too. The tool never moves a tag, and deletes one only for a channel's `keep`, which removes old builds of that prerelease channel.
+- Public parameters take values that say what they mean, not true/false switches, as [DESIGN](DESIGN.md#shape) does for `destinations`. This covers workflow inputs, `spr.json` keys, `spr` flags, and documented outputs. For example, a release is a prerelease because its version is one (`1.2.0-rc.1`), a channel build is selected by `spr release next` or `bump: next`, and attestations are a list of kinds (`--attestations build-provenance`), not `"prerelease": true` or `"attest": true`. `dry-run` is the exception and stays a boolean. Booleans already released stay until a breaking release replaces them; don't add new ones.
 - Keep Swift 6.0 compatibility. Do not use the value that `#expect(throws:)` returns in Swift 6.1 and later; use `thrownError` from the test support file.
 - Git and the GitHub CLI are called through the injectable command runner, never directly with `Process` elsewhere.
 - Tests never leave the machine or touch the real GitHub, a registry, or the checkout under test. Use temporary repositories, a local bare remote, and the loopback HTTP server in the tests.
