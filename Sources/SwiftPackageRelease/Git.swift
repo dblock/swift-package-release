@@ -25,7 +25,33 @@ public struct Git: Sendable {
 
   /// Whether there are no tracked changes and no untracked files that are not ignored.
   public func isClean() throws -> Bool {
-    try run(["status", "--porcelain"]).isEmpty
+    try changes().isEmpty
+  }
+
+  /// The uncommitted changes and untracked files that are not ignored. An untracked directory is one entry that ends with `/`.
+  public func changes() throws -> [CheckoutChange] {
+    // Not trimmed, since the first status letter may be a space.
+    // Untracked files are listed as Git does by default, a directory as one entry, whatever the user's configuration says.
+    let arguments = ["status", "--porcelain=v1", "-z", "--untracked-files=normal"]
+    let result = try runner.run("git", arguments, in: root)
+    guard result.status == 0 else {
+      let detail = result.error.trimmingCharacters(in: .whitespacesAndNewlines)
+      throw ReleaseError(
+        "git \(arguments.joined(separator: " ")) failed with status \(result.status)\(detail.isEmpty ? "." : ": \(detail)")")
+    }
+    var fields = result.output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
+    var changes: [CheckoutChange] = []
+    while !fields.isEmpty {
+      let field = fields.removeFirst()
+      // Split on bytes, since a path that starts with a combining mark would join the space as one character.
+      let bytes = Array(field.utf8)
+      guard bytes.count > 3 else { continue }
+      let status = String(decoding: bytes[0..<2], as: UTF8.self)
+      changes.append(CheckoutChange(status: status, path: String(decoding: bytes[3...], as: UTF8.self)))
+      // A rename or a copy is followed by the path it came from.
+      if status.contains("R") || status.contains("C"), !fields.isEmpty { fields.removeFirst() }
+    }
+    return changes
   }
 
   /// The branch the remote's `HEAD` points at, from the remote itself.
@@ -89,9 +115,9 @@ public struct Git: Sendable {
     try run(["reset", "--quiet", "--keep", commit])
   }
 
-  /// Discards uncommitted changes to the given files.
+  /// Discards uncommitted changes to the given files, staged or not.
   public func restore(_ paths: [String]) throws {
     guard !paths.isEmpty else { return }
-    try run(["checkout", "--"] + paths)
+    try run(["checkout", "HEAD", "--"] + paths)
   }
 }

@@ -51,8 +51,9 @@ public struct ReleaseWorkflow: Sendable {
     if let section, section.entries.isEmpty {
       throw ReleaseError("The next section of \(configuration.changelog) has no entries.")
     }
-    guard try git.isClean() else {
-      throw ReleaseError("The checkout has uncommitted changes.")
+    let changes = try git.changes()
+    guard changes.isEmpty else {
+      throw ReleaseError(CleanCheckout.message("The checkout has uncommitted changes", changes: changes))
     }
 
     let main = try configuration.branch ?? git.defaultBranch(remote: configuration.remote)
@@ -204,10 +205,23 @@ public struct ReleaseWorkflow: Sendable {
         try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
       }
       if !changed.isEmpty { report("Updated \(changed.joined(separator: ", ")).") }
+      // The release commit holds only the release edits, so the commands must leave everything else, and the edits, as they were.
+      let before = configuration.validate.isEmpty ? [] : try git.changes()
+      let edits = configuration.validate.isEmpty ? [] : try changed.map { try read($0) }
       for command in configuration.validate {
         guard let executable = command.first else { throw ReleaseError("A validate command in \(Configuration.fileName) is empty.") }
         report("Running \(command.joined(separator: " ")).")
         try runner.output(executable, Array(command.dropFirst()), in: root)
+      }
+      if !configuration.validate.isEmpty {
+        var unexpected = try git.changes().filter { !before.contains($0) }
+        for (path, edit) in zip(changed, edits) where (try? read(path)) != edit {
+          let change = CheckoutChange(status: " M", path: path)
+          if !unexpected.contains(where: { $0.path == path || $0.path.hasSuffix("/" + path) }) { unexpected.insert(change, at: 0) }
+        }
+        guard unexpected.isEmpty else {
+          throw ReleaseError(CleanCheckout.message("The validate commands changed the checkout", changes: unexpected))
+        }
       }
     } catch {
       // Nothing has been committed, so put the files back as they were.
@@ -313,9 +327,11 @@ public struct ReleaseWorkflow: Sendable {
       uniqueKeysWithValues: placeholders.map { ("SPR_" + $0.key.uppercased().replacingOccurrences(of: "-", with: "_"), $0.value) })
     report("Running \(expanded.joined(separator: " ")).")
     try runner.output(expanded[0], Array(expanded.dropFirst()), in: root, environment: environment)
-    guard try git.isClean() else {
+    let changes = try git.changes()
+    guard changes.isEmpty else {
       throw ReleaseError(
-        "The \(name) in \(Configuration.fileName) changed the checkout. Write its output to an ignored directory, such as .build.")
+        CleanCheckout.message("The \(name) in \(Configuration.fileName) changed the checkout", changes: changes)
+          + "\nWrite its output to an ignored directory, such as .build.")
     }
   }
 

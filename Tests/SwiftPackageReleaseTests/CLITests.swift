@@ -157,7 +157,7 @@ import Testing
     try repository.write("untracked.txt", "x")
     let result = run(["release", "--dry-run"], in: repository.work)
     #expect(result.status == 1)
-    #expect(result.error == "The checkout has uncommitted changes.")
+    #expect(result.error == "The checkout has uncommitted changes (1 path):\n  ?? untracked.txt")
   }
 
   @Test func reportsAnInvalidConfiguration() throws {
