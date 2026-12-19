@@ -77,9 +77,14 @@ public struct ReleaseWorkflow: Sendable {
     // A maintenance branch continues an older version, so only the tags in its own history count. The semantic workflow reads the
     // commits since a release in the history, so it compares with that release too.
     let semanticWorkflow = configuration.workflow == .semantic
-    let latest = try latestVersion(mergedInto: maintenance || semanticWorkflow ? "HEAD" : nil)
-    let semantic = try semanticCommits(after: latest, upTo: tip)
-    let version = try chooseVersion(bump: bump, section: section, latest: latest, semantic: semantic)
+    let scope = maintenance || semanticWorkflow ? "HEAD" : nil
+    let latest = try latestVersion(mergedInto: scope)
+    // Bumps and the semantic baseline start from the highest final release, so major, minor, and patch never skip the version a
+    // prerelease leads to, while the new version must still be greater than every release, prereleases included.
+    let latestFinal = latest?.isPrerelease == true ? try latestVersion(mergedInto: scope, includingPrereleases: false) : latest
+    let semantic = try semanticCommits(after: latestFinal, upTo: tip)
+    let version = try chooseVersion(
+      bump: bump, section: section, latest: latestFinal, prereleased: latest != nil && latestFinal == nil, semantic: semantic)
     if let latest, version <= latest {
       throw ReleaseError("Version \(version) must be greater than the latest release, \(latest).")
     }
@@ -87,8 +92,12 @@ public struct ReleaseWorkflow: Sendable {
     if try git.localTagExists(tag) || git.remoteTag(remote: configuration.remote, tag: tag) != nil {
       throw ReleaseError("The tag \(tag) already exists.")
     }
-    for reference in configuration.versionReferences + configuration.releaseReferences {
+    for reference in releasedReferences(for: version) {
       _ = try References.updated(try read(reference.file), for: reference, version: version)
+    }
+    // The next version can have another shape, such as 1.3.0-beta.1 after 1.3.0-beta, and is written after the push.
+    for reference in configuration.versionReferences {
+      _ = try References.updated(try read(reference.file), for: reference, version: version.nextDevelopment)
     }
     // The release commit and the annotated tag both record who made them.
     guard try git.hasIdentity() else {
@@ -133,7 +142,7 @@ public struct ReleaseWorkflow: Sendable {
     }
 
     return ReleasePlan(
-      branch: branch, maintenance: maintenance, latest: latest, version: version, next: version.bumped(.patch), tag: tag, date: date,
+      branch: branch, maintenance: maintenance, latest: latest, version: version, next: version.nextDevelopment, tag: tag, date: date,
       notes: notes)
   }
 
@@ -193,6 +202,9 @@ public struct ReleaseWorkflow: Sendable {
     let plan = try plan(bump: bump, date: date)
     progress.plan = plan
     report("Releasing \(plan.version) as tag \(plan.tag) from \(plan.branch)" + (plan.latest.map { ", after \($0)." } ?? "."))
+    if plan.version.isPrerelease, configuration.publishes(to: .github) {
+      report("\(plan.version) is a prerelease, so its GitHub Release is marked as one, and not as the latest release.")
+    }
     if dryRun {
       if !configuration.assets.isEmpty {
         report(
@@ -219,7 +231,7 @@ public struct ReleaseWorkflow: Sendable {
       report("Generated the release notes:")
       report(plan.notes)
     }
-    let referenceFiles = Set((configuration.versionReferences + configuration.releaseReferences).map(\.file))
+    let referenceFiles = Set(releasedReferences(for: plan.version).map(\.file))
     let changed = (section == nil ? [] : [configuration.changelog]) + referenceFiles.sorted()
 
     // Prepare the release commit.
@@ -227,7 +239,7 @@ public struct ReleaseWorkflow: Sendable {
       if let section {
         try write(readChangelog().releasing(section, version: plan.version, date: plan.date).text, to: configuration.changelog)
       }
-      for reference in configuration.versionReferences + configuration.releaseReferences {
+      for reference in releasedReferences(for: plan.version) {
         try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
       }
       if !changed.isEmpty { report("Updated \(changed.joined(separator: ", ")).") }
@@ -292,8 +304,10 @@ public struct ReleaseWorkflow: Sendable {
       try git.pushAtomically(remote: configuration.remote, refspecs: ["HEAD:refs/heads/\(plan.branch)", "refs/tags/\(plan.tag)"])
       report("Pushed \(plan.branch) and \(plan.tag) to \(configuration.remote).")
       if configuration.publishes(to: .github), let host {
-        // A patch to an older version must not replace the latest release.
-        try host.createRelease(tag: plan.tag, title: plan.tag, notes: plan.notes, latest: !plan.maintenance)
+        // A patch to an older version and a prerelease must not replace the latest release.
+        try host.createRelease(
+          tag: plan.tag, title: plan.tag, notes: plan.notes, latest: !plan.maintenance && !plan.version.isPrerelease,
+          prerelease: plan.version.isPrerelease)
         report("Created the GitHub Release \(plan.tag).")
       }
       if let retained, let host {
@@ -447,10 +461,13 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// The highest version among the tags that carry the configured prefix, or among those reachable from a commit when one is given.
-  public func latestVersion(mergedInto commit: String? = nil) throws -> Version? {
+  /// Prereleases count unless they are excluded.
+  public func latestVersion(mergedInto commit: String? = nil, includingPrereleases: Bool = true) throws -> Version? {
     try git.tags(mergedInto: commit).compactMap { name -> Version? in
-      guard name.hasPrefix(configuration.tagPrefix) else { return nil }
-      return Version(String(name.dropFirst(configuration.tagPrefix.count)))
+      guard name.hasPrefix(configuration.tagPrefix), let version = Version(String(name.dropFirst(configuration.tagPrefix.count))),
+        includingPrereleases || !version.isPrerelease
+      else { return nil }
+      return version
     }.max()
   }
 
@@ -465,9 +482,23 @@ public struct ReleaseWorkflow: Sendable {
     return (baseline, try ConventionalCommits.parse(commits))
   }
 
+  /// The references a release sets: the version references, and the release references unless it is a prerelease, since they point
+  /// at the latest release, which a prerelease is not.
+  private func releasedReferences(for version: Version) -> [Configuration.Reference] {
+    configuration.versionReferences + (version.isPrerelease ? [] : configuration.releaseReferences)
+  }
+
+  /// Chooses the version from the bump, the changelog heading, or the commits. `latest` is the highest final release, and
+  /// `prereleased` says that there are only prereleases.
   private func chooseVersion(
-    bump: Bump?, section: Changelog.Section?, latest: Version?, semantic: (baseline: String?, commits: [ParsedCommit])?
+    bump: Bump?, section: Changelog.Section?, latest: Version?, prereleased: Bool,
+    semantic: (baseline: String?, commits: [ParsedCommit])?
   ) throws -> Version {
+    if let semantic, case .exact(let version)? = bump, version.isPrerelease {
+      throw ReleaseError(
+        "The semantic workflow releases final versions only, so give a version without a prerelease, such as \(version.final)."
+      )
+    }
     if bump == nil, let semantic {
       guard let type = ConventionalCommits.releaseType(of: semantic.commits) else {
         throw ReleaseError(
@@ -482,7 +513,10 @@ public struct ReleaseWorkflow: Sendable {
       return version
     case let bump?:
       guard let latest else {
-        throw ReleaseError("There is no release to bump yet. Give the first version, such as 1.0.0.")
+        throw ReleaseError(
+          prereleased
+            ? "There are only prereleases, and major, minor, and patch bump a final release. Give the version, such as 1.0.0."
+            : "There is no release to bump yet. Give the first version, such as 1.0.0.")
       }
       return latest.bumped(bump)
     case nil:

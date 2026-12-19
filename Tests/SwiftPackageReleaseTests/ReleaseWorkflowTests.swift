@@ -887,7 +887,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
 
   @Test func usesTheHighestReleaseInTheHistoryAsTheBaseline() throws {
     let repository = try repository(
-      configuration: #"{ "changelogFormat": "github-release-notes", "tagPrefix": "v" }"#, tags: ["v1.1.0", "v1.2.0", "v2.0.0-beta"])
+      configuration: #"{ "changelogFormat": "github-release-notes", "tagPrefix": "v" }"#, tags: ["v1.1.0", "v1.2.0", "v2.0.0.beta"])
     defer { repository.remove() }
     // A higher release on a branch that is not merged is not part of this history.
     try repository.gitWork("checkout", "--quiet", "-b", "elsewhere")
@@ -901,6 +901,15 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     #expect(plan.latest == Version(major: 1, minor: 5, patch: 0))
     #expect(notes.requests.map(\.previousTag) == ["v1.2.0"])
     #expect(notes.requests.map(\.tag) == ["v2.0.0"])
+  }
+
+  @Test func startsTheNotesOfAFinalReleaseAtItsPrerelease() throws {
+    let repository = try repository(tags: ["1.2.0", "1.3.0-rc.1"])
+    defer { repository.remove() }
+    let notes = FakeNotes()
+    _ = try workflow(repository, notes: notes).plan(bump: .minor, date: date)
+    #expect(notes.requests.map(\.previousTag) == ["1.3.0-rc.1"])
+    #expect(notes.requests.map(\.tag) == ["1.3.0"])
   }
 
   @Test func sendsNoBaselineForTheFirstRelease() throws {

@@ -2,8 +2,9 @@ import Foundation
 
 /// Where a release is announced, normally GitHub.
 public protocol ReleaseHost: Sendable {
-  /// Creates the release. When `latest` is false, it must not replace the release that is shown as the latest.
-  func createRelease(tag: String, title: String, notes: String, latest: Bool) throws
+  /// Creates the release. When `latest` is false, it must not replace the release that is shown as the latest. When `prerelease`
+  /// is true, it is marked as a prerelease.
+  func createRelease(tag: String, title: String, notes: String, latest: Bool, prerelease: Bool) throws
   func releaseExists(tag: String) throws -> Bool
   /// Attaches files from a directory to the release, in order. A hosted asset with the same name, size, and SHA-256 is kept, one that
   /// differs stops with an error and is never replaced, and the others are uploaded. Returns the names it uploaded.
@@ -26,13 +27,13 @@ public struct GitHubCLIHost: ReleaseHost {
     self.root = root
   }
 
-  public func createRelease(tag: String, title: String, notes: String, latest: Bool) throws {
+  public func createRelease(tag: String, title: String, notes: String, latest: Bool, prerelease: Bool) throws {
     // Notes go through a file, so that their content can never be read as an option.
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("spr-notes-\(UUID().uuidString).md")
     try notes.write(to: file, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: file) }
     // Without the option, GitHub decides by date and version, as it did before maintenance branches.
-    let options = ["--verify-tag"] + (latest ? [] : ["--latest=false"])
+    let options = ["--verify-tag"] + (latest ? [] : ["--latest=false"]) + (prerelease ? ["--prerelease"] : [])
     try runner.output("gh", ["release", "create", tag] + options + ["--title", title, "--notes-file", file.path], in: root)
   }
 

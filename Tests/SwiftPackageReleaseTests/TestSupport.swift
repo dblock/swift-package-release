@@ -31,6 +31,7 @@ final class FakeHost: ReleaseHost, @unchecked Sendable {
     let title: String
     let notes: String
     var latest = true
+    var prerelease = false
   }
 
   private let lock = NSLock()
@@ -44,10 +45,10 @@ final class FakeHost: ReleaseHost, @unchecked Sendable {
     return storage
   }
 
-  func createRelease(tag: String, title: String, notes: String, latest: Bool) throws {
+  func createRelease(tag: String, title: String, notes: String, latest: Bool, prerelease: Bool) throws {
     if failToCreate { throw ReleaseError("Creating the release failed.") }
     lock.lock()
-    storage.append(Release(tag: tag, title: title, notes: notes, latest: latest))
+    storage.append(Release(tag: tag, title: title, notes: notes, latest: latest, prerelease: prerelease))
     lock.unlock()
   }
 
@@ -92,7 +93,7 @@ final class FakeHost: ReleaseHost, @unchecked Sendable {
 
 /// A host that only implements what every host must, to check the default of the optional parts.
 struct MinimalHost: ReleaseHost {
-  func createRelease(tag: String, title: String, notes: String, latest: Bool) throws {}
+  func createRelease(tag: String, title: String, notes: String, latest: Bool, prerelease: Bool) throws {}
   func releaseExists(tag: String) throws -> Bool { true }
 }
 
