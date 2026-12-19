@@ -120,6 +120,33 @@ Artifact and release downloads use `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh aut
 
 Artifact downloads work only inside GitHub Actions, where `GITHUB_RUN_ID` names the run, and need the `actions: read` permission. A release that has no artifact entry does not need a run. Every run of `spr release` downloads again, since `spr` keeps no state between runs. See [Releasing Files Built by Other Jobs](../RELEASING.md#releasing-files-built-by-other-jobs) for a workflow.
 
+## Semantic Workflow
+
+With `"workflow": "semantic"`, `spr` chooses the version and writes the notes from the [Conventional Commits](https://www.conventionalcommits.org/) since the last release, instead of reading a changelog.
+
+```json
+{ "workflow": "semantic" }
+```
+
+The last release is the highest version tag in the history of the checked out commit. The commits after it decide the version, and the new version must be greater than it. A higher tag that is not in the history, such as one on another branch, does not count. Tags are not fetched, so fetch them first, as the reusable workflow does.
+
+| Commits Since the Last Release                                          | Release                            |
+| ----------------------------------------------------------------------- | ---------------------------------- |
+| A header with `!`, or a `BREAKING CHANGE:` or `BREAKING-CHANGE:` footer | Major, also from `0.x` to `1.0.0`. |
+| `feat`                                                                  | Minor.                             |
+| `fix`, `perf`, or a revert                                              | Patch.                             |
+| Anything else                                                           | Nothing on its own.                |
+
+- A header is `type: subject` or `type(scope): subject`, with an optional `!` before the colon.
+- A revert is a commit with `This reverts commit <sha>.` in its message, as `git revert` writes. When the reverted commit is also new, both are left out, and a revert of a revert brings the original back. An abbreviated hash that names two new commits stops the release.
+- Without a release tag, the first release is `1.0.0`, and the whole history counts.
+- When no commit calls for a release, `spr` stops before it changes anything.
+- An argument, `major`, `minor`, `patch`, or a version, overrides the commits, and the version must still be greater than the latest release.
+
+The notes group the commits under Breaking Changes, Features, Bug Fixes, Performance Improvements, and Other Changes, oldest first, with the scope in bold, Markdown characters escaped, and the short hash of each commit. When no commit is left, because there are none or reverts cancelled them all, a version given as an argument gets the note "No changes since `<tag>`.", or "No changes since the start of the history." without a tag. The notes become the GitHub Release notes and the message of the release tag, or only the tag message without the `github` destination. No changelog file is read or written.
+
+The workflow reads the history, so the checkout must not be shallow. The reusable workflow fetches all of it. `changelog` and `changelogFormat` are rejected, since the notes come from the commits. `branches` is rejected too, since a maintenance branch could choose a version that belongs to a newer line. Version references still move to the next patch version after the release.
+
 ## Callbacks
 
 `success` and `failure` are commands, programs with arguments like `validate`, that run in the package root when a release ends, such as to post a notification.
@@ -149,14 +176,15 @@ The callbacks run once `spr release` has read `spr.json` and found what it needs
 
 ## Other Options
 
-| Key               | Default              | Meaning                                                                                                                                    |
-| ----------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `changelog`       | `CHANGELOG.md`       | The changelog path.                                                                                                                        |
-| `changelogFormat` | `intridea`           | Where release notes come from: the changelog, or `github-release-notes` for [GitHub's generated notes](changelog.md#github-release-notes). |
-| `tagPrefix`       | empty                | Prepended to the version to make the tag, such as `v`.                                                                                     |
-| `remote`          | `origin`             | The remote that is pushed to and checked.                                                                                                  |
-| `branch`          | the remote's default | The main release branch.                                                                                                                   |
-| `branches`        | only `branch`        | The exact names of the branches a release may be made from.                                                                                |
+| Key               | Default              | Meaning                                                                                                                                       |
+| ----------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `changelog`       | `CHANGELOG.md`       | The changelog path.                                                                                                                           |
+| `changelogFormat` | `intridea`           | Where release notes come from: the changelog, or `github-release-notes` for [GitHub's generated notes](changelog.md#github-release-notes).    |
+| `tagPrefix`       | empty                | Prepended to the version to make the tag, such as `v`.                                                                                        |
+| `remote`          | `origin`             | The remote that is pushed to and checked.                                                                                                     |
+| `branch`          | the remote's default | The main release branch.                                                                                                                      |
+| `branches`        | only `branch`        | The exact names of the branches a release may be made from.                                                                                   |
+| `workflow`        | `standard`           | How the version and the notes are chosen: from the changelog and the argument, or `semantic` for the [Semantic Workflow](#semantic-workflow). |
 
 ## Maintenance Branches
 

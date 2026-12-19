@@ -202,4 +202,26 @@ import Testing
   func rejectsInvalidCallbacks(_ json: String, _ message: String) throws {
     #expect(throws: ReleaseError(message)) { try Configuration.load(from: directory(with: json)) }
   }
+
+  @Test func readsTheWorkflow() throws {
+    #expect(try Configuration.load(from: directory(with: #"{ "workflow": "semantic" }"#)).workflow == .semantic)
+    #expect(try Configuration.load(from: directory(with: #"{ "workflow": "standard" }"#)).workflow == .standard)
+    #expect(Configuration().workflow == .standard)
+    let standard = try Configuration.load(
+      from: directory(with: #"{ "workflow": "standard", "changelog": "CHANGES.md", "branches": ["master"] }"#))
+    #expect(standard.changelog == "CHANGES.md")
+  }
+
+  @Test(arguments: [
+    (#"{ "workflow": "numeric" }"#, "Invalid spr.json: unknown workflow \"numeric\". Use standard, semantic."),
+    (#"{ "workflow": "semantic", "changelog": "CHANGES.md" }"#, "Invalid spr.json: the semantic workflow does not take \"changelog\"."),
+    (
+      #"{ "workflow": "semantic", "changelogFormat": "intridea" }"#,
+      "Invalid spr.json: the semantic workflow does not take \"changelogFormat\"."
+    ),
+    (#"{ "workflow": "semantic", "branches": ["master"] }"#, "Invalid spr.json: the semantic workflow does not take \"branches\"."),
+  ])
+  func rejectsAnInvalidWorkflow(_ json: String, _ message: String) throws {
+    #expect(throws: ReleaseError(message)) { try Configuration.load(from: directory(with: json)) }
+  }
 }
