@@ -10,6 +10,7 @@
 - [#16](https://github.com/dblock/swift-package-release/pull/16): Added the `success` and `failure` commands, which run when a release ends - [@dblock](https://github.com/dblock).
 - [#17](https://github.com/dblock/swift-package-release/pull/17): Listed the changes of a checkout that is not clean, named the `.gitignore` lines for Swift Package Manager output such as `.build/`, and checked the checkout again after `validate`. Breaking: `validate` commands that write files Git does not ignore now stop the release - [@dblock](https://github.com/dblock).
 - [#18](https://github.com/dblock/swift-package-release/pull/18): Made the release tag an annotated tag that keeps the release notes, including generated notes, so a release that stops after the push can be finished with the same notes - [@dblock](https://github.com/dblock).
+- [#19](https://github.com/dblock/swift-package-release/pull/19): Added `"workflow": "semantic"`, which chooses the version and writes the notes from Conventional Commits - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.1.0 (2026/12/15)
