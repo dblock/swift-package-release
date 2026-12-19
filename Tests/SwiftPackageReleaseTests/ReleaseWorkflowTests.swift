@@ -59,6 +59,10 @@ import Testing
     #expect(try repository.read("README.md").contains("from: \"1.3.0\""))
 
     #expect(host.releases == [FakeHost.Release(tag: "1.3.0", title: "1.3.0", notes: "- Added a thing.")])
+    // The tag is annotated and keeps the notes.
+    #expect(try repository.gitRemote("cat-file", "-t", "1.3.0") == "tag")
+    let tag = try ProcessRunner().run("git", ["cat-file", "tag", "1.3.0"], in: repository.remote).output
+    #expect(tag.hasSuffix("\n\nRelease 1.3.0\n\n- Added a thing.\n"))
     #expect(try repository.git.isClean())
     let actual = try repository.git.head()
     let expected = try repository.gitRemote("rev-parse", "master")
@@ -83,6 +87,13 @@ import Testing
     let repository = try TestRepository()
     defer { repository.remove() }
     #expect(try repository.workflow().plan(bump: bump, date: date).version.description == expected)
+  }
+
+  @Test func writesTheTagMessageWithOneTrailingLineBreak() {
+    let plan = ReleasePlan(
+      branch: "master", maintenance: false, latest: nil, version: Version(major: 1, minor: 3, patch: 0),
+      next: Version(major: 1, minor: 3, patch: 1), tag: "v1.3.0", date: date, notes: "## What's Changed\n\n* A thing\n\n")
+    #expect(ReleaseWorkflow.tagMessage(plan) == "Release 1.3.0\n\n## What's Changed\n\n* A thing\n")
   }
 
   @Test func usesATagPrefix() throws {
@@ -244,6 +255,15 @@ import Testing
       configuration: #"{ "versionReferences": [{ "file": "X.podspec", "pattern": "version = \"([^\"]+)\"" }] }"#)
     defer { repository.remove() }
     #expect(throws: ReleaseError.self) { try repository.workflow().plan(bump: nil, date: date) }
+  }
+
+  @Test func requiresAGitIdentity() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    let runner = SelectiveRunner(failing: { $0 == ["git", "var", "GIT_COMMITTER_IDENT"] })
+    #expect(throws: ReleaseError("Git does not know who is releasing. Set user.name and user.email.")) {
+      try repository.workflow(runner: runner).plan(bump: nil, date: date)
+    }
   }
 
   @Test func requiresAHostForTheGitHubRelease() throws {
@@ -788,6 +808,8 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
       ])
     // The GitHub Release has exactly the generated text, which the log shows too, for recovery.
     #expect(host.releases == [FakeHost.Release(tag: "1.3.0", title: "1.3.0", notes: notes.text)])
+    // The tag keeps the generated notes, which RELEASING reads back to finish a release.
+    #expect(try repository.gitRemote("tag", "--list", "--format=%(contents:body)", "1.3.0") == notes.text)
     #expect(capture.lines.contains(notes.text))
 
     // The release commit changes only the references, and the changelog is never touched.
@@ -1077,7 +1099,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
   @Test func leavesOutAReleaseCommitThatWasUndone() throws {
     let (repository, record) = try repository()
     defer { repository.remove() }
-    let runner = SelectiveRunner(failing: { $0 == ["git", "tag", "1.3.0"] })
+    let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "tag", "--annotate"]) })
     #expect(throws: ReleaseError.self) { try repository.workflow(runner: runner).run(bump: nil, date: date, dryRun: false) }
     let variables = try variables(record, root: repository.work)
     #expect(variables["SPR_RELEASE_VERSION"] == "1.3.0")
