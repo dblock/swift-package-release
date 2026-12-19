@@ -67,6 +67,7 @@ on:
         default: ''
 permissions:
   contents: write
+  actions: read
 jobs:
   release:
     uses: dblock/swift-package-release/.github/workflows/release.yml@master
@@ -75,7 +76,53 @@ jobs:
       spr-ref: master
 ```
 
-Pin both the workflow and `spr-ref` to a release tag of this repository once one exists. The job checks out the branch it was dispatched on, and `spr` refuses to release from a branch other than the default branch unless `branches` in `spr.json` lists it.
+The reusable workflow asks for `contents: write`, to push and create the GitHub Release, and `actions: read`, for [artifact downloads](docs/configuration.md#downloads). A called workflow cannot have more than its caller grants, so grant both. Pin both the workflow and `spr-ref` to a release tag of this repository once one exists. The job checks out the branch it was dispatched on, and `spr` refuses to release from a branch other than the default branch unless `branches` in `spr.json` lists it.
+
+## Releasing Files Built by Other Jobs
+
+To attach binaries built on several runners, build them in earlier jobs of the release workflow, upload each as an artifact, and list the artifacts in [`download`](docs/configuration.md#downloads).
+
+```yaml
+jobs:
+  build:
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        entry:
+          - { os: macos-26, name: macos }
+          - { os: ubuntu-latest, name: linux }
+    runs-on: ${{ matrix.entry.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/build-binary .build/binary/tool-${{ matrix.entry.name }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: binary-${{ matrix.entry.name }}
+          path: .build/binary
+          overwrite: true
+  release:
+    needs: build
+    uses: dblock/swift-package-release/.github/workflows/release.yml@master
+    with:
+      bump: ${{ inputs.bump }}
+      spr-ref: master
+```
+
+```json
+{
+  "artifactCheckCommand": ["scripts/check-binaries", "{artifact-directory}"],
+  "assets": [".build/release-assets/**"],
+  "download": [{ "artifact": "binary-*", "into": ".build/release-assets" }]
+}
+```
+
+- The release job of the reusable workflow is part of the same run, so it sees the artifacts of the earlier jobs.
+- Every artifact is extracted into the same `into`, and assets need distinct names, so name the files after the platform.
+- Upload with `overwrite: true`, so that re-running all jobs keeps one artifact per name instead of failing on two.
+- Artifacts are ZIP files and drop executable bits. Restore them in a `packageCommand`, or archive the binaries with `tar` before uploading them.
+- The earlier jobs build the dispatched commit, before `spr`'s release commit, so their files must not depend on what `spr` edits, such as the changelog. `spr` checks and attaches the files, but cannot prove which source an earlier job built them from.
+- The reusable workflow uploads no artifacts of its own, so no artifact name is reserved.
 
 ## Releasing a Patch From a Maintenance Branch
 

@@ -26,6 +26,8 @@ public enum CLI {
     now: Date = Date(),
     indexAttempts: Int = 6,
     indexInterval: TimeInterval = 10,
+    environment: [String: String] = ProcessInfo.processInfo.environment,
+    fetcher: Fetcher? = nil,
     output: @escaping Reporter,
     errorOutput: @escaping Reporter
   ) -> Int32 {
@@ -141,9 +143,18 @@ public enum CLI {
           }
           releaseNotes = GitHubGeneratedNotes(runner: runner, root: directory, repository: repository)
         }
+        var fetcher = fetcher
+        if fetcher == nil, !configuration.download.isEmpty {
+          let remote = try Git(runner: runner, root: directory).remoteURL(configuration.remote)
+          guard let repository = environment["GITHUB_REPOSITORY"] ?? PackageRepository(remoteURL: remote).map({ "\($0.owner)/\($0.name)" })
+          else {
+            throw ReleaseError("Downloads need a GitHub repository, and \(configuration.remote) is not one.")
+          }
+          fetcher = GitHubFetcher(repository: repository, runner: runner, root: directory, environment: environment)
+        }
         let workflow = ReleaseWorkflow(
           root: directory, configuration: configuration, runner: runner, host: host, index: index, releaseNotes: releaseNotes,
-          report: output)
+          fetcher: fetcher, report: output)
         try workflow.run(bump: bump, date: date ?? today(now), dryRun: dryRun)
         return 0
       default:
