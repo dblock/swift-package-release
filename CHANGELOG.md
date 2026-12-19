@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (Next)
+## 0.2.0 (2026/12/19)
 
 - [#9](https://github.com/dblock/swift-package-release/pull/9): Added the `branches` option, to release patches from maintenance branches - [@dblock](https://github.com/dblock).
 - [#11](https://github.com/dblock/swift-package-release/pull/11): Added `"changelogFormat": "github-release-notes"`, to publish GitHub's generated release notes instead of a changelog - [@dblock](https://github.com/dblock).
@@ -16,7 +16,6 @@
 - [#22](https://github.com/dblock/swift-package-release/pull/22): Added prerelease channels: with `"channels": { "next": {} }` in `spr.json`, `spr release next` and `bump: next` in the reusable workflow release a build such as `1.3.0-next.14` as a GitHub prerelease, without committing to a branch - [@dblock](https://github.com/dblock).
 - [#23](https://github.com/dblock/swift-package-release/pull/23): Added `keep` to prerelease channels, to delete the GitHub Releases and tags of older builds after each build - [@dblock](https://github.com/dblock).
 - [#24](https://github.com/dblock/swift-package-release/pull/24): Recorded in AGENTS that public parameters take values, not booleans - [@dblock](https://github.com/dblock).
-- Your contribution here.
 
 ## 0.1.0 (2026/12/15)
 
