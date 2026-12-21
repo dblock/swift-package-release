@@ -74,6 +74,10 @@ With the GitHub CLI, `gh release list --repo owner/name --limit 100 --json tagNa
 
 `spr version` prints the latest released version, a prerelease when it is the highest, or `No releases yet.`. Builds of the declared [prerelease channels](#prerelease-channels) are not releases, so it skips them.
 
+## Containers
+
+`spr containers <version> [--dry-run]` publishes the [container images](configuration.md#container-images) of a released version to the registries that lack them, such as after a registry failed. It reads the assets and their inventory from the GitHub Release, and publishes only files that match the inventory, which must name the commit of the version's tag. It releases nothing and changes nothing in the checkout, and it uploads only what a registry does not have. `--dry-run` checks the images and the version tags without writing. It needs the GitHub CLI and `GH_TOKEN` or a `gh` login to read the release.
+
 ## Index
 
 `spr index [--dry-run]` shows where the package stands on the [Swift Package Index](https://swiftpackageindex.com) and opens a request to list it when it is not listed. `--dry-run` only reports. It needs a GitHub remote and the GitHub CLI, and does not need the `swift-package-index` destination in `spr.json`, which only controls whether a release does the same afterwards. See [Configuration](configuration.md).

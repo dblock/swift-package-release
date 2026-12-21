@@ -8,7 +8,8 @@ Swift Package Manager resolves versions from Git tags and has no registry, so th
 
 ## Non-goals
 
-- Publishing to CocoaPods trunk or any registry.
+- Publishing to CocoaPods trunk or any package registry. Container images are the one thing pushed to a registry, and only images the project built.
+- Building, converting, or running container images.
 - Build metadata and per-package versions in one repository.
 - Building binary artifacts. The project builds them, in its `packageCommand` or in other workflow jobs, and `spr` retains, checks, and attaches the files it is given.
 - Code signing binary artifacts. Build provenance attestations of the assets are opt-in.
@@ -17,9 +18,9 @@ Swift Package Manager resolves versions from Git tags and has no registry, so th
 ## Shape
 
 - A Swift library, `SwiftPackageRelease`, holds all behavior, and the `spr` executable only passes the arguments and the output streams to it.
-- No third-party dependencies, only Foundation, Git, the GitHub CLI, and `unzip` for artifact downloads. The command line is small enough not to need an argument parser.
+- No third-party dependencies, only Foundation, Git, the GitHub CLI, `unzip` for artifact downloads, and `gzip` to read compressed container images. The command line is small enough not to need an argument parser.
 - Git and `gh` run through one injectable command runner, so tests substitute a failing or recording runner and everything else runs real Git against a local bare remote.
-- A release is a tag plus a list of `destinations`, `github` and `swift-package-index`, instead of one boolean per service, so a new place to publish is one more name. The GitHub Release and its assets go through a `ReleaseHost` protocol, and the index through a `PackageIndex` protocol, so tests and other hosts can replace them.
+- A release is a tag plus a list of `destinations`, `github`, `swift-package-index`, and `container`, instead of one boolean per service, so a new place to publish is one more name. The GitHub Release and its assets go through a `ReleaseHost` protocol, the images through a `ContainerPublishing` protocol, and the index through a `PackageIndex` protocol, so tests and other hosts can replace them.
 - Downloads go through a `Fetcher` protocol, so tests and other sources can replace GitHub and the web.
 - Notes that do not come from the changelog go through a `ReleaseNotesProvider` protocol, which is told the version, the new tag, the source commit, and the previous tag. The workflow does not know that GitHub writes them, so another generator, such as a command that writes notes with AI, can be one more provider.
 
@@ -37,12 +38,12 @@ swift scripts/generate-logo.swift > assets/logo.svg
 
 ## Release Sequence
 
-1. **Plan.** Without side effects, check that the changelog has entries, the checkout is clean, it is on a release branch at the tip of the remote, the tag is free locally and remotely, the version is greater than the latest release, and every reference pattern matches. With the semantic workflow, there is no changelog to check, and a commit since the last release must call for a release. With `github-release-notes`, there is no changelog to check, and once every other check has passed, the notes are generated, which creates nothing on GitHub. A dry run stops here.
+1. **Plan.** Without side effects, check that the changelog has entries, the checkout is clean, it is on a release branch at the tip of the remote, the tag is free locally and remotely, the version is greater than the latest release, and every reference pattern matches. With the semantic workflow, there is no changelog to check, and a commit since the last release must call for a release. With `github-release-notes`, there is no changelog to check, and once every other check has passed, the notes are generated, which creates nothing on GitHub. A dry run stops here. With the `container` destination, it also reads each registry and stops when the version tag already exists.
 2. **Prepare.** Date the changelog section, set the references, run the `validate` commands, and check that they changed nothing else in the checkout. If anything fails, restore the files, since nothing has been committed.
 3. **Commit.** Commit only the files `spr` changed as "Release X.Y.Z". When nothing changed, which happens with generated notes and no references, the checked out commit is the release commit.
-4. **Build assets.** With `assets`, run the `download` entries into their checked directories, run the `packageCommand` on the release commit, copy the matching files and an inventory into a temporary directory, run the `artifactCheckCommand` against the copies, and check that the copies did not change and the checkout is still clean. When asked, have the workflow attest the copies and the inventory, and check each attestation. If anything fails, undo the release commit, since nothing has been tagged or pushed.
+4. **Build assets.** With `assets`, run the `download` entries into their checked directories, run the `packageCommand` on the release commit, copy the matching files and an inventory into a temporary directory, run the `artifactCheckCommand` against the copies, and check that the copies did not change and the checkout is still clean. When asked, have the workflow attest the copies and the inventory, and check each attestation. With the `container` destination, read the images from the copies, and check that no registry holds another image under the version tag. If anything fails, undo the release commit, since nothing has been tagged or pushed.
 5. **Tag and push.** Tag the release commit with an annotated tag whose message is `Release X.Y.Z`, an empty line, and the release notes, and push the branch and the tag in one atomic push, so the remote has both or neither.
-6. **Announce.** Create the GitHub Release with the changelog entries, or the generated notes, as its notes. The tag is already on the remote, so `gh release create --verify-tag` never creates one. A prerelease is marked as one, and not as the latest. Then attach the retained assets, the inventory last, and read GitHub's list back to check them.
+6. **Announce.** Create the GitHub Release with the changelog entries, or the generated notes, as its notes. The tag is already on the remote, so `gh release create --verify-tag` never creates one. A prerelease is marked as one, and not as the latest. Then attach the retained assets, the inventory last, and read GitHub's list back to check them. The [container images](#container-images) are published after the next version and the verification.
 7. **Start the next version.** Add a new unreleased section, set the version references to the next patch version, or the next prerelease after a prerelease, commit, and push. Skip this when there is neither a changelog nor a version reference.
 8. **Verify.** Check that the remote tag points at the release commit, the remote branch is at the last commit the release pushed, and the GitHub Release exists.
 9. **Package index.** When the `swift-package-index` destination is listed, check the Swift Package Index and ask it to list the package if it does not. This runs last, since the release is already public, and its problems are warnings.
@@ -51,6 +52,18 @@ swift scripts/generate-logo.swift > assets/logo.svg
 A build of a [prerelease channel](docs/commands.md#prerelease-channels) follows the same sequence with these differences. Its commit may be behind the tip of the branch, as long as it is in the history of the branch on the remote, and the changelog may have no entries. The release edits are only the version references, in a commit on no branch, and without version references the checked out commit gets the tag. Only the tag is pushed. There is no next version. Verification checks the tag and the GitHub Release. The channel's `destinations` replace the release's. With `keep`, older builds of the channel are deleted last, after the index step. A failed step before the tag leaves the checkout on its branch as it was.
 
 Failures after the push say so and point to RELEASING, since the release is public and the tool never moves a tag. It deletes tags only for a channel's `keep`, and only old builds of that channel.
+
+## Container Images
+
+A container image is an asset that the project builds, a `docker save` or OCI layout archive, so it is retained, checked, and attached like any other asset, and the images pushed are those same verified bytes, never a rebuild. `spr` speaks the OCI distribution API itself, so the release job needs no Docker or Podman, only `packages: write`.
+
+The same images must always give the same digests, since a rerun publishes only what a registry lacks and treats another digest under a version tag as an error. Manifests and the index are written with sorted keys. Layers that are not compressed are compressed by a small gzip writer in the library, because `gzip` differs between macOS and Linux and between versions. Compressed layers are pushed as they are. Changing the writer changes the digests, so a version published before the change would be refused. Reading is not bound by this, so compressed input goes through `gzip`, with a limit on its size.
+
+Registries are independent, and each is published after the GitHub Release, so one that fails leaves the release and the others as they are. The tags are planned before the tag of the release, before the uploads, and again before they are written, and each is read back. The check before the release tag makes a conflict stop the release while it can still be undone. A registry has no transaction, so a publication running at the same time can still write a tag between the last plan and the write.
+
+`spr containers` publishes a released version from the assets of its GitHub Release, because a released version cannot be released again. It accepts only files that match the inventory of the release, whose commit must be the tag's.
+
+The `github-token` login is only for `ghcr.io`, so that the default login cannot send the GitHub token to another host by mistake. Every other registry names its own variables, and sends whatever they hold. GitHub Enterprise Server is not a supported host, so its container registry gets no exception. The credentials go only to the registry and to the HTTPS token service that the registry names.
 
 ## Choices
 

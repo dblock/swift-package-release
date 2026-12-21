@@ -34,15 +34,18 @@ public struct ReleaseWorkflow: Sendable {
   public let fetcher: Fetcher?
   /// Attests the assets before the tag, when asked.
   public let attester: Attester?
+  /// Publishes the container images, after the GitHub Release.
+  public let containers: ContainerPublishing?
   public let report: Reporter
 
   public init(
     root: URL, configuration: Configuration, runner: CommandRunner, host: ReleaseHost?, index: PackageIndex? = nil,
     releaseNotes: ReleaseNotesProvider? = nil, fetcher: Fetcher? = nil, attester: Attester? = nil,
-    report: @escaping Reporter = { _ in }
+    containers: ContainerPublishing? = nil, report: @escaping Reporter = { _ in }
   ) {
     self.fetcher = fetcher
     self.attester = attester
+    self.containers = containers
     self.root = root
     self.configuration = configuration
     self.runner = runner
@@ -138,6 +141,9 @@ public struct ReleaseWorkflow: Sendable {
     guard try git.hasIdentity() else {
       throw ReleaseError("Git does not know who is releasing. Set user.name and user.email.")
     }
+    if destinations.contains(.container) && containers == nil {
+      throw ReleaseError("\(Configuration.fileName) has containers but there is nothing to publish them.")
+    }
     if destinations.contains(.github) && host == nil {
       throw ReleaseError("The github destination is configured but there is no host to create the release.")
     }
@@ -227,6 +233,12 @@ public struct ReleaseWorkflow: Sendable {
       if attester != nil {
         report("Before the tag, the assets and their inventory would be attested, and the attestations checked.")
       }
+      if configuration.publishes(to: .container), let containers {
+        report(
+          "Before the tag, the images among the assets would be checked against each registry. After the GitHub Release, they would be published."
+        )
+        try containers.preview(plan.version)
+      }
       if configuration.publishes(to: .swiftPackageIndex) {
         report("After the release, the package would be checked on the Swift Package Index and submitted if it is not listed.")
       }
@@ -275,6 +287,10 @@ public struct ReleaseWorkflow: Sendable {
         try retained.verify()
         report("Attested \(retained.all.map(\.name).joined(separator: ", ")), and checked the attestations.")
       }
+      // A version tag that a registry holds with another image stops the release while nothing is tagged.
+      if configuration.publishes(to: .container), let containers, let retained {
+        try containers.check(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
+      }
       // The tag keeps the notes, so a release that stops after the push can be finished with the text it would have published.
       try git.tag(plan.tag, message: Self.tagMessage(plan))
     } catch {
@@ -317,12 +333,111 @@ public struct ReleaseWorkflow: Sendable {
       // The copies are kept, so that missing assets can be attached by hand.
       if let retained { report("The retained assets are in \(retained.directory.path).") }
       let message = (error as? ReleaseError)?.message ?? error.localizedDescription
-      throw ReleaseError("\(message) The release commit may already be pushed, see RELEASING for recovery.")
+      let images =
+        configuration.publishes(to: .container)
+        ? " No container image is published; once every asset is attached, run spr containers \(plan.version)." : ""
+      throw ReleaseError("\(message) The release commit may already be pushed, see RELEASING for recovery.\(images)")
+    }
+    // The GitHub Release is published, so a registry that fails leaves the release as it is.
+    var unpublished: String?
+    if configuration.publishes(to: .container), let containers, let retained {
+      do {
+        try retained.verify()
+        try containers.publish(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
+      } catch {
+        unpublished = (error as? ReleaseError)?.message ?? error.localizedDescription
+      }
     }
     if let retained { try? FileManager.default.removeItem(at: retained.directory) }
     submitToPackageIndex(configuration.destinations)
+    if let unpublished {
+      throw ReleaseError("Released \(plan.version), but \(unpublished) Run spr containers \(plan.version) to publish what is missing.")
+    }
     report("Released \(plan.version).")
     return plan
+  }
+
+  /// Publishes the images of a version that is already released, from the assets of its GitHub Release, to the registries that lack
+  /// them. Only files that match the inventory of the release, which names the commit of its tag, are published.
+  public func publishContainers(version: Version, dryRun: Bool) throws {
+    guard configuration.publishes(to: .container), let containers else {
+      throw ReleaseError("spr.json does not have the container destination.")
+    }
+    guard let fetcher else { throw ReleaseError("Fetching the release assets needs a fetcher.") }
+    guard !version.isPrerelease else {
+      report("\(version) is a prerelease, so it publishes no container image.")
+      return
+    }
+    let tag = configuration.tagPrefix + version.description
+    guard let commit = try git.remoteTag(remote: configuration.remote, tag: tag) else {
+      throw ReleaseError("\(configuration.remote) has no tag \(tag), so \(version) is not released.")
+    }
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spr-containers-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try checkImagePatterns(tag: tag, commit: commit)
+    let images = try releasedImages(version: version, tag: tag, commit: commit, fetcher: fetcher, into: directory)
+    if dryRun {
+      try containers.check(version, directory: directory, assets: images)
+      report("Dry run: nothing was changed.")
+    } else {
+      try containers.publish(version, directory: directory, assets: images)
+      report("Published the container images of \(version).")
+    }
+  }
+
+  /// A registry that lacks a released version must get the images the release chose, since its version tag is never replaced. So
+  /// an entry that the release had keeps its `images` patterns. An entry added since has none to keep.
+  private func checkImagePatterns(tag: String, commit: String) throws {
+    let text = try git.run(["show", "\(commit):./\(Configuration.fileName)"])
+    let released = try JSONDecoder().decode(Configuration.self, from: Data(text.utf8))
+    for target in configuration.containers {
+      if let earlier = released.containers.first(where: { $0.name.lowercased() == target.name.lowercased() }),
+        earlier.images != target.images
+      {
+        throw ReleaseError(
+          "\(Configuration.fileName) at \(tag) has other images patterns for \(target.name), so restore them to publish it.")
+      }
+    }
+  }
+
+  /// Writes the images that the inventory of the release lists into the directory, and returns their names.
+  private func releasedImages(version: Version, tag: String, commit: String, fetcher: Fetcher, into directory: URL) throws -> [String] {
+    guard let name = AssetInventory.packageName(remoteURL: try git.remoteURL(configuration.remote)) else {
+      throw ReleaseError("The URL of \(configuration.remote) names no package.")
+    }
+    let inventoryName = AssetInventory.fileName(name: name, version: version.description)
+    var inventory: AssetInventory?
+    try fetcher.releaseAssets(
+      tag: tag, matching: { $0 == inventoryName },
+      each: { file in inventory = try? JSONDecoder().decode(AssetInventory.self, from: file.data) })
+    guard let inventory else {
+      throw ReleaseError("The release \(tag) has no readable \(inventoryName), so its assets cannot be verified.")
+    }
+    guard inventory.version == version.description, inventory.commit == commit else {
+      throw ReleaseError("\(inventoryName) is not for \(version) at the commit \(commit.prefix(7)) of \(tag).")
+    }
+    let images = try inventory.assets.filter { asset in try configuration.containers.contains { try $0.matches(asset.name) } }
+    var listed: [String: ReleaseAsset] = [:]
+    for image in images {
+      // The names become paths, so only names that `spr` would have attached are accepted.
+      guard ReleaseAssets.isAssetName(image.name), listed.updateValue(image, forKey: image.name) == nil else {
+        throw ReleaseError("\(inventoryName) lists an asset name that spr does not attach.")
+      }
+    }
+    var written: Set<String> = []
+    let write = { (file: FetchedFile) throws in
+      guard let asset = listed[file.name], file.data.count == asset.size, SHA256.hex(file.data) == asset.sha256 else {
+        throw ReleaseError("The asset \(file.name) of the release \(tag) is not the file that \(inventoryName) lists.")
+      }
+      try file.data.write(to: directory.appendingPathComponent(asset.name))
+      written.insert(asset.name)
+    }
+    try fetcher.releaseAssets(tag: tag, matching: { listed[$0] != nil }, each: write)
+    if let missing = images.first(where: { !written.contains($0.name) }) {
+      throw ReleaseError("The release \(tag) does not have the asset \(missing.name), which \(inventoryName) lists.")
+    }
+    return images.map(\.name)
   }
 
   /// Runs the `validate` commands after the release edits, and checks that they left everything else, and the edits, as they were,

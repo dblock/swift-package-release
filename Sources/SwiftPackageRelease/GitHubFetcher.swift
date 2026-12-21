@@ -203,7 +203,15 @@ public struct GitHubFetcher: Fetcher {
   /// Whether two URLs have the same scheme, host, and port.
   static func sameOrigin(_ first: URL, _ second: URL) -> Bool {
     first.scheme?.lowercased() == second.scheme?.lowercased() && first.host?.lowercased() == second.host?.lowercased()
-      && first.port == second.port
+      && (first.port ?? defaultPort(first)) == (second.port ?? defaultPort(second))
+  }
+
+  private static func defaultPort(_ url: URL) -> Int? {
+    switch url.scheme?.lowercased() {
+    case "https": 443
+    case "http": 80
+    default: nil
+    }
   }
 
   private func allowed(_ url: URL) -> Bool {
@@ -227,6 +235,8 @@ struct HTTPResponse: Sendable {
   let status: Int
   let location: String?
   let body: Data
+  /// The headers, with lowercase names.
+  var headers: [String: String] = [:]
 }
 
 /// Sends one GET without following redirects.
@@ -238,17 +248,28 @@ protocol HTTPClient: Sendable {
 /// One GET with `URLSession`, which stops at a redirect and at the size limit.
 struct URLSessionClient: HTTPClient {
   func get(_ url: URL, headers: [String: String], limit: Int) throws -> HTTPResponse {
+    try send("GET", url, headers: headers, body: nil, limit: limit)
+  }
+
+  /// One request with any method, which also stops at a redirect and at the size limit.
+  func send(_ method: String, _ url: URL, headers: [String: String], body: Data?, limit: Int) throws -> HTTPResponse {
     let transfer = Transfer(limit: limit)
     let configuration = URLSessionConfiguration.ephemeral
     configuration.timeoutIntervalForRequest = 60
     configuration.timeoutIntervalForResource = 1800
     configuration.httpShouldSetCookies = false
     configuration.urlCache = nil
+    configuration.urlCredentialStorage = nil
     let session = URLSession(configuration: configuration, delegate: transfer, delegateQueue: nil)
     defer { session.finishTasksAndInvalidate() }
     var request = URLRequest(url: url)
+    request.httpMethod = method
     for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-    session.dataTask(with: request).resume()
+    if let body {
+      session.uploadTask(with: request, from: body).resume()
+    } else {
+      session.dataTask(with: request).resume()
+    }
     return try transfer.wait(url: url)
   }
 
@@ -260,6 +281,7 @@ struct URLSessionClient: HTTPClient {
     private var body = Data()
     private var failure: Error?
     private var tooLarge = false
+    private var challenged = false
 
     init(limit: Int) { self.limit = limit }
 
@@ -269,9 +291,12 @@ struct URLSessionClient: HTTPClient {
       defer { lock.unlock() }
       let host = url.host ?? "the server"
       if tooLarge { throw ReleaseError("The download from \(host) is larger than \(limit >> 20) MiB.") }
-      if let failure { throw ReleaseError("The request to \(host) failed: \(failure.localizedDescription)") }
+      if let failure, !challenged { throw ReleaseError("The request to \(host) failed: \(failure.localizedDescription)") }
       guard let response else { throw ReleaseError("The request to \(host) got no response.") }
-      return HTTPResponse(status: response.statusCode, location: response.value(forHTTPHeaderField: "Location"), body: body)
+      var headers: [String: String] = [:]
+      for (name, value) in response.allHeaderFields { headers["\(name)".lowercased()] = "\(value)" }
+      return HTTPResponse(
+        status: response.statusCode, location: response.value(forHTTPHeaderField: "Location"), body: body, headers: headers)
     }
 
     func urlSession(
@@ -288,7 +313,8 @@ struct URLSessionClient: HTTPClient {
     ) {
       lock.lock()
       self.response = response as? HTTPURLResponse
-      let large = response.expectedContentLength > Int64(limit)
+      // A response to HEAD has the length of what it describes, and no body.
+      let large = dataTask.originalRequest?.httpMethod != "HEAD" && response.expectedContentLength > Int64(limit)
       if large { tooLarge = true }
       lock.unlock()
       completionHandler(large ? .cancel : .allow)
@@ -305,6 +331,25 @@ struct URLSessionClient: HTTPClient {
       lock.unlock()
       if large { dataTask.cancel() }
     }
+
+    #if canImport(FoundationNetworking)
+      // On Linux with Swift 6.0, a 401 that asks for Basic authentication never completes when Foundation handles the challenge.
+      // Cancel it and keep the response, which the caller answers itself.
+      func urlSession(
+        _ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+      ) {
+        if let failed = challenge.failureResponse as? HTTPURLResponse {
+          lock.lock()
+          response = failed
+          challenged = true
+          lock.unlock()
+          completionHandler(.cancelAuthenticationChallenge, nil)
+        } else {
+          completionHandler(.performDefaultHandling, nil)
+        }
+      }
+    #endif
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
       lock.lock()
