@@ -9,11 +9,12 @@ public enum CLI {
       release [major|minor|patch|X.Y.Z[-PRERELEASE]|CHANNEL]
                                          Release the package. Without an argument, release the version in the changelog heading.
                                          A channel in spr.json, such as next, releases its next prerelease build.
+      containers X.Y.Z                   Publish the container images of a released version to the registries that lack them.
       version                            Print the latest released version.
       index                              Show where the package stands on the Swift Package Index, and ask to list it if it is not.
 
     Options:
-      --dry-run          Check the release and print its notes, or the index status, without changing anything.
+      --dry-run          Check the release, the index status, or the images, without changing anything.
       --date YYYY/MM/DD  The release date, today by default.
       --directory PATH   The package directory, the current directory by default.
       --attestations KINDS
@@ -36,6 +37,7 @@ public enum CLI {
     indexInterval: TimeInterval = 10,
     environment: [String: String] = ProcessInfo.processInfo.environment,
     fetcher: Fetcher? = nil,
+    containers: ContainerPublishing? = nil,
     output: @escaping Reporter,
     errorOutput: @escaping Reporter
   ) -> Int32 {
@@ -113,7 +115,31 @@ public enum CLI {
 
     do {
       let configuration = try Configuration.load(from: directory)
+      let publisher = { () -> ContainerPublishing in
+        containers
+          ?? ContainerPublisher(targets: configuration.containers, runner: runner, environment: environment, report: output)
+      }
+      // Downloads and the recovery of images both read release assets.
+      let githubFetcher = { (purpose: String) throws -> Fetcher in
+        if let fetcher { return fetcher }
+        let remote = try Git(runner: runner, root: directory).remoteURL(configuration.remote)
+        guard let repository = environment["GITHUB_REPOSITORY"] ?? PackageRepository(remoteURL: remote).map({ "\($0.owner)/\($0.name)" })
+        else {
+          throw ReleaseError("\(purpose) need a GitHub repository, and \(configuration.remote) is not one.")
+        }
+        return GitHubFetcher(repository: repository, runner: runner, root: directory, environment: environment)
+      }
       switch command {
+      case "containers":
+        guard rest.count == 1, let version = Version(rest[0]) else {
+          return usageError("containers takes one released version, such as 1.2.3.", errorOutput)
+        }
+        guard configuration.publishes(to: .container) else { throw ReleaseError("spr.json does not have the container destination.") }
+        let workflow = ReleaseWorkflow(
+          root: directory, configuration: configuration, runner: runner, host: nil, fetcher: try githubFetcher("Container images"),
+          containers: publisher(), report: output)
+        try workflow.publishContainers(version: version, dryRun: dryRun)
+        return 0
       case "version":
         guard rest.isEmpty else { return usageError("version takes no arguments.", errorOutput) }
         let workflow = ReleaseWorkflow(root: directory, configuration: configuration, runner: runner, host: nil)
@@ -183,15 +209,7 @@ public enum CLI {
           }
           releaseNotes = GitHubGeneratedNotes(runner: runner, root: directory, repository: repository)
         }
-        var fetcher = fetcher
-        if fetcher == nil, !configuration.download.isEmpty {
-          let remote = try Git(runner: runner, root: directory).remoteURL(configuration.remote)
-          guard let repository = environment["GITHUB_REPOSITORY"] ?? PackageRepository(remoteURL: remote).map({ "\($0.owner)/\($0.name)" })
-          else {
-            throw ReleaseError("Downloads need a GitHub repository, and \(configuration.remote) is not one.")
-          }
-          fetcher = GitHubFetcher(repository: repository, runner: runner, root: directory, environment: environment)
-        }
+        let fetcher = configuration.download.isEmpty ? fetcher : try githubFetcher("Downloads")
         var attester: Attester?
         if let attestationDirectory {
           let repository =
@@ -207,7 +225,7 @@ public enum CLI {
         }
         let workflow = ReleaseWorkflow(
           root: directory, configuration: configuration, runner: runner, host: host, index: index, releaseNotes: releaseNotes,
-          fetcher: fetcher, attester: attester, report: output)
+          fetcher: fetcher, attester: attester, containers: destinations.contains(.container) ? publisher() : nil, report: output)
         try workflow.run(bump: bump, date: date ?? today(now), dryRun: dryRun, channel: channel)
         return 0
       default:

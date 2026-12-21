@@ -5,3 +5,5 @@ maintainer's
 podspec
 SVG
 XCFramework
+OCI
+zstd

@@ -76,7 +76,29 @@ jobs:
       spr-ref: master
 ```
 
-The reusable workflow has no permissions block of its own, so the release job has exactly what the caller grants, and grant nothing else. Grant `contents: write`, to push and create the GitHub Release, and `actions: read`, for [artifact downloads](docs/configuration.md#downloads). With [attestations](#attesting-release-assets), grant `id-token: write` and `attestations: write` too. Pin both the workflow and `spr-ref` to a release tag of this repository once one exists. The job checks out the branch it was dispatched on, and `spr` refuses to release from a branch other than the default branch unless `branches` in `spr.json` lists it.
+The reusable workflow has no permissions block of its own, so the release job has exactly what the caller grants, and grant nothing else. Grant `contents: write`, to push and create the GitHub Release, and `actions: read`, for [artifact downloads](docs/configuration.md#downloads). With [container images](#publishing-container-images), grant `packages: write` too. With [attestations](#attesting-release-assets), grant `id-token: write` and `attestations: write` too. Pin both the workflow and `spr-ref` to a release tag of this repository once one exists. The job checks out the branch it was dispatched on, and `spr` refuses to release from a branch other than the default branch unless `branches` in `spr.json` lists it.
+
+### Publishing Container Images
+
+With the `container` [destination](docs/configuration.md#container-images), grant `packages: write`. The workflow gives `spr` the workflow token for `ghcr.io`. For another registry, set `"auth": "variables"`, `"usernameVariable": "SPR_CONTAINER_USERNAME"`, and `"tokenVariable": "SPR_CONTAINER_TOKEN"` in the entry, and pass the login as secrets.
+
+```yaml
+permissions:
+  contents: write
+  actions: read
+  packages: write
+jobs:
+  release:
+    uses: dblock/swift-package-release/.github/workflows/release.yml@master
+    with:
+      bump: ${{ inputs.bump }}
+      publish-containers: ${{ inputs.publish-containers }}
+    secrets:
+      container-username: ${{ secrets.REGISTRY_USERNAME }}
+      container-token: ${{ secrets.REGISTRY_TOKEN }}
+```
+
+`publish-containers` is a released version, such as `1.3.0`. It runs `spr containers` instead of a release. Declare it as an input of the dispatched workflow, with an empty default. The secrets reach the step that releases, so the `validate` and `packageCommand` commands of the package can read them, as they can read the workflow token. In a workflow of your own, set the variables in the `env` of the job.
 
 ### Running in a Container
 
@@ -218,5 +240,6 @@ jobs:
 - **No tag on the remote.** Nothing was published. Fix the cause and run the release again. If the release commit was made locally but not pushed, reset to the release branch on the remote first, such as `origin/master`.
 - **Tag pushed, no GitHub Release.** The release tag keeps the notes the release would have published, after its `Release X.Y.Z` line. Fetch the tag with `git fetch origin tag <tag>`, check that `git cat-file -t <tag>` says `tag`, and write the notes to a file with `git tag --list --format='%(contents:body)' <tag> > notes.md`. Check that the file has the notes, then run `gh release create <tag> --verify-tag --title <tag> --notes-file notes.md`, adding `--latest=false` for a release from a maintenance branch, and `--prerelease --latest=false` for a prerelease. With [GitHub Release Notes](docs/changelog.md#github-release-notes), this publishes the notes that were generated for the release, which are also printed after "Generated the release notes:", instead of generating new ones. A tag made by an older `spr` is lightweight and has no notes, so `git cat-file -t` says `commit`. Use the dated changelog entries or the printed text instead.
 - **Release created, assets missing.** The output says "The retained assets are in" and a directory. Compare what GitHub has, with `gh release view <tag> --json assets`, to the inventory `<name>-<version>.assets.json` in that directory, which lists the SHA-256 of each file. Upload only the missing files with `gh release upload <tag> <file>...`, without `--clobber`, so an asset that exists is never replaced, and the inventory last. Never replace an asset that differs, since someone may have downloaded it. If the directory is gone, as it is when the runner of a workflow finishes, build the files again from the tag. Upload only the missing ones. If the inventory is already attached, upload only files whose SHA-256 it lists.
+- **Released, container publication failed.** The release is complete and published. Read the tags of the registries it names, fix the cause, and run `spr containers <version>`, or the workflow with `publish-containers`. It uploads only what a registry lacks, and never replaces a version tag. If the release stopped between the GitHub Release and the images, the same command publishes them once every asset is attached.
 - **Build of a prerelease channel stopped after its tag.** Rerun the workflow, or `spr release <channel>` on the same commit. It finds the tag, reuses its notes, creates the GitHub Release if it is missing, and attaches the missing assets, rebuilt from the tagged commit, never replacing one that differs.
 - **Release created, no next development commit.** Add the next `## <version> (Next)` section with a `- Your contribution here.` line, set the version references, and push.

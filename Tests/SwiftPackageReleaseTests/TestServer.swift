@@ -12,6 +12,8 @@ import Foundation
 struct ServedRequest: Equatable, Sendable {
   let path: String
   let headers: [String: String]
+  var method = "GET"
+  var body = Data()
 }
 
 /// An HTTP server on 127.0.0.1 with a random port, which answers each request with a handler, one connection at a time.
@@ -147,16 +149,30 @@ final class TestServer: @unchecked Sendable {
       guard let colon = line.firstIndex(of: ":") else { continue }
       headers[line[..<colon].lowercased()] = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
     }
-    let request = ServedRequest(path: String(requestLine[1]), headers: headers)
+    let method = String(requestLine[0])
+    var body = Data(data[data.range(of: Data("\r\n\r\n".utf8))!.upperBound...])
+    let expected = headers["content-length"].flatMap { Int($0) } ?? 0
+    // libcurl, on Linux, waits for this before it sends a larger body.
+    if headers["expect"]?.lowercased() == "100-continue", body.count < expected {
+      let proceed = Array("HTTP/1.1 100 Continue\r\n\r\n".utf8)
+      _ = proceed.withUnsafeBytes { write(connection, $0.baseAddress, $0.count) }
+    }
+    while body.count < expected {
+      let count = read(connection, &buffer, buffer.count)
+      guard count > 0 else { return }
+      body.append(contentsOf: buffer[0..<count])
+    }
+    let request = ServedRequest(path: String(requestLine[1]), headers: headers, method: method, body: body)
     lock.lock()
     received.append(request)
     lock.unlock()
     let response = handler(request)
     var text = "HTTP/1.1 \(response.status) Status\r\nConnection: close\r\n"
-    if !response.withoutLength { text += "Content-Length: \(response.body.count)\r\n" }
+    if !response.withoutLength && response.headers["Content-Length"] == nil { text += "Content-Length: \(response.body.count)\r\n" }
     for (name, value) in response.headers { text += "\(name): \(value)\r\n" }
     var output = Data((text + "\r\n").utf8)
-    output.append(response.body)
+    // A response to HEAD has no body.
+    if method != "HEAD" { output.append(response.body) }
     output.withUnsafeBytes { raw in
       var sent = 0
       while sent < raw.count {

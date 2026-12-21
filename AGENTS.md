@@ -4,14 +4,14 @@ Read [CONTRIBUTING](CONTRIBUTING.md) and [DESIGN](DESIGN.md) before changing any
 
 ## Purpose and Non-goals
 
-`spr` releases a Swift package: changelog, version references, commit, project-built release assets, tag, push, GitHub Release, verification. It is not a registry client, a build system, or a CocoaPods publisher. See DESIGN for the full list of non-goals.
+`spr` releases a Swift package: changelog, version references, commit, project-built release assets, tag, push, GitHub Release, verification. It is not a package registry client, a build system, or a CocoaPods publisher. Its one registry client pushes container images that the project built, through the OCI distribution API, for the `container` destination. See DESIGN for the full list of non-goals.
 
 ## Layout
 
 - `Sources/SwiftPackageRelease` is the library with all behavior, and `Sources/spr` is a thin command line wrapper.
 - `Tests/SwiftPackageReleaseTests` holds Swift Testing tests that run real Git against temporary repositories, and `ExecutableTests` run the built `spr` from `.build/debug`.
 - `spr.json` configures releases of this repository itself. `scripts/validate-package` builds the release binary and releases a throwaway package with it.
-- Supported toolchains are Swift 6.0 and newer on macOS and Linux. Use only Foundation, Git, the GitHub CLI, and `unzip` for artifact downloads; do not add third-party dependencies without discussing it.
+- Supported toolchains are Swift 6.0 and newer on macOS and Linux. Use only Foundation, Git, the GitHub CLI, `unzip` for artifact downloads, and `gzip` to read compressed container images; do not add third-party dependencies without discussing it.
 
 ## Documentation
 
@@ -21,6 +21,7 @@ README holds installation and the smallest working release. `docs/commands.md`, 
 
 - Release side effects happen only after every check has passed, in the order DESIGN documents, and never from a dry run. The `failure` command is the exception: it runs when a check fails too. The tool never moves a tag, and deletes one only for a channel's `keep`, which removes old builds of that prerelease channel.
 - Public parameters take values that say what they mean, not true/false switches, as [DESIGN](DESIGN.md#shape) does for `destinations`. This covers workflow inputs, `spr.json` keys, `spr` flags, and documented outputs. For example, a release is a prerelease because its version is one (`1.2.0-rc.1`), a channel build is selected by `spr release next` or `bump: next`, and attestations are a list of kinds (`--attestations build-provenance`), not `"prerelease": true` or `"attest": true`. `dry-run` is the exception and stays a boolean. Booleans already released stay until a breaking release replaces them; don't add new ones.
+- Registry credentials go only to the registry and its HTTPS token service, and never into errors or output. A published version tag is never replaced, and `latest` and `major.minor` never move to an older version.
 - Keep Swift 6.0 compatibility. Do not use the value that `#expect(throws:)` returns in Swift 6.1 and later; use `thrownError` from the test support file.
 - Git and the GitHub CLI are called through the injectable command runner, never directly with `Process` elsewhere.
 - Tests never leave the machine or touch the real GitHub, a registry, or the checkout under test. Use temporary repositories, a local bare remote, and the loopback HTTP server in the tests.

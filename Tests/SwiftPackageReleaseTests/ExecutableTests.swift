@@ -5,7 +5,7 @@ import Testing
 
 /// Runs the built `spr` executable, as a user or a workflow would.
 @Suite struct ExecutableTests {
-  private static var executable: URL {
+  static var executable: URL {
     // Tests/SwiftPackageReleaseTests/ExecutableTests.swift -> the package root.
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     return root.appendingPathComponent(".build/debug/spr")

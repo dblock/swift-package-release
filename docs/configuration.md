@@ -41,8 +41,40 @@ A release is always a Git tag, pushed with the release commit. `destinations` li
 | --------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `github`              | Creates a GitHub Release with the changelog entries, or the generated notes, as its notes, using the `gh` CLI. |
 | `swift-package-index` | Makes sure the package is on the [Swift Package Index](#swift-package-index), and asks it to list it if not.   |
+| `container`           | Publishes the [container images](#container-images) among the release assets, after the GitHub Release.        |
 
 An empty list only tags. An unknown or repeated destination stops `spr` before it does anything.
+
+## Container Images
+
+With the `container` destination, `spr` pushes images that the build attached as [release assets](#release-assets) to one or more OCI registries, such as `ghcr.io`. The build makes each image as a `docker save` or OCI layout archive, one image per file, such as with `docker buildx build --output type=oci,dest=.build/dist/tool-arm64.tar .`. `spr` needs no Docker or Podman to publish it.
+
+```json
+{
+  "destinations": ["github", "container"],
+  "packageCommand": ["make", "images"],
+  "artifactCheckCommand": ["make", "check-images"],
+  "assets": [".build/dist/*.tar"],
+  "containers": [{ "registry": "ghcr.io", "repository": "owner/tool", "images": ["tool-*.tar"] }]
+}
+```
+
+| Key                | What it is                                                                                                                 |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `registry`         | The host of the registry, with a port when needed, without a scheme or a path. It is always reached over HTTPS.            |
+| `repository`       | The repository in the registry, in lowercase.                                                                              |
+| `images`           | Patterns that match asset file names. Each must match an asset. `*` matches any characters.                                |
+| `auth`             | `github-token`, the default and only for `ghcr.io`, or `variables`.                                                                               |
+| `usernameVariable` | With `variables`, the environment variable that holds the user name.                                                       |
+| `tokenVariable`    | With `variables`, the environment variable that holds the token. Without values in both variables, `spr` sends no login. |
+
+`github-token` sends `GH_TOKEN`, or `GITHUB_TOKEN`, with the user name in `GITHUB_ACTOR`, to `ghcr.io`. A `registry` other than `ghcr.io`, in any case and without a port, needs `"auth": "variables"`, or `spr.json` is invalid. The `container` destination needs the `github` destination, `assets`, and at least one entry, and two entries cannot name the same registry and repository.
+
+The files of one entry make one image index with an entry for each platform, taken from the image configuration, so two files cannot be for the same platform. A stable release gets the tags of its version, such as `1.3.0`, `1.3`, and `latest`. `1.3` and `latest` move only when no newer version is published under them. A version tag that holds another image is never replaced, and stops the release before its tag. A prerelease gets no tag and no image, though its files are still checked. A dry run cannot build the images, so it only checks that no registry has the version tag.
+
+Images are limited to 2 GiB unpacked. Layers compressed with gzip are pushed as they are, and zstd is refused. When a registry fails after the release, run `spr containers <version>`, which [publishes what is missing](commands.md#containers). Keep the `images` of an entry as they were at the release tag, or `spr containers` refuses. It downloads each asset whole and accepts up to 1 GiB.
+
+`ghcr.io` creates a package on the first push. Link it to the repository and set its visibility in the settings of the package. If `ghcr.io` answers 401 or 403 when `spr` lists the tags of a package that does not exist yet, `spr` stops, so push the first image by hand or check the permissions of the token.
 
 ## Release Assets
 
@@ -197,7 +229,7 @@ The callbacks run once `spr release` has read `spr.json` and found what it needs
 ```
 
 - Names are lowercase letters, digits, and hyphens, and start with a letter. `major`, `minor`, and `patch` are bumps, so they cannot name a channel.
-- `destinations` lists where each build goes besides its tag, with the values of the release's [destinations](#destinations). It defaults to `["github"]`, and an empty list only tags. With `assets`, it must include `github`.
+- `destinations` lists where each build goes besides its tag, with the values of the release's [destinations](#destinations) other than `container`, since a build of a channel publishes no image. It defaults to `["github"]`, and an empty list only tags. With `assets`, it must include `github`.
 - `keep` is how many builds to keep, 1 or more. After each build, `spr` deletes the GitHub Releases and tags of the older builds of the channel, oldest first, with `gh release delete --cleanup-tag`. It counts the builds by version, always keeps the build just made, and touches only prereleases whose tag is exactly `<prefix><version>-<channel>.<n>`. Final releases, other channels, and other prereleases stay. It needs the `github` destination. Without `keep`, every build stays.
 
 ## Maintenance Branches

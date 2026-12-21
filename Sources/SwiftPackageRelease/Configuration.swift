@@ -19,6 +19,8 @@ public struct Configuration: Equatable, Sendable {
     case github
     /// The Swift Package Index, which lists the package once and finds new tags by itself.
     case swiftPackageIndex = "swift-package-index"
+    /// Container registries, which get the images among the assets, as `containers` lists them.
+    case container
   }
 
   /// Where the notes of a release come from.
@@ -92,6 +94,9 @@ public struct Configuration: Equatable, Sendable {
   /// The prerelease channels by name, such as `next`. `spr release next` releases the next build of a channel. None by default.
   public var channels: [String: Channel] = [:]
 
+  /// The registry repositories of the `container` destination.
+  public var containers: [ContainerTarget] = []
+
   /// Whether a release is published to the destination.
   public func publishes(to destination: Destination) -> Bool { destinations.contains(destination) }
 
@@ -105,7 +110,7 @@ public struct Configuration: Equatable, Sendable {
       && lhs.validate == rhs.validate && lhs.destinations == rhs.destinations && lhs.assets == rhs.assets
       && lhs.packageCommand == rhs.packageCommand && lhs.artifactCheckCommand == rhs.artifactCheckCommand
       && lhs.download.elementsEqual(rhs.download) { $0.isEqual(to: $1) } && lhs.success == rhs.success && lhs.failure == rhs.failure
-      && lhs.workflow == rhs.workflow && lhs.channels == rhs.channels
+      && lhs.workflow == rhs.workflow && lhs.channels == rhs.channels && lhs.containers == rhs.containers
   }
 
   /// Reads `spr.json` from the root, or returns the defaults when there is none.
@@ -143,7 +148,7 @@ extension Configuration: Decodable {
   private static let knownKeys: Set<String> = [
     "changelog", "changelogFormat", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate",
     "destinations", "assets", "packageCommand", "artifactCheckCommand", "download", "success", "failure", "workflow",
-    "channels",
+    "channels", "containers",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -203,6 +208,7 @@ extension Configuration: Decodable {
     success = try Self.command("success", container, key)
     failure = try Self.command("failure", container, key)
     try decodeChannels(container, key)
+    try decodeContainers(container, key)
     if changelogFormat == .githubReleaseNotes {
       // The format never reads a changelog file, so a path for one would be silently ignored.
       if container.contains(key("changelog")) {
@@ -249,6 +255,11 @@ extension Configuration: Decodable {
         }
         channel.keep = keep
       }
+      guard !channel.publishes(to: .container) else {
+        throw ReleaseError(
+          "Invalid \(Configuration.fileName): a channel build publishes no image, so channels.\(name) cannot have the container destination."
+        )
+      }
       if !assets.isEmpty, !channel.publishes(to: .github) {
         throw ReleaseError(
           "Invalid \(Configuration.fileName): assets are attached to the GitHub Release, so channels.\(name) needs the github destination.")
@@ -257,12 +268,94 @@ extension Configuration: Decodable {
     }
   }
 
+  private static let containerKeys: Set<String> = [
+    "registry", "repository", "images", "auth", "usernameVariable", "tokenVariable",
+  ]
+
+  private mutating func decodeContainers(_ container: KeyedDecodingContainer<AnyKey>, _ key: (String) -> AnyKey) throws {
+    func invalid(_ message: String) -> ReleaseError { ReleaseError("Invalid \(Configuration.fileName): \(message)") }
+    guard publishes(to: .container) else {
+      if container.contains(key("containers")) { throw invalid("containers needs the container destination.") }
+      return
+    }
+    guard publishes(to: .github) else { throw invalid("the container destination needs the github destination.") }
+    guard !assets.isEmpty else { throw invalid("the container destination needs assets, which hold the images.") }
+    guard container.contains(key("containers")) else { throw invalid("the container destination needs containers.") }
+    var list = try container.nestedUnkeyedContainer(forKey: key("containers"))
+    var seen: Set<String> = []
+    while !list.isAtEnd {
+      let entry = try list.nestedContainer(keyedBy: AnyKey.self)
+      for setting in entry.allKeys where !Self.containerKeys.contains(setting.stringValue) {
+        throw invalid("unknown key \"\(setting.stringValue)\" in containers.")
+      }
+      func text(_ name: String) throws -> String? { try entry.decodeIfPresent(String.self, forKey: AnyKey(stringValue: name)!) }
+      guard let registry = try text("registry"), Self.isRegistry(registry) else {
+        throw invalid("each entry of containers needs a registry that is a host, such as ghcr.io.")
+      }
+      guard let repository = try text("repository"), Self.isRepository(repository) else {
+        throw invalid("each entry of containers needs a repository in lowercase, such as owner/name.")
+      }
+      let images = try entry.decodeIfPresent([String].self, forKey: AnyKey(stringValue: "images")!) ?? []
+      var target = ContainerTarget(registry: registry, repository: repository, images: images)
+      guard !images.isEmpty, images.allSatisfy({ !$0.isEmpty }) else { throw invalid("\(target.name) needs images.") }
+      for pattern in images {
+        do {
+          _ = try Glob(pattern)
+        } catch let error as ReleaseError {
+          throw invalid(error.message)
+        }
+      }
+      if let name = try text("auth") {
+        guard let auth = ContainerTarget.Auth(rawValue: name) else {
+          let known = ContainerTarget.Auth.allCases.map(\.rawValue).joined(separator: ", ")
+          throw invalid("unknown auth \"\(name)\" in containers. Use \(known).")
+        }
+        target.auth = auth
+      }
+      guard target.auth != .githubToken || target.acceptsGitHubToken else {
+        throw invalid(
+          "the github-token auth logs in only to ghcr.io, so use \"auth\": \"variables\" for the registry \(registry) in containers.")
+      }
+      target.usernameVariable = try text("usernameVariable")
+      target.tokenVariable = try text("tokenVariable")
+      let variables = [target.usernameVariable, target.tokenVariable]
+      if target.auth == .variables {
+        guard variables.allSatisfy({ !($0 ?? "").isEmpty }) else {
+          throw invalid("\(target.name) needs usernameVariable and tokenVariable with \"auth\": \"variables\".")
+        }
+      } else if variables.contains(where: { $0 != nil }) {
+        throw invalid("\(target.name) takes usernameVariable and tokenVariable only with \"auth\": \"variables\".")
+      }
+      guard seen.insert("\(registry.lowercased())/\(repository)").inserted else {
+        throw invalid("containers lists \(target.name) twice.")
+      }
+      containers.append(target)
+    }
+    guard !containers.isEmpty else { throw invalid("containers lists no registry.") }
+  }
+
+  /// A host with an optional port, and nothing else of a URL.
+  private static func isRegistry(_ text: String) -> Bool {
+    let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+    guard parts.count <= 2, let host = parts.first, !host.isEmpty, host.first != "-", host.first != ".",
+      host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") })
+    else { return false }
+    return parts.count == 1 || UInt16(parts[1]) != nil
+  }
+
+  private static func isRepository(_ text: String) -> Bool {
+    text.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { part in
+      part != "." && part != ".." && !part.isEmpty
+        && part.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-") }
+    }
+  }
+
   /// Parses a list of destination names, which must be known and listed once.
   private static func destinations(_ names: [String], in field: String) throws -> [Destination] {
     var destinations: [Destination] = []
     for name in names {
       guard let destination = Destination(rawValue: name) else {
-        let known = Destination.allCases.map(\.rawValue).joined(separator: ", ")
+        let known = Destination.allCases.filter { $0 != .container }.map(\.rawValue).joined(separator: ", ")
         throw ReleaseError("Invalid \(Configuration.fileName): unknown destination \"\(name)\" in \(field). Use \(known).")
       }
       guard !destinations.contains(destination) else {

@@ -76,7 +76,7 @@ import Testing
   }
 
   @Test func rejectsAnUnknownDestination() throws {
-    #expect(throws: ReleaseError("Invalid spr.json: unknown destination \"npm\". Use github, swift-package-index.")) {
+    #expect(throws: ReleaseError("Invalid spr.json: unknown destination \"npm\". Use github, swift-package-index, container.")) {
       try Configuration.load(from: directory(with: #"{ "destinations": ["github", "npm"] }"#))
     }
   }
