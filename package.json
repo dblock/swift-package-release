@@ -26,6 +26,9 @@
     },
     "eslint-plugin-markdown-preferences": {
       "@eslint/markdown": "$@eslint/markdown"
+    },
+    "micromark-extension-math": {
+      "katex": "^0.19.1"
     }
   }
 }
