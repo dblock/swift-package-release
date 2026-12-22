@@ -8,3 +8,5 @@ XCFramework
 OCI
 zstd
 Intridea
+ATX
+UTF
