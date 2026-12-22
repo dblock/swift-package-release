@@ -4,43 +4,43 @@
 
 ```json
 {
-  "versionReferences": [{ "file": "ARTiledImageView.podspec", "pattern": "s\\.version\\s*=\\s*'([^']+)'" }],
-  "releaseReferences": [{ "file": "README.md", "pattern": "from: \"([^\"]+)\"" }],
-  "validate": [["swift", "test"]]
+  "version-references": [{ "file": "ARTiledImageView.podspec", "pattern": "s\\.version\\s*=\\s*'([^']+)'" }],
+  "release-references": [{ "file": "README.md", "pattern": "from: \"([^\"]+)\"" }],
+  "validation": [["swift", "test"]]
 }
 ```
 
 | Task | Keys |
 | ---- | ---- |
-| [Update files with the version](#references) | `versionReferences`, `releaseReferences` |
-| [Test before releasing](#validation) | `validate` |
+| [Update files with the version](#references) | `version-references`, `release-references` |
+| [Test before releasing](#validation) | `validation` |
 | [Choose where to publish](#destinations) | `destinations` |
-| [Attach built files](#release-assets) | `packageCommand`, `assets`, `artifactCheckCommand`, `download` |
+| [Attach built files](#release-assets) | `package-command`, `assets`, `artifact-check-command`, `download` |
 | [Push container images](#container-images) | `containers` |
 | [Release from commit messages](#semantic-workflow) | `workflow` |
-| [Notify](#callbacks) | `success`, `failure` |
+| [Notify](#callbacks) | `success-command`, `failure-command` |
 | [Publish builds of every commit](#prerelease-channels) | `channels` |
 | [Patch old versions](#maintenance-branches) | `branches` |
-| [Everything else](#other-options) | `changelog`, `changelogFormat`, `tagPrefix`, and more |
+| [Everything else](#other-options) | `changelog`, `changelog-format`, `tag-prefix`, and more |
 
 ## References
 
 A [reference](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#version-and-release-references) is a file and a regular expression with exactly one capture group, which is replaced with the version in every match. A pattern that matches nothing stops the release.
 
-- `versionReferences` hold the version of the package itself, such as a podspec or a Swift constant. They get the release version, then the next development version unless [`nextVersion`](#other-options) is `disabled`.
-- `releaseReferences` point at the latest release, such as an install snippet in a README. A prerelease leaves them alone.
+- `version-references` hold the version of the package itself, such as a podspec or a Swift constant. They get the release version, then the next development version unless [`next-version`](#other-options) is `disabled`.
+- `release-references` point at the latest release, such as an install snippet in a README. A prerelease leaves them alone.
 
 Patterns are JSON strings, so write a backslash twice. `^` and `$` anchor a line. To release [prereleases](commands.md#prereleases), capture the whole version, such as `"([^"]+)"`. A pattern like `(\\d+\\.\\d+\\.\\d+)` would leave the `-rc.1` behind, so it stops the release before anything changes.
 
 ## Validation
 
 ```json
-{ "validate": [["swift", "build", "-c", "release"], ["swift", "test"]] }
+{ "validation": [["swift", "build", "-c", "release"], ["swift", "test"]] }
 ```
 
 The commands run in order in the package directory, after the files are updated and before the commit. The first failure stops the release and restores the files.
 
-They must not change the checkout, including the files `spr` updated. Write build output to an ignored directory. Otherwise `spr` stops, restores its files, and lists the changes. For Swift Package Manager output, such as `.build/`, it also names the `.gitignore` lines, or suggests committing `Package.resolved`. The same applies to `packageCommand` and `artifactCheckCommand`.
+They must not change the checkout, including the files `spr` updated. Write build output to an ignored directory. Otherwise `spr` stops, restores its files, and lists the changes. For Swift Package Manager output, such as `.build/`, it also names the `.gitignore` lines, or suggests committing `Package.resolved`. The same applies to `package-command` and `artifact-check-command`.
 
 ## Destinations
 
@@ -65,8 +65,8 @@ Build each image as a `docker save` or OCI layout archive, one per file, such as
 ```json
 {
   "destinations": ["github", "container"],
-  "packageCommand": ["make", "images"],
-  "artifactCheckCommand": ["make", "check-images"],
+  "package-command": ["make", "images"],
+  "artifact-check-command": ["make", "check-images"],
   "assets": [".build/dist/*.tar"],
   "containers": [{ "registry": "ghcr.io", "repository": "owner/tool", "images": ["tool-*.tar"] }]
 }
@@ -78,8 +78,8 @@ Build each image as a `docker save` or OCI layout archive, one per file, such as
 | `repository`       | Repository in the registry, in lowercase. |
 | `images`           | Patterns for asset file names. Each must match an asset. `*` matches any characters. |
 | `auth`             | `github-token` (default, only for `ghcr.io`) or `variables`. |
-| `usernameVariable` | With `variables`, the environment variable with the user name. |
-| `tokenVariable`    | With `variables`, the environment variable with the token. Without values in both variables, `spr` sends no login. |
+| `username-variable` | With `variables`, the environment variable with the user name. |
+| `token-variable`    | With `variables`, the environment variable with the token. Without values in both variables, `spr` sends no login. |
 
 - `github-token` sends `GH_TOKEN`, or `GITHUB_TOKEN`, with the user name in `GITHUB_ACTOR`. Any other registry, including `ghcr.io` with a port, needs `"auth": "variables"`, or `spr.json` is invalid.
 - `container` needs the `github` destination, `assets`, and at least one entry. Two entries cannot name the same registry and repository.
@@ -96,25 +96,25 @@ Attach files that the project builds, such as an XCFramework archive for a `bina
 
 ```json
 {
-  "packageCommand": ["scripts/build-xcframework", "{release-version}"],
-  "artifactCheckCommand": ["scripts/check-xcframework", "{artifact-directory}"],
+  "package-command": ["scripts/build-xcframework", "{release-version}"],
+  "artifact-check-command": ["scripts/check-xcframework", "{artifact-directory}"],
   "assets": [".build/artifacts/*.xcframework.zip"]
 }
 ```
 
 | Key | Meaning |
 | --- | ------- |
-| `packageCommand` | Builds the files, on the release commit, before the tag. Optional with [`download`](#downloads). |
+| `package-command` | Builds the files, on the release commit, before the tag. Optional with [`download`](#downloads). |
 | `assets` | Globs for the files to attach, relative to the package root. |
-| `artifactCheckCommand` | Checks copies of the files, such as by unpacking one and comparing its checksum. |
+| `artifact-check-command` | Checks copies of the files, such as by unpacking one and comparing its checksum. |
 
-`assets` and `artifactCheckCommand` go together with `packageCommand` or `download`, and need the `github` destination. Both commands run in the package root and must not change the checkout.
+`assets` and `artifact-check-command` go together with `package-command` or `download`, and need the `github` destination. Both commands run in the package root and must not change the checkout.
 
 | Placeholder            | Variable                 | Value |
 | ---------------------- | ------------------------ | ----- |
 | `{release-version}`    | `SPR_RELEASE_VERSION`    | The version, such as `1.3.0`. |
 | `{release-commit}`     | `SPR_RELEASE_COMMIT`     | Full hash of the release commit. |
-| `{artifact-directory}` | `SPR_ARTIFACT_DIRECTORY` | Directory with the copies. Only for the check command. |
+| `{artifact-directory}` | `SPR_ASSET_DIRECTORY` | Directory with the copies. Only for the check command. |
 
 Globs:
 
@@ -127,17 +127,17 @@ Globs:
 The GitHub Release also gets an inventory, `<name>-<version>.assets.json`, with the name, version, release commit, and each file's name, size, and SHA-256. `<name>` is the last part of the remote's URL without `.git`. A published asset is never replaced, as in [Release Assets](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#release-assets).
 
 - A failed build or check undoes the release commit, and nothing is published.
-- If attaching fails, the copies are kept and their directory is printed. Run the release again to [finish it](commands.md#safe-rerun). Make `packageCommand` give the same bytes each time, or see [Recovery](../RELEASING.md#recovery).
+- If attaching fails, the copies are kept and their directory is printed. Run the release again to [finish it](commands.md#safe-rerun). Make `package-command` give the same bytes each time, or see [Recovery](../RELEASING.md#recovery).
 - To attest the files, see [Attesting Release Assets](../RELEASING.md#attesting-release-assets).
 
 ## Downloads
 
-Include files that `spr` does not build: binaries from other jobs, assets of an earlier release, or a pinned file from the web. They are downloaded after the release commit and before `packageCommand`, which can repackage them, or `assets` can select them directly.
+Include files that `spr` does not build: binaries from other jobs, assets of an earlier release, or a pinned file from the web. They are downloaded after the release commit and before `package-command`, which can repackage them, or `assets` can select them directly.
 
 ```json
 {
-  "packageCommand": ["scripts/sign-binaries", ".build/tools/signer-2.1.tar.gz", ".build/release-assets"],
-  "artifactCheckCommand": ["scripts/check-binaries", "{artifact-directory}"],
+  "package-command": ["scripts/sign-binaries", ".build/tools/signer-2.1.tar.gz", ".build/release-assets"],
+  "artifact-check-command": ["scripts/check-binaries", "{artifact-directory}"],
   "assets": [".build/release-assets/*", ".build/previous/*"],
   "download": [
     { "artifact": "binary-*", "into": ".build/release-assets" },
@@ -198,27 +198,27 @@ The commits since the highest final release tag in the history of the checked ou
 
 Notes group commits under Breaking Changes, Features, Bug Fixes, Performance Improvements, and Other Changes, oldest first, with the scope in bold, Markdown characters escaped, and short hashes. With no commits left, a given version gets "No changes since `<tag>`.", or "No changes since the start of the history." They go to the GitHub Release and the tag message, or only the tag without the `github` destination.
 
-`changelog`, `changelogFormat`, and `branches` are rejected. Version references still move to the next patch version unless `nextVersion` is `disabled`.
+`changelog`, `changelog-format`, and `branches` are rejected. Version references still move to the next patch version unless `next-version` is `disabled`.
 
 ## Callbacks
 
 ```json
-{ "success": ["scripts/notify", "released"], "failure": ["scripts/notify", "failed"] }
+{ "success-command": ["scripts/notify", "released"], "failure-command": ["scripts/notify", "failed"] }
 ```
 
 - Both run in the package root.
-- `success` runs once, after everything else, including the index step. If it fails, `spr release` fails and says that the release is published.
-- `failure` runs when `spr release` fails at any step, from the first check on. If it fails too, `spr` warns and reports the original error.
+- `success-command` runs once, after everything else, including the index step. If it fails, `spr release` fails and says that the release is published.
+- `failure-command` runs when `spr release` fails at any step, from the first check on. If it fails too, `spr` warns and reports the original error.
 - Their output is shown only when they fail.
-- A dry run runs neither, and says that `success` would run.
+- A dry run runs neither, and says that `success-command` would run.
 
 | Variable              | Value |
 | --------------------- | ----- |
 | `SPR_STATUS`          | `success` or `failure`. |
 | `SPR_RELEASE_VERSION` | The version, once the checks have passed. |
-| `SPR_RELEASE_TAG`     | The tag, once the checks have passed. It may not be pushed. |
+| `SPR_TAG`     | The tag, once the checks have passed. It may not be pushed. |
 | `SPR_RELEASE_COMMIT`  | The release commit, once tagged. It may not be pushed. |
-| `SPR_ERROR`           | The error, for `failure`. |
+| `SPR_ERROR`           | The error, for `failure-command`. |
 | `SPR_VERIFICATION`    | `verified` when the Swift Package Index shows the release or is not used, `not-visible` when it did not show it in time, `pending` when it was not checked. Empty after a failure. |
 
 A variable that is not known yet is set but empty. Other `SPR_` variables may be set, such as those of the reusable workflow.
@@ -230,16 +230,16 @@ The callbacks do not run when the release fails before `spr release` has read `s
 | Key | Default | Meaning |
 | --- | ------- | ------- |
 | `changelog` | `CHANGELOG.md` | The changelog path. |
-| `changelogFormat` | `automatic` | `automatic`, `intridea`, `keep-a-changelog`, or `github-release-notes`. See [Changelog](changelog.md). |
-| `tagPrefix` | empty | Put before the version to make the tag, such as `v`. |
-| `floatingTags` | none | `["major"]`, `["minor"]`, or both. See [Floating Tags](commands.md#floating-tags). |
-| `nextVersion` | `patch` | `patch` starts the next development version. `disabled` leaves the version as released and adds no changelog section, so add one, such as `## 1.3.1 (Next)` or `## [Unreleased]`, with the next entries. |
+| `changelog-format` | `automatic` | `automatic`, `intridea`, `keep-a-changelog`, or `github-release-notes`. See [Changelog](changelog.md). |
+| `tag-prefix` | empty | Put before the version to make the tag, such as `v`. |
+| `floating-tags` | none | `["major"]`, `["minor"]`, or both. See [Floating Tags](commands.md#floating-tags). |
+| `next-version` | `patch` | `patch` starts the next development version. `disabled` leaves the version as released and adds no changelog section, so add one, such as `## 1.3.1 (Next)` or `## [Unreleased]`, with the next entries. |
 | `remote` | `origin` | The remote that is checked and pushed to. |
-| `branch` | the remote's default | The main release branch. |
-| `branches` | only `branch` | [Branches a release may be made from](#maintenance-branches). |
-| `workflow` | `standard` | `standard` (changelog and argument) or [`semantic`](#semantic-workflow). |
-| `verificationAttempts` | `6` | How often to look for a release on the Swift Package Index, 1 to 60. |
-| `verificationDelaySeconds` | `5` | Seconds between those looks, 0 to 60. |
+| `default-branch` | the remote's default | The main release branch. |
+| `branches` | only `default-branch` | [Branches a release may be made from](#maintenance-branches). |
+| `workflow` | `numeric` | `numeric` (changelog and argument) or [`semantic`](#semantic-workflow). |
+| `verification-attempts` | `6` | How often to look for a release on the Swift Package Index, 1 to 60. |
+| `verification-delay-seconds` | `5` | Seconds between those looks, 0 to 60. |
 | `timezone` | `UTC` | IANA time zone, such as `America/New_York`, of the date used without `--date`. |
 | `channels` | none | [Prerelease channels](#prerelease-channels). |
 
@@ -278,4 +278,4 @@ Swift Package Manager has no registry, and the [Swift Package Index](https://swi
 
 The package must be public, on GitHub, with a `Package.swift` in its root, at least one product that other packages can use, and at least one semantic version tag, and must build with the latest toolchain. The index's check replies on the issue and opens a pull request, and the page appears after that merges and the package builds, which can take hours. A prerelease runs this step like any release. The `GITHUB_TOKEN` of a workflow cannot open issues in other repositories, so from a workflow `spr` warns and prints a prefilled link. Submit it once, or run [`spr index`](commands.md#index) where `gh` is signed in.
 
-The wait checks the page `verificationAttempts` times, `verificationDelaySeconds` apart (at most 60 each, up to 30 minutes in total). The index can take longer, so a release that does not show in time still succeeds, with a warning and `SPR_VERIFICATION=not-visible`. It does not wait for a release that a later one exceeds (such as a maintenance release), a channel build, or a tag with a `tagPrefix` other than `v`, which the index reads no version from. Problems in this step are warnings and never fail the release.
+The wait checks the page `verification-attempts` times, `verification-delay-seconds` apart (at most 60 each, up to 30 minutes in total). The index can take longer, so a release that does not show in time still succeeds, with a warning and `SPR_VERIFICATION=not-visible`. It does not wait for a release that a later one exceeds (such as a maintenance release), a channel build, or a tag with a `tag-prefix` other than `v`, which the index reads no version from. Problems in this step are warnings and never fail the release.

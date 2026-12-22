@@ -96,8 +96,8 @@ import Testing
   @Test(arguments: [
     (#"{ "download": [{ "artifact": "a", "into": ".build/a" }] }"#, "Invalid spr.json: download needs assets."),
     (
-      #"{ "assets": ["a"], "artifactCheckCommand": ["true"], "download": [] }"#,
-      "Invalid spr.json: assets need a packageCommand or a download."
+      #"{ "assets": ["a"], "artifact-check-command": ["true"], "download": [] }"#,
+      "Invalid spr.json: assets need a package-command or a download."
     ),
   ])
   func needsAssets(_ json: String, _ message: String) throws {
@@ -112,7 +112,7 @@ import Testing
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spr-config-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    try #"{ "assets": ["a"], "artifactCheckCommand": ["true"], "download": [{ "artifact": "a", "into": ".build/a" }] }"#.write(
+    try #"{ "assets": ["a"], "artifact-check-command": ["true"], "download": [{ "artifact": "a", "into": ".build/a" }] }"#.write(
       to: directory.appendingPathComponent(Configuration.fileName), atomically: true, encoding: .utf8)
     let configuration = try Configuration.load(from: directory)
     #expect(configuration.packageCommand == nil)
@@ -326,7 +326,7 @@ import Testing
 
   static let configuration = """
     {
-      "artifactCheckCommand": ["test", "-f", "{artifact-directory}/tool"],
+      "artifact-check-command": ["test", "-f", "{artifact-directory}/tool"],
       "assets": [".build/downloads/**"],
       "download": [{ "artifact": "binary-*", "into": ".build/downloads" }]
     }
@@ -405,8 +405,8 @@ import Testing
       files: [".gitignore": ".build/\n"],
       configuration: """
         {
-          "packageCommand": ["sh", "-c", "cd .build/in && tar -cf ../tool-{release-version}.tar macos"],
-          "artifactCheckCommand": ["test", "-f", "{artifact-directory}/widget-1.2.0.zip"],
+          "package-command": ["sh", "-c", "cd .build/in && tar -cf ../tool-{release-version}.tar macos"],
+          "artifact-check-command": ["test", "-f", "{artifact-directory}/widget-1.2.0.zip"],
           "assets": [".build/*.tar", ".build/previous/*", ".build/tools/signer"],
           "download": [
             { "artifact": "binary-*", "into": ".build/in" },

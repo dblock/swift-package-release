@@ -10,7 +10,7 @@ public struct ReleasePlan: Equatable, Sendable {
   /// The highest version tag that exists, if any. On a maintenance branch, the highest one in the history of the checkout.
   public let latest: Version?
   public let version: Version
-  /// The version the next development iteration starts, unless `nextVersion` is `disabled`, or for a build of a prerelease channel, the release it leads to.
+  /// The version the next development iteration starts, unless `next-version` is `disabled`, or for a build of a prerelease channel, the release it leads to.
   public let next: Version
   public let tag: String
   public let date: String
@@ -41,12 +41,12 @@ public struct ReleaseWorkflow: Sendable {
   public let rules: RepositoryRulesChecking?
   public let report: Reporter
   /// Code that runs around the steps of a release.
-  public let hooks: ReleaseHooks
+  public let hooks: LifecycleHooks
 
   public init(
     root: URL, configuration: Configuration, runner: CommandRunner, host: ReleaseHost?, index: PackageIndex? = nil,
     releaseNotes: ReleaseNotesProvider? = nil, fetcher: Fetcher? = nil, attester: Attester? = nil,
-    containers: ContainerPublishing? = nil, rules: RepositoryRulesChecking? = nil, hooks: ReleaseHooks = ReleaseHooks(),
+    containers: ContainerPublishing? = nil, rules: RepositoryRulesChecking? = nil, hooks: LifecycleHooks = LifecycleHooks(),
     report: @escaping Reporter = { _ in }
   ) {
     self.fetcher = fetcher
@@ -78,7 +78,7 @@ public struct ReleaseWorkflow: Sendable {
       throw ReleaseError(CleanCheckout.message("The checkout has uncommitted changes", changes: changes))
     }
 
-    let main = try configuration.branch ?? git.defaultBranch(remote: configuration.remote)
+    let main = try configuration.defaultBranch ?? git.defaultBranch(remote: configuration.remote)
     let allowed = configuration.branches ?? [main]
     let branch = try git.currentBranch()
     guard allowed.contains(branch) else {
@@ -263,7 +263,7 @@ public struct ReleaseWorkflow: Sendable {
   /// taken from a saved state: what the release still lacks is read from the remote, the host and the files.
   private func unfinishedRelease(bump: Bump?, date: String) throws -> ReleasePlan? {
     guard try git.changes().isEmpty else { return nil }
-    let main = try configuration.branch ?? git.defaultBranch(remote: configuration.remote)
+    let main = try configuration.defaultBranch ?? git.defaultBranch(remote: configuration.remote)
     let branch = try git.currentBranch()
     let head = try git.head()
     guard (configuration.branches ?? [main]).contains(branch),
@@ -373,7 +373,7 @@ public struct ReleaseWorkflow: Sendable {
 
   /// The section that a release commit released, read from the changelog of its parent, or nil when it released none.
   private func releasedSection(commit: String) throws -> Changelog.Section? {
-    guard configuration.workflow == .standard, configuration.changelogFormat != .githubReleaseNotes,
+    guard configuration.workflow == .numeric, configuration.changelogFormat != .githubReleaseNotes,
       let parent = try git.parent(of: commit)
     else { return nil }
     let text = try git.run(["show", "\(parent):./\(configuration.changelog)"])
@@ -533,7 +533,7 @@ public struct ReleaseWorkflow: Sendable {
     }
   }
 
-  /// What a release has done so far, for the `success` and `failure` commands.
+  /// What a release has done so far, for the `success-command` and `failure-command` commands.
   private final class Progress {
     var plan: ReleasePlan?
     var releaseCommit: String?
@@ -541,7 +541,7 @@ public struct ReleaseWorkflow: Sendable {
     var verification = "verified"
   }
 
-  /// Plans the release and, unless this is a dry run, performs it, then runs the `success` or the `failure` command.
+  /// Plans the release and, unless this is a dry run, performs it, then runs `success-command` or `failure-command`.
   /// With a channel, it releases the next build of that prerelease channel instead.
   @discardableResult
   public func run(bump: Bump?, date: String, dryRun: Bool, channel: String? = nil) throws -> ReleasePlan {
@@ -559,7 +559,7 @@ public struct ReleaseWorkflow: Sendable {
           report("Warning: a failure hook failed: \((error as? ReleaseError)?.message ?? error.localizedDescription)")
         }
       }
-      if let command = configuration.failure {
+      if let command = configuration.failureCommand {
         do {
           let message = (error as? ReleaseError)?.message ?? error.localizedDescription
           try runCallback(command, status: "failure", progress: progress, error: message)
@@ -576,7 +576,7 @@ public struct ReleaseWorkflow: Sendable {
       let message = (error as? ReleaseError)?.message ?? error.localizedDescription
       throw ReleaseError("Released \(plan.version), but a success hook failed: \(message)")
     }
-    if let command = configuration.success {
+    if let command = configuration.successCommand {
       do {
         try runCallback(command, status: "success", progress: progress, error: nil)
       } catch {
@@ -593,7 +593,7 @@ public struct ReleaseWorkflow: Sendable {
     let environment = [
       "SPR_STATUS": status,
       "SPR_RELEASE_VERSION": progress.plan?.version.description ?? "",
-      "SPR_RELEASE_TAG": progress.plan?.tag ?? "",
+      "SPR_TAG": progress.plan?.tag ?? "",
       "SPR_RELEASE_COMMIT": progress.releaseCommit ?? "",
       "SPR_ERROR": error ?? "",
       "SPR_VERIFICATION": status == "success" ? progress.verification : "",
@@ -899,7 +899,7 @@ public struct ReleaseWorkflow: Sendable {
     return images.map(\.name)
   }
 
-  /// Runs the `validate` commands after the release edits, and checks that they left everything else, and the edits, as they were,
+  /// Runs the `validation` commands after the release edits, and checks that they left everything else, and the edits, as they were,
   /// since the release commit holds only the edits.
   private func runHooks(_ list: [ReleaseHook], _ step: ReleaseStep, plan: ReleasePlan, dryRun: Bool) throws {
     for hook in list {
@@ -945,12 +945,12 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   private func runValidate(changed: [String]) throws {
-    guard !configuration.validate.isEmpty else { return }
+    guard !configuration.validation.isEmpty else { return }
     let before = try git.changes()
     // A hook may have deleted one.
     let edits = changed.map { try? read($0) }
-    for command in configuration.validate {
-      guard let executable = command.first else { throw ReleaseError("A validate command in \(Configuration.fileName) is empty.") }
+    for command in configuration.validation {
+      guard let executable = command.first else { throw ReleaseError("A validation command in \(Configuration.fileName) is empty.") }
       report("Running \(command.joined(separator: " ")).")
       try runner.output(executable, Array(command.dropFirst()), in: root)
     }
@@ -960,7 +960,7 @@ public struct ReleaseWorkflow: Sendable {
       if !unexpected.contains(where: { $0.path == path || $0.path.hasSuffix("/" + path) }) { unexpected.insert(change, at: 0) }
     }
     guard unexpected.isEmpty else {
-      throw ReleaseError(CleanCheckout.message("The validate commands changed the checkout", changes: unexpected))
+      throw ReleaseError(CleanCheckout.message("The validation commands changed the checkout", changes: unexpected))
     }
   }
 
@@ -991,7 +991,7 @@ public struct ReleaseWorkflow: Sendable {
     if configuration.publishes(to: .swiftPackageIndex) {
       report("After the release, the package would be checked on the Swift Package Index and submitted if it is not listed.")
     }
-    if let command = configuration.success { report("After the release, \(command.joined(separator: " ")) would run.") }
+    if let command = configuration.successCommand { report("After the release, \(command.joined(separator: " ")) would run.") }
     report("Dry run: nothing was changed.")
     report(plan.notes)
   }
@@ -1004,7 +1004,7 @@ public struct ReleaseWorkflow: Sendable {
       try Downloads.run(configuration.download, root: root, fetcher: fetcher, runner: runner, report: report)
     }
     if let command = configuration.packageCommand {
-      try runAssetCommand(command, placeholders: identity, name: "packageCommand")
+      try runAssetCommand(command, placeholders: identity, name: "package-command")
     }
     let paths = try ReleaseAssets.select(patterns: configuration.assets, in: root)
     let name = try assetInventoryName()
@@ -1015,7 +1015,7 @@ public struct ReleaseWorkflow: Sendable {
       report("Retained the assets and \(retained.inventoryAsset.name) in \(directory.path).")
       if let command = configuration.artifactCheckCommand {
         try runAssetCommand(
-          command, placeholders: identity.merging(["artifact-directory": directory.path]) { _, new in new }, name: "artifactCheckCommand")
+          command, placeholders: identity.merging(["artifact-directory": directory.path]) { _, new in new }, name: "artifact-check-command")
       }
       try retained.verify()
       return retained
@@ -1040,11 +1040,13 @@ public struct ReleaseWorkflow: Sendable {
     return name
   }
 
-  /// Runs a project command with the release identity as placeholders and as `SPR_` variables, and checks it left the checkout clean.
+  /// Runs a project command with the release identity as placeholders and as `SPR_` variables, where `{artifact-directory}` is `SPR_ASSET_DIRECTORY`, and checks it left the checkout clean.
   private func runAssetCommand(_ command: [String], placeholders: [String: String], name: String) throws {
     let expanded = ReleaseAssets.expand(command, placeholders: placeholders)
-    let environment = Dictionary(
-      uniqueKeysWithValues: placeholders.map { ("SPR_" + $0.key.uppercased().replacingOccurrences(of: "-", with: "_"), $0.value) })
+    let variables = [
+      "artifact-directory": "SPR_ASSET_DIRECTORY", "release-version": "SPR_RELEASE_VERSION", "release-commit": "SPR_RELEASE_COMMIT",
+    ]
+    let environment = Dictionary(uniqueKeysWithValues: placeholders.compactMap { name, value in variables[name].map { ($0, value) } })
     report("Running \(expanded.joined(separator: " ")).")
     try runner.output(expanded[0], Array(expanded.dropFirst()), in: root, environment: environment)
     let changes = try git.changes()
@@ -1289,7 +1291,7 @@ public struct ReleaseWorkflow: Sendable {
   /// The unreleased section of the changelog, or nil when the notes do not come from a changelog file.
   private func nextSection() throws -> Changelog.Section? {
     // The semantic workflow writes its notes from the commits, and reads no changelog.
-    guard configuration.workflow == .standard else { return nil }
+    guard configuration.workflow == .numeric else { return nil }
     switch configuration.changelogFormat {
     case .automatic, .intridea, .keepAChangelog: return try readChangelog().nextSection()
     case .githubReleaseNotes: return nil
@@ -1337,7 +1339,7 @@ extension ReleaseWorkflow {
       throw ReleaseError(CleanCheckout.message("The checkout has uncommitted changes", changes: changes))
     }
 
-    let main = try configuration.branch ?? git.defaultBranch(remote: configuration.remote)
+    let main = try configuration.defaultBranch ?? git.defaultBranch(remote: configuration.remote)
     let allowed = configuration.branches ?? [main]
     let branch = try git.currentBranch()
     guard allowed.contains(branch) else {
@@ -1603,7 +1605,7 @@ extension ReleaseWorkflow {
       if destinations.contains(.swiftPackageIndex) {
         report("After the build, the package would be checked on the Swift Package Index and submitted if it is not listed.")
       }
-      if let command = configuration.success { report("After the build, \(command.joined(separator: " ")) would run.") }
+      if let command = configuration.successCommand { report("After the build, \(command.joined(separator: " ")) would run.") }
       report("Dry run: nothing was changed.")
       report(plan.notes)
       return plan

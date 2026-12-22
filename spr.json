@@ -1,5 +1,5 @@
 {
-  "versionReferences": [{ "file": "Sources/SwiftPackageRelease/ToolVersion.swift", "pattern": "toolVersion = \"([^\"]+)\"" }],
-  "validate": [["scripts/validate-package"]],
+  "version-references": [{ "file": "Sources/SwiftPackageRelease/ToolVersion.swift", "pattern": "toolVersion = \"([^\"]+)\"" }],
+  "validation": [["scripts/validate-package"]],
   "destinations": ["github", "swift-package-index"]
 }

@@ -18,7 +18,7 @@ public enum CLI {
     Options:
       --dry-run          Validate and build the release without publishing it, or check the index status or the images.
       --date YYYY/MM/DD  The release date, by default today in the configured timezone, or UTC.
-      --directory PATH   The package directory, the current directory by default.
+      --root PATH        The package directory, the current directory by default.
       --attestations KINDS
                          Attest the release assets before the tag, with build-provenance, the only kind.
       --attestation-directory PATH
@@ -40,7 +40,7 @@ public enum CLI {
     environment: [String: String] = ProcessInfo.processInfo.environment,
     fetcher: Fetcher? = nil,
     containers: ContainerPublishing? = nil,
-    hooks: ReleaseHooks = ReleaseHooks(),
+    hooks: LifecycleHooks = LifecycleHooks(),
     output: @escaping Reporter,
     errorOutput: @escaping Reporter
   ) -> Int32 {
@@ -65,7 +65,7 @@ public enum CLI {
         return 0
       case "--dry-run":
         dryRun = true
-      case "--date", "--directory", "--attestations", "--attestation-directory", "--attestation-signer":
+      case "--date", "--root", "--attestations", "--attestation-directory", "--attestation-signer":
         guard !arguments.isEmpty else {
           errorOutput("\(argument) needs a value.")
           return 64
@@ -87,7 +87,7 @@ public enum CLI {
           }
           attestations = kinds
         } else {
-          // A relative --attestation-directory is relative to the working directory, wherever --directory points.
+          // A relative --attestation-directory is relative to the working directory, wherever --root points.
           let base = argument == "--attestation-directory" ? workingDirectory : directory
           let url = (value.hasPrefix("/") ? URL(fileURLWithPath: value) : base.appendingPathComponent(value)).standardizedFileURL
           if argument == "--attestation-directory" { attestationDirectory = url } else { directory = url }
@@ -213,7 +213,7 @@ public enum CLI {
           guard let repository = PackageRepository(remoteURL: remote) else {
             throw ReleaseError("The github-release-notes changelog format needs a GitHub remote, and \(configuration.remote) is not one.")
           }
-          releaseNotes = GitHubGeneratedNotes(runner: runner, root: directory, repository: repository)
+          releaseNotes = GitHubReleaseNotes(runner: runner, root: directory, repository: repository)
         }
         let fetcher = configuration.download.isEmpty ? fetcher : try githubFetcher("Downloads")
         var attester: Attester?

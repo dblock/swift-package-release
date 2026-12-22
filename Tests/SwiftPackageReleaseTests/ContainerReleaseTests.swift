@@ -8,8 +8,8 @@ struct ContainerReleaseTests {
     """
     {
       "destinations": ["github", "container"],
-      "packageCommand": ["sh", "-c", "mkdir -p .build/dist && cp $(git rev-parse --git-common-dir)/../../image.tar .build/dist/image.tar"],
-      "artifactCheckCommand": ["true"],
+      "package-command": ["sh", "-c", "mkdir -p .build/dist && cp $(git rev-parse --git-common-dir)/../../image.tar .build/dist/image.tar"],
+      "artifact-check-command": ["true"],
       "assets": [".build/dist/*.tar"],
       "containers": [{ "registry": "ghcr.io", "repository": "me/tool", "images": ["*.tar"] }]\(extra)
     }
@@ -49,7 +49,7 @@ struct ContainerReleaseTests {
     let entry = #"{ "registry": "ghcr.io", "repository": "me/tool", "images": ["*.tar"] }"#
     func config(_ destinations: String = #"["github", "container"]"#, _ containers: String? = nil, assets: Bool = true) -> String {
       let list = containers ?? "[\(entry)]"
-      let attached = assets ? #", "assets": ["a.tar"], "packageCommand": ["true"], "artifactCheckCommand": ["true"]"# : ""
+      let attached = assets ? #", "assets": ["a.tar"], "package-command": ["true"], "artifact-check-command": ["true"]"# : ""
       return #"{ "destinations": \#(destinations), "containers": \#(list)\#(attached) }"#
     }
     let cases = [
@@ -61,8 +61,8 @@ struct ContainerReleaseTests {
       (config(#"["github", "container"]"#, "[\(entry.replacingOccurrences(of: "me/tool", with: "Me/Tool"))]"), "repository"),
       (config(#"["github", "container"]"#, "[\(entry.replacingOccurrences(of: "ghcr.io", with: "https://ghcr.io"))]"), "registry"),
       (config(#"["github", "container"]"#, #"[{ "registry": "ghcr.io", "repository": "me/tool" }]"#), "images"),
-      (config(#"["github", "container"]"#, "[\(entry.dropLast()), \"auth\": \"variables\" }]"), "usernameVariable"),
-      (config(#"["github", "container"]"#, "[\(entry.dropLast()), \"tokenVariable\": \"T\" }]"), "tokenVariable"),
+      (config(#"["github", "container"]"#, "[\(entry.dropLast()), \"auth\": \"variables\" }]"), "username-variable"),
+      (config(#"["github", "container"]"#, "[\(entry.dropLast()), \"token-variable\": \"T\" }]"), "token-variable"),
       (config(#"["github", "container"]"#, "[\(entry.dropLast()), \"auth\": \"password\" }]"), "unknown auth"),
       (config(#"["github", "container"]"#, "[\(entry.dropLast()), \"tags\": [] }]"), "tags"),
       (
@@ -212,7 +212,7 @@ struct ContainerReleaseTests {
   }
 
   @Test func acceptsGitHubsRegistryAndVariablesForOthers() throws {
-    let variables = #""auth": "variables", "usernameVariable": "U", "tokenVariable": "T""#
+    let variables = #""auth": "variables", "username-variable": "U", "token-variable": "T""#
     for entry in [#""registry": "GHCR.io""#, #""registry": "registry.example.com:5000", \#(variables)"#] {
       let repository = try repository(Self.json().replacingOccurrences(of: #""registry": "ghcr.io""#, with: entry))
       defer { repository.remove() }

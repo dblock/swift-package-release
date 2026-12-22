@@ -5,11 +5,11 @@ branding:
   icon: package
   color: orange
 inputs:
-  bump:
+  version:
     description: major, minor, patch, an exact version such as 1.3.0 or 1.3.0-rc.1, or a prerelease channel in spr.json such as next, which releases its next build. Empty uses the version in the changelog heading, or the commits with the semantic workflow.
     default: ''
-  directory:
-    description: Directory of the package, checked out with all its history.
+  root:
+    description: Directory that holds the package, checked out with all its history.
     default: .
   attestations:
     description: Kinds of attestation of the release assets and their inventory, made before the tag is pushed. build-provenance is the only kind. Separate kinds with commas or spaces. Needs assets in spr.json, and `id-token write` and `attestations write` permissions.
@@ -41,7 +41,7 @@ runs:
     - name: Check Inputs
       shell: bash
       env:
-        SPR_BUMP: ${{ inputs.bump }}
+        SPR_VERSION_INPUT: ${{ inputs.version }}
         SPR_DRY_RUN: ${{ inputs.dry-run }}
         SPR_CI_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         SPR_CI_EVENT: ${{ github.event.workflow_run.event }}
@@ -58,9 +58,9 @@ runs:
             echo "After CI, only the successful run of a push to $GITHUB_REPOSITORY is released." >&2
             exit 1
           fi
-          case "$SPR_BUMP" in
+          case "$SPR_VERSION_INPUT" in
             '' | major | minor | patch | [0-9]*)
-              echo "After CI, bump must name a prerelease channel in spr.json, such as next." >&2
+              echo "After CI, version must name a prerelease channel in spr.json, such as next." >&2
               exit 1
               ;;
           esac
@@ -72,36 +72,36 @@ runs:
     - name: Configure Git Identity
       shell: bash
       env:
-        SPR_DIRECTORY: ${{ inputs.directory }}
+        SPR_ROOT: ${{ inputs.root }}
         SPR_GIT_USER_NAME: ${{ inputs.git-user-name }}
         SPR_GIT_USER_EMAIL: ${{ inputs.git-user-email }}
       run: |
         # In a container, the workspace belongs to the runner's user and steps run as the image's, so Git refuses it otherwise.
-        if ! git -C "$SPR_DIRECTORY" rev-parse --git-dir > /dev/null 2>&1; then
+        if ! git -C "$SPR_ROOT" rev-parse --git-dir > /dev/null 2>&1; then
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
         fi
-        git -C "$SPR_DIRECTORY" config --local user.name "${SPR_GIT_USER_NAME:-github-actions[bot]}"
-        git -C "$SPR_DIRECTORY" config --local user.email "${SPR_GIT_USER_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
+        git -C "$SPR_ROOT" config --local user.name "${SPR_GIT_USER_NAME:-github-actions[bot]}"
+        git -C "$SPR_ROOT" config --local user.email "${SPR_GIT_USER_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
     - name: Publish Container Images
       if: inputs.publish-containers != ''
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
         SPR_VERSION: ${{ inputs.publish-containers }}
-        SPR_DIRECTORY: ${{ inputs.directory }}
+        SPR_ROOT: ${{ inputs.root }}
         SPR_DRY_RUN: ${{ inputs.dry-run == 'true' && '--dry-run' || '' }}
         SPR_CONTAINER_USERNAME: ${{ inputs.container-username }}
         SPR_CONTAINER_TOKEN: ${{ inputs.container-token }}
       run: |
         env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
-          "$RUNNER_TEMP/spr-build/release/spr" containers "$SPR_VERSION" --directory "$SPR_DIRECTORY" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"}
+          "$RUNNER_TEMP/spr-build/release/spr" containers "$SPR_VERSION" --root "$SPR_ROOT" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"}
     - name: Release
       if: inputs.publish-containers == '' && (inputs.attestations == '' || inputs.dry-run == 'true')
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
-        SPR_BUMP: ${{ inputs.bump }}
-        SPR_DIRECTORY: ${{ inputs.directory }}
+        SPR_VERSION_INPUT: ${{ inputs.version }}
+        SPR_ROOT: ${{ inputs.root }}
         SPR_DRY_RUN: ${{ inputs.dry-run == 'true' && '--dry-run' || '' }}
         SPR_ATTESTATIONS: ${{ inputs.attestations }}
         SPR_CONTAINER_USERNAME: ${{ inputs.container-username }}
@@ -114,7 +114,7 @@ runs:
         fi
         # spr and the project's commands never need an OIDC token, even when the job grants `id-token: write`.
         env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
-          "$RUNNER_TEMP/spr-build/release/spr" release ${SPR_BUMP:+"$SPR_BUMP"} --directory "$SPR_DIRECTORY" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"} ${attestations[@]+"${attestations[@]}"}
+          "$RUNNER_TEMP/spr-build/release/spr" release ${SPR_VERSION_INPUT:+"$SPR_VERSION_INPUT"} --root "$SPR_ROOT" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"} ${attestations[@]+"${attestations[@]}"}
     # GitHub creates attestations only from a step, so spr runs in the background, and waits after checking the assets and before
     # the tag for the next steps to attest them.
     - name: Release Until Attestation
@@ -123,8 +123,8 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
-        SPR_BUMP: ${{ inputs.bump }}
-        SPR_DIRECTORY: ${{ inputs.directory }}
+        SPR_VERSION_INPUT: ${{ inputs.version }}
+        SPR_ROOT: ${{ inputs.root }}
         SPR_ATTESTATIONS: ${{ inputs.attestations }}
         SPR_CONTAINER_USERNAME: ${{ inputs.container-username }}
         SPR_CONTAINER_TOKEN: ${{ inputs.container-token }}
@@ -137,7 +137,7 @@ runs:
         (
           status=0
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
-            "$spr" release ${SPR_BUMP:+"$SPR_BUMP"} --directory "$SPR_DIRECTORY" --attestations "$SPR_ATTESTATIONS" \
+            "$spr" release ${SPR_VERSION_INPUT:+"$SPR_VERSION_INPUT"} --root "$SPR_ROOT" --attestations "$SPR_ATTESTATIONS" \
             --attestation-directory "$handoff" || status=$?
           echo "$status" > "$handoff/status"
         ) < /dev/null >> "$handoff/log" 2>&1 &

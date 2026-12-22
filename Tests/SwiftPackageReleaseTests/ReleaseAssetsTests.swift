@@ -67,7 +67,7 @@ import Testing
     try write("a", to: "out/App.xcframework/Info.plist", in: root)
     #expect(
       throws: ReleaseError(
-        "The assets pattern \"out/App.xcframework\" matches only directories. Archive them in the packageCommand and attach the archives.")
+        "The assets pattern \"out/App.xcframework\" matches only directories. Archive them in the package-command and attach the archives.")
     ) {
       try ReleaseAssets.select(patterns: ["out/App.xcframework"], in: root)
     }
@@ -197,8 +197,8 @@ import Testing
 
   static let configuration = """
     {
-      "packageCommand": ["sh", "-c", "mkdir -p .build/out && printf 'zip %s' \\"$SPR_RELEASE_VERSION\\" > .build/out/App-{release-version}.zip && test {release-commit} = \\"$SPR_RELEASE_COMMIT\\""],
-      "artifactCheckCommand": ["sh", "-c", "printf '%s %s %s %s\\n' \\"$1\\" \\"$SPR_RELEASE_VERSION\\" \\"$SPR_RELEASE_COMMIT\\" \\"$SPR_ARTIFACT_DIRECTORY\\" > $(git rev-parse --git-common-dir)/../../check.txt; ls \\"$1\\" >> $(git rev-parse --git-common-dir)/../../check.txt", "sh", "{artifact-directory}"],
+      "package-command": ["sh", "-c", "mkdir -p .build/out && printf 'zip %s' \\"$SPR_RELEASE_VERSION\\" > .build/out/App-{release-version}.zip && test {release-commit} = \\"$SPR_RELEASE_COMMIT\\""],
+      "artifact-check-command": ["sh", "-c", "printf '%s %s %s %s\\n' \\"$1\\" \\"$SPR_RELEASE_VERSION\\" \\"$SPR_RELEASE_COMMIT\\" \\"$SPR_ASSET_DIRECTORY\\" > $(git rev-parse --git-common-dir)/../../check.txt; ls \\"$1\\" >> $(git rev-parse --git-common-dir)/../../check.txt", "sh", "{artifact-directory}"],
       "assets": [".build/out/*.zip"]
     }
     """
@@ -268,37 +268,37 @@ import Testing
 
   @Test func undoesTheReleaseCommitWhenThePackageCommandFails() throws {
     try expectUndone(
-      #"{ "packageCommand": ["false"], "artifactCheckCommand": ["true"], "assets": ["out/*"] }"#, "false failed with status 1.")
+      #"{ "package-command": ["false"], "artifact-check-command": ["true"], "assets": ["out/*"] }"#, "false failed with status 1.")
   }
 
   @Test func undoesTheReleaseCommitWhenNothingMatches() throws {
     try expectUndone(
-      #"{ "packageCommand": ["true"], "artifactCheckCommand": ["true"], "assets": ["out/*"] }"#,
+      #"{ "package-command": ["true"], "artifact-check-command": ["true"], "assets": ["out/*"] }"#,
       "The assets pattern \"out/*\" matches no file.")
   }
 
   @Test func undoesTheReleaseCommitWhenThePackageCommandChangesTheCheckout() throws {
     try expectUndone(
-      #"{ "packageCommand": ["sh", "-c", "echo x > built.zip"], "artifactCheckCommand": ["true"], "assets": ["*.zip"] }"#,
-      "The packageCommand in spr.json changed the checkout (1 path):\n  ?? built.zip\nWrite its output to an ignored directory, such as .build."
+      #"{ "package-command": ["sh", "-c", "echo x > built.zip"], "artifact-check-command": ["true"], "assets": ["*.zip"] }"#,
+      "The package-command in spr.json changed the checkout (1 path):\n  ?? built.zip\nWrite its output to an ignored directory, such as .build."
     )
   }
 
   @Test func undoesTheReleaseCommitWhenTheCheckFails() throws {
     try expectUndone(
-      #"{ "packageCommand": ["sh", "-c", "mkdir -p .build && echo x > .build/a.zip"], "artifactCheckCommand": ["false"], "assets": [".build/*.zip"] }"#,
+      #"{ "package-command": ["sh", "-c", "mkdir -p .build && echo x > .build/a.zip"], "artifact-check-command": ["false"], "assets": [".build/*.zip"] }"#,
       "false failed with status 1.")
   }
 
   @Test func detectsACheckThatChangesTheRetainedFiles() throws {
     try expectUndone(
-      #"{ "packageCommand": ["sh", "-c", "mkdir -p .build && echo x > .build/a.zip"], "artifactCheckCommand": ["sh", "-c", "echo y > \"$SPR_ARTIFACT_DIRECTORY/a.zip\""], "assets": [".build/*.zip"] }"#,
+      #"{ "package-command": ["sh", "-c", "mkdir -p .build && echo x > .build/a.zip"], "artifact-check-command": ["sh", "-c", "echo y > \"$SPR_ASSET_DIRECTORY/a.zip\""], "assets": [".build/*.zip"] }"#,
       "The retained asset a.zip changed after it was retained.")
   }
 
   @Test func saysHowToResetWhenTheReleaseCommitCannotBeUndone() throws {
     let repository = try repository(
-      configuration: #"{ "packageCommand": ["false"], "artifactCheckCommand": ["true"], "assets": ["out/*"] }"#)
+      configuration: #"{ "package-command": ["false"], "artifact-check-command": ["true"], "assets": ["out/*"] }"#)
     defer { repository.remove() }
     let head = try repository.git.head()
     let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "reset"]) })
@@ -313,7 +313,7 @@ import Testing
     let repository = try TestRepository(
       files: [".gitignore": ".build/\n"],
       configuration:
-        #"{ "changelogFormat": "github-release-notes", "packageCommand": ["false"], "artifactCheckCommand": ["true"], "assets": ["out/*"] }"#
+        #"{ "changelog-format": "github-release-notes", "package-command": ["false"], "artifact-check-command": ["true"], "assets": ["out/*"] }"#
     )
     defer { repository.remove() }
     let workflow = ReleaseWorkflow(

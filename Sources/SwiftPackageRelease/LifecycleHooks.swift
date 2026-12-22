@@ -4,7 +4,7 @@ import Foundation
 public enum ReleaseStep: String, CaseIterable, Sendable {
   /// Dates the changelog and sets the version references. Files that these hooks change go into the release commit.
   case prepare
-  /// Runs the `validate` commands.
+  /// Runs the `validation` commands.
   case validate
   /// Commits the release.
   case commit
@@ -40,7 +40,7 @@ public typealias ReleaseHook = @Sendable (ReleaseHookContext) throws -> Void
 /// Code that runs around the steps of a release. Adding a hook returns new hooks, so keep the returned value. The hooks of a step run
 /// in the order they were added, and only when the release performs the step. A hook that throws stops the release as a failure of
 /// the step would.
-public struct ReleaseHooks: Sendable {
+public struct LifecycleHooks: Sendable {
   private enum Timing: Hashable { case before, after }
   private struct Point: Hashable {
     let step: ReleaseStep
@@ -53,30 +53,30 @@ public struct ReleaseHooks: Sendable {
 
   public init() {}
 
-  public func before(_ step: ReleaseStep, _ hook: @escaping ReleaseHook) -> ReleaseHooks {
+  public func before(_ step: ReleaseStep, _ hook: @escaping ReleaseHook) -> LifecycleHooks {
     adding(hook, to: Point(step: step, timing: .before))
   }
 
-  public func after(_ step: ReleaseStep, _ hook: @escaping ReleaseHook) -> ReleaseHooks {
+  public func after(_ step: ReleaseStep, _ hook: @escaping ReleaseHook) -> LifecycleHooks {
     adding(hook, to: Point(step: step, timing: .after))
   }
 
-  /// Adds a hook that runs once after a release succeeds, before the `success` command. A dry run runs none.
-  public func onSuccess(_ hook: @escaping @Sendable (ReleasePlan) throws -> Void) -> ReleaseHooks {
+  /// Adds a hook that runs once after a release succeeds, before `success-command`. A dry run runs none.
+  public func onSuccess(_ hook: @escaping @Sendable (ReleasePlan) throws -> Void) -> LifecycleHooks {
     var copy = self
     copy.successHooks.append(hook)
     return copy
   }
 
-  /// Adds a hook that runs once after a release fails, before the `failure` command, with the plan when one was made. What it throws
+  /// Adds a hook that runs once after a release fails, before `failure-command`, with the plan when one was made. What it throws
   /// is only reported.
-  public func onFailure(_ hook: @escaping @Sendable (Error, ReleasePlan?) throws -> Void) -> ReleaseHooks {
+  public func onFailure(_ hook: @escaping @Sendable (Error, ReleasePlan?) throws -> Void) -> LifecycleHooks {
     var copy = self
     copy.failureHooks.append(hook)
     return copy
   }
 
-  private func adding(_ hook: @escaping ReleaseHook, to point: Point) -> ReleaseHooks {
+  private func adding(_ hook: @escaping ReleaseHook, to point: Point) -> LifecycleHooks {
     var copy = self
     copy.hooks[point, default: []].append(hook)
     return copy

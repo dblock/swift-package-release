@@ -54,7 +54,7 @@ public struct Configuration: Equatable, Sendable {
   /// How the version and the notes of a release are chosen.
   public enum Workflow: String, CaseIterable, Sendable {
     /// The version comes from the changelog heading or the argument, and the notes from the changelog format.
-    case standard
+    case numeric
     /// The version and the notes come from the Conventional Commits since the last release, unless an argument gives the version.
     case semantic
   }
@@ -82,7 +82,7 @@ public struct Configuration: Equatable, Sendable {
   /// Where the notes of a release come from.
   public var changelogFormat = ChangelogFormat.automatic
   /// How the version and the notes of a release are chosen.
-  public var workflow = Workflow.standard
+  public var workflow = Workflow.numeric
   /// What follows a release, the next patch version by default.
   public var nextVersion = NextVersion.patch
   /// The floating tags moved to each release. None by default.
@@ -92,7 +92,7 @@ public struct Configuration: Equatable, Sendable {
   /// The remote that receives the release.
   public var remote = "origin"
   /// The main release branch. Defaults to the remote's default branch.
-  public var branch: String?
+  public var defaultBranch: String?
   /// The exact names of the branches a release may be made from. Defaults to only the main release branch.
   public var branches: [String]?
   /// Files whose version follows the package: updated to the release in the release commit and to the next version afterwards.
@@ -100,7 +100,7 @@ public struct Configuration: Equatable, Sendable {
   /// Files that pin the released version, such as installation snippets, updated in the release commit only.
   public var releaseReferences: [Reference] = []
   /// Commands run in the root after the release edits and before anything is committed, such as `["swift", "test"]`.
-  public var validate: [[String]] = []
+  public var validation: [[String]] = []
   /// Where a release is announced after the tag is pushed. A release is always a tag, so an empty list only tags.
   public var destinations: [Destination] = [.github]
   /// Globs, relative to the root, of the files the package command builds, which are attached to the GitHub Release.
@@ -112,9 +112,9 @@ public struct Configuration: Equatable, Sendable {
   /// Files built elsewhere, downloaded after the release commit and before the package command, for the assets.
   public var download: [any Download] = []
   /// The command run in the root after a release succeeds, such as a notification.
-  public var success: [String]?
+  public var successCommand: [String]?
   /// The command run in the root after a release fails, with the error in `SPR_ERROR`. Its own failure is only reported.
-  public var failure: [String]?
+  public var failureCommand: [String]?
   /// The prerelease channels by name, such as `next`. `spr release next` releases the next build of a channel. None by default.
   public var channels: [String: Channel] = [:]
 
@@ -145,11 +145,12 @@ public struct Configuration: Equatable, Sendable {
   // Written out because downloads are of several types. Compare every stored property.
   public static func == (lhs: Configuration, rhs: Configuration) -> Bool {
     lhs.changelog == rhs.changelog && lhs.changelogFormat == rhs.changelogFormat && lhs.tagPrefix == rhs.tagPrefix
-      && lhs.remote == rhs.remote && lhs.branch == rhs.branch && lhs.branches == rhs.branches
+      && lhs.remote == rhs.remote && lhs.defaultBranch == rhs.defaultBranch && lhs.branches == rhs.branches
       && lhs.versionReferences == rhs.versionReferences && lhs.releaseReferences == rhs.releaseReferences
-      && lhs.validate == rhs.validate && lhs.destinations == rhs.destinations && lhs.assets == rhs.assets
+      && lhs.validation == rhs.validation && lhs.destinations == rhs.destinations && lhs.assets == rhs.assets
       && lhs.packageCommand == rhs.packageCommand && lhs.artifactCheckCommand == rhs.artifactCheckCommand
-      && lhs.download.elementsEqual(rhs.download) { $0.isEqual(to: $1) } && lhs.success == rhs.success && lhs.failure == rhs.failure
+      && lhs.download.elementsEqual(rhs.download) { $0.isEqual(to: $1) } && lhs.successCommand == rhs.successCommand
+      && lhs.failureCommand == rhs.failureCommand
       && lhs.workflow == rhs.workflow && lhs.channels == rhs.channels && lhs.containers == rhs.containers
       && lhs.verificationAttempts == rhs.verificationAttempts && lhs.verificationDelaySeconds == rhs.verificationDelaySeconds
       && lhs.timezone == rhs.timezone
@@ -189,10 +190,11 @@ extension Configuration: Decodable {
   }
 
   private static let knownKeys: Set<String> = [
-    "changelog", "changelogFormat", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate",
-    "destinations", "assets", "packageCommand", "artifactCheckCommand", "download", "success", "failure", "workflow",
-    "channels", "containers", "verificationAttempts", "verificationDelaySeconds", "timezone",
-    "nextVersion", "floatingTags",
+    "changelog", "changelog-format", "tag-prefix", "remote", "default-branch", "branches", "version-references", "release-references",
+    "validation",
+    "destinations", "assets", "package-command", "artifact-check-command", "download", "success-command", "failure-command", "workflow",
+    "channels", "containers", "verification-attempts", "verification-delay-seconds", "timezone",
+    "next-version", "floating-tags",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -204,17 +206,17 @@ extension Configuration: Decodable {
     }
     func key(_ name: String) -> AnyKey { AnyKey(stringValue: name)! }
     changelog = try container.decodeIfPresent(String.self, forKey: key("changelog")) ?? changelog
-    if let name = try container.decodeIfPresent(String.self, forKey: key("nextVersion")) {
+    if let name = try container.decodeIfPresent(String.self, forKey: key("next-version")) {
       guard let value = NextVersion(rawValue: name) else {
         let known = NextVersion.allCases.map(\.rawValue).joined(separator: ", ")
-        throw ReleaseError("Invalid \(Configuration.fileName): unknown nextVersion \"\(name)\". Use \(known).")
+        throw ReleaseError("Invalid \(Configuration.fileName): unknown next-version \"\(name)\". Use \(known).")
       }
       nextVersion = value
     }
-    if let names = try container.decodeIfPresent([String].self, forKey: key("floatingTags")) {
+    if let names = try container.decodeIfPresent([String].self, forKey: key("floating-tags")) {
       floatingTags = names.compactMap(FloatingTag.init)
       guard !names.isEmpty, floatingTags.count == names.count, Set(names).count == names.count else {
-        throw ReleaseError("Invalid \(Configuration.fileName): floatingTags must list \"major\", \"minor\", or both, once each.")
+        throw ReleaseError("Invalid \(Configuration.fileName): floating-tags must list \"major\", \"minor\", or both, once each.")
       }
     }
     if let name = try container.decodeIfPresent(String.self, forKey: key("timezone")) {
@@ -223,10 +225,10 @@ extension Configuration: Decodable {
       }
       timezone = name
     }
-    if let name = try container.decodeIfPresent(String.self, forKey: key("changelogFormat")) {
+    if let name = try container.decodeIfPresent(String.self, forKey: key("changelog-format")) {
       guard let format = ChangelogFormat(rawValue: name) else {
         let known = ChangelogFormat.allCases.map(\.rawValue).joined(separator: ", ")
-        throw ReleaseError("Invalid \(Configuration.fileName): unknown changelogFormat \"\(name)\". Use \(known).")
+        throw ReleaseError("Invalid \(Configuration.fileName): unknown changelog-format \"\(name)\". Use \(known).")
       }
       changelogFormat = format
     }
@@ -238,21 +240,21 @@ extension Configuration: Decodable {
       self.workflow = workflow
       if workflow == .semantic {
         // The notes come from the commits, and a maintenance branch could choose a version that belongs to a newer line.
-        for name in ["changelog", "changelogFormat", "branches"] where container.contains(key(name)) {
+        for name in ["changelog", "changelog-format", "branches"] where container.contains(key(name)) {
           throw ReleaseError("Invalid \(Configuration.fileName): the semantic workflow does not take \"\(name)\".")
         }
       }
     }
-    tagPrefix = try container.decodeIfPresent(String.self, forKey: key("tagPrefix")) ?? tagPrefix
+    tagPrefix = try container.decodeIfPresent(String.self, forKey: key("tag-prefix")) ?? tagPrefix
     remote = try container.decodeIfPresent(String.self, forKey: key("remote")) ?? remote
-    branch = try container.decodeIfPresent(String.self, forKey: key("branch"))
+    defaultBranch = try container.decodeIfPresent(String.self, forKey: key("default-branch"))
     branches = try container.decodeIfPresent([String].self, forKey: key("branches"))
     if let branches, branches.isEmpty {
       throw ReleaseError("Invalid \(Configuration.fileName): branches lists no branch.")
     }
-    versionReferences = try container.decodeIfPresent([Reference].self, forKey: key("versionReferences")) ?? []
-    releaseReferences = try container.decodeIfPresent([Reference].self, forKey: key("releaseReferences")) ?? []
-    validate = try container.decodeIfPresent([[String]].self, forKey: key("validate")) ?? []
+    versionReferences = try container.decodeIfPresent([Reference].self, forKey: key("version-references")) ?? []
+    releaseReferences = try container.decodeIfPresent([Reference].self, forKey: key("release-references")) ?? []
+    validation = try container.decodeIfPresent([[String]].self, forKey: key("validation")) ?? []
     if let names = try container.decodeIfPresent([String].self, forKey: key("destinations")) {
       var destinations: [Destination] = []
       for name in names {
@@ -267,21 +269,21 @@ extension Configuration: Decodable {
       }
       self.destinations = destinations
     }
-    verificationAttempts = try Self.integer("verificationAttempts", 1...60, container, key) ?? verificationAttempts
-    verificationDelaySeconds = try Self.integer("verificationDelaySeconds", 0...60, container, key) ?? verificationDelaySeconds
+    verificationAttempts = try Self.integer("verification-attempts", 1...60, container, key) ?? verificationAttempts
+    verificationDelaySeconds = try Self.integer("verification-delay-seconds", 0...60, container, key) ?? verificationDelaySeconds
     try decodeAssets(container, key)
-    success = try Self.command("success", container, key)
-    failure = try Self.command("failure", container, key)
+    successCommand = try Self.command("success-command", container, key)
+    failureCommand = try Self.command("failure-command", container, key)
     try decodeChannels(container, key)
     try decodeContainers(container, key)
     if changelogFormat == .githubReleaseNotes {
       // The format never reads a changelog file, so a path for one would be silently ignored.
       if container.contains(key("changelog")) {
         throw ReleaseError(
-          "Invalid \(Configuration.fileName): the github-release-notes changelogFormat reads no changelog, so remove \"changelog\".")
+          "Invalid \(Configuration.fileName): the github-release-notes changelog-format reads no changelog, so remove \"changelog\".")
       }
       guard publishes(to: .github) else {
-        throw ReleaseError("Invalid \(Configuration.fileName): the github-release-notes changelogFormat needs the github destination.")
+        throw ReleaseError("Invalid \(Configuration.fileName): the github-release-notes changelog-format needs the github destination.")
       }
     }
   }
@@ -334,7 +336,7 @@ extension Configuration: Decodable {
   }
 
   private static let containerKeys: Set<String> = [
-    "registry", "repository", "images", "auth", "usernameVariable", "tokenVariable",
+    "registry", "repository", "images", "auth", "username-variable", "token-variable",
   ]
 
   private mutating func decodeContainers(_ container: KeyedDecodingContainer<AnyKey>, _ key: (String) -> AnyKey) throws {
@@ -371,8 +373,8 @@ extension Configuration: Decodable {
         }
       }
       if let name = try text("auth") {
-        guard let auth = ContainerTarget.Auth(rawValue: name) else {
-          let known = ContainerTarget.Auth.allCases.map(\.rawValue).joined(separator: ", ")
+        guard let auth = ContainerAuth(rawValue: name) else {
+          let known = ContainerAuth.allCases.map(\.rawValue).joined(separator: ", ")
           throw invalid("unknown auth \"\(name)\" in containers. Use \(known).")
         }
         target.auth = auth
@@ -381,15 +383,15 @@ extension Configuration: Decodable {
         throw invalid(
           "the github-token auth logs in only to ghcr.io, so use \"auth\": \"variables\" for the registry \(registry) in containers.")
       }
-      target.usernameVariable = try text("usernameVariable")
-      target.tokenVariable = try text("tokenVariable")
+      target.usernameVariable = try text("username-variable")
+      target.tokenVariable = try text("token-variable")
       let variables = [target.usernameVariable, target.tokenVariable]
       if target.auth == .variables {
         guard variables.allSatisfy({ !($0 ?? "").isEmpty }) else {
-          throw invalid("\(target.name) needs usernameVariable and tokenVariable with \"auth\": \"variables\".")
+          throw invalid("\(target.name) needs username-variable and token-variable with \"auth\": \"variables\".")
         }
       } else if variables.contains(where: { $0 != nil }) {
-        throw invalid("\(target.name) takes usernameVariable and tokenVariable only with \"auth\": \"variables\".")
+        throw invalid("\(target.name) takes username-variable and token-variable only with \"auth\": \"variables\".")
       }
       guard seen.insert("\(registry.lowercased())/\(repository)").inserted else {
         throw invalid("containers lists \(target.name) twice.")
@@ -443,8 +445,8 @@ extension Configuration: Decodable {
   }
 
   private mutating func decodeAssets(_ container: KeyedDecodingContainer<AnyKey>, _ key: (String) -> AnyKey) throws {
-    packageCommand = try Self.command("packageCommand", container, key)
-    artifactCheckCommand = try Self.command("artifactCheckCommand", container, key)
+    packageCommand = try Self.command("package-command", container, key)
+    artifactCheckCommand = try Self.command("artifact-check-command", container, key)
     download = try container.decodeIfPresent([AnyDownload].self, forKey: key("download"))?.map(\.download) ?? []
     if let assets = try container.decodeIfPresent([String].self, forKey: key("assets")) {
       guard !assets.isEmpty else { throw ReleaseError("Invalid \(Configuration.fileName): assets lists no file.") }
@@ -453,16 +455,16 @@ extension Configuration: Decodable {
     }
     guard !assets.isEmpty else {
       // Without assets, the commands would run for nothing, and Swift has no package that downloads could go into.
-      for name in ["packageCommand", "artifactCheckCommand", "download"] where container.contains(key(name)) {
+      for name in ["package-command", "artifact-check-command", "download"] where container.contains(key(name)) {
         throw ReleaseError("Invalid \(Configuration.fileName): \(name) needs assets.")
       }
       return
     }
     guard packageCommand != nil || !download.isEmpty else {
-      throw ReleaseError("Invalid \(Configuration.fileName): assets need a packageCommand or a download.")
+      throw ReleaseError("Invalid \(Configuration.fileName): assets need a package-command or a download.")
     }
     guard artifactCheckCommand != nil else {
-      throw ReleaseError("Invalid \(Configuration.fileName): assets need an artifactCheckCommand.")
+      throw ReleaseError("Invalid \(Configuration.fileName): assets need an artifact-check-command.")
     }
     guard publishes(to: .github) else {
       throw ReleaseError(

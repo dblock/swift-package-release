@@ -24,7 +24,7 @@ public protocol ReleaseNotesProvider: Sendable {
 }
 
 /// GitHub's generated release notes, which list the merged pull requests and new contributors, read with the GitHub CLI.
-public struct GitHubGeneratedNotes: ReleaseNotesProvider {
+public struct GitHubReleaseNotes: ReleaseNotesProvider {
   public let runner: CommandRunner
   public let root: URL
   public let repository: PackageRepository

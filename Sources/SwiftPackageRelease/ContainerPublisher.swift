@@ -1,29 +1,29 @@
 import Foundation
 
+/// Where the login of a `containers` entry comes from.
+public enum ContainerAuth: String, CaseIterable, Sendable {
+  /// `GITHUB_ACTOR` with `GH_TOKEN` or `GITHUB_TOKEN`, for `ghcr.io` only.
+  case githubToken = "github-token"
+  /// The environment variables that `username-variable` and `token-variable` name.
+  case variables
+}
+
 /// An entry of `containers` in `spr.json`: a registry repository and the release assets that are its images.
 public struct ContainerTarget: Equatable, Sendable {
-  /// Where the login comes from.
-  public enum Auth: String, CaseIterable, Sendable {
-    /// `GITHUB_ACTOR` with `GH_TOKEN` or `GITHUB_TOKEN`, for `ghcr.io` only.
-    case githubToken = "github-token"
-    /// The environment variables that `usernameVariable` and `tokenVariable` name.
-    case variables
-  }
-
   /// The host of the registry, such as `ghcr.io`.
   public var registry: String
   /// The repository in the registry, such as `owner/name`.
   public var repository: String
   /// Globs over asset names. Each file they match is one platform's image.
   public var images: [String]
-  public var auth: Auth
+  public var auth: ContainerAuth
   public var usernameVariable: String?
   public var tokenVariable: String?
 
   public var name: String { "\(registry)/\(repository)" }
 
   public init(
-    registry: String, repository: String, images: [String], auth: Auth = .githubToken, usernameVariable: String? = nil,
+    registry: String, repository: String, images: [String], auth: ContainerAuth = .githubToken, usernameVariable: String? = nil,
     tokenVariable: String? = nil
   ) {
     self.registry = registry

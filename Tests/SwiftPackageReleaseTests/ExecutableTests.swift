@@ -55,7 +55,7 @@ import Testing
     let dryRun = try run(["release", "--dry-run"], in: repository.work)
     #expect(dryRun.status == 0)
     #expect(dryRun.output.contains("Releasing 1.3.0 as tag 1.3.0"))
-    let failure = try run(["release", "major", "--dry-run", "--directory", repository.directory.path], in: repository.work)
+    let failure = try run(["release", "major", "--dry-run", "--root", repository.directory.path], in: repository.work)
     #expect(failure.status == 1)
   }
 
@@ -73,8 +73,8 @@ import Testing
       files: ["X.podspec": "s.version = \"1.2.0\"\n"],
       configuration: """
         {
-          "changelogFormat": "github-release-notes",
-          "versionReferences": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }]
+          "changelog-format": "github-release-notes",
+          "version-references": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }]
         }
         """)
     defer { repository.remove() }
@@ -132,8 +132,8 @@ import Testing
       files: [".gitignore": ".build/\n"],
       configuration: """
         {
-          "packageCommand": ["sh", "-c", "mkdir -p .build/dist && echo built > .build/dist/tool-$SPR_RELEASE_VERSION.tar.gz"],
-          "artifactCheckCommand": ["test", "-f", "{artifact-directory}/tool-{release-version}.tar.gz"],
+          "package-command": ["sh", "-c", "mkdir -p .build/dist && echo built > .build/dist/tool-$SPR_RELEASE_VERSION.tar.gz"],
+          "artifact-check-command": ["test", "-f", "{artifact-directory}/tool-{release-version}.tar.gz"],
           "assets": [".build/dist/*.tar.gz"]
         }
         """)

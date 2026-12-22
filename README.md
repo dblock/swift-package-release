@@ -83,10 +83,11 @@ To run Swift code around the release steps, make an executable that hands [lifec
 - [Lifecycle Hooks](docs/hooks.md): running code around the release steps.
 - [Testing Your Release Setup](docs/testing.md): releasing a throwaway project from your tests.
 - [Updating Markdown Sections](docs/markdown.md): editing one section of a Markdown file from Swift.
+- [Upgrading](UPGRADING.md): changes needed to move to a new release.
 
 ## Contributing
 
-See [Contributing](CONTRIBUTING.md), [Design](DESIGN.md), [Releasing](RELEASING.md), [Security](SECURITY.md), [Agent Instructions](AGENTS.md), and the [Changelog](CHANGELOG.md).
+See [Contributing](CONTRIBUTING.md), [Design](DESIGN.md), [Releasing](RELEASING.md), [Upgrading](UPGRADING.md), [Security](SECURITY.md), [Agent Instructions](AGENTS.md), and the [Changelog](CHANGELOG.md).
 
 ## License
 

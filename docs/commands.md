@@ -10,13 +10,13 @@ spr release next            # the next build of a prerelease channel
 spr release --dry-run       # rehearse, and publish nothing
 ```
 
-`spr release [major|minor|patch|X.Y.Z|CHANNEL] [--dry-run] [--date YYYY/MM/DD] [--directory PATH] [--attestations build-provenance --attestation-directory PATH [--attestation-signer OWNER/NAME]]`
+`spr release [major|minor|patch|X.Y.Z|CHANNEL] [--dry-run] [--date YYYY/MM/DD] [--root PATH] [--attestations build-provenance --attestation-directory PATH [--attestation-signer OWNER/NAME]]`
 
 | Option | Meaning |
 | ------ | ------- |
 | `--dry-run` | [Rehearse](#dry-run) the release. |
 | `--date` | The date in the changelog. Default: today in the [`timezone`](configuration.md#other-options), UTC. |
-| `--directory` | The package directory. Default: the current one. |
+| `--root` | The package directory. Default: the current one. |
 | `--attestations` | [Attest the release assets](#attestations). |
 
 The exit status is 0 on success, 1 when a check or a step failed, and 64 for a usage error. Errors go to standard error.
@@ -26,7 +26,7 @@ The exit status is 0 on success, 1 when a check or a step failed, and 64 for a u
 - Without an argument, the version is the one in the changelog heading, such as `## 1.3.0 (Next)`. An argument overrides it.
 - Give an argument with a plain `## Next` or `## [Unreleased]` heading, and with [GitHub Release Notes](changelog.md#github-release-notes).
 - With the [semantic workflow](configuration.md#semantic-workflow), the commits choose the version unless you give one.
-- The latest release is the highest `MAJOR.MINOR.PATCH` or `MAJOR.MINOR.PATCH-PRERELEASE` tag, after the `tagPrefix`, in [SemVer](https://semver.org) order. Other tags, including ones with build metadata, are ignored. On a [maintenance branch](configuration.md#maintenance-branches), only tags in the history of that branch count.
+- The latest release is the highest `MAJOR.MINOR.PATCH` or `MAJOR.MINOR.PATCH-PRERELEASE` tag, after the `tag-prefix`, in [SemVer](https://semver.org) order. Other tags, including ones with build metadata, are ignored. On a [maintenance branch](configuration.md#maintenance-branches), only tags in the history of that branch count.
 - The first release needs an exact version, except with the semantic workflow, which releases `1.0.0`.
 
 ### Checks
@@ -35,7 +35,7 @@ The exit status is 0 on success, 1 when a check or a step failed, and 64 for a u
 
 - The changelog has an unreleased section with at least one entry besides the placeholder. With GitHub Release Notes, the generated notes have at least one entry. With the semantic workflow, a commit since the last release calls for a release, or you give the version.
 - The checkout has no uncommitted or untracked files. `spr` lists them. For `.build/`, `.swiftpm/`, and `Package.resolved`, it also names the lines to add to the `.gitignore` at the root of the repository, such as `/.build/`.
-- The checkout is on the release branch, which is the remote's default branch unless `branch` says otherwise, or on a branch listed in `branches`, and at the tip of that branch on the remote.
+- The checkout is on the release branch, which is the remote's default branch unless `default-branch` says otherwise, or on a branch listed in `branches`, and at the tip of that branch on the remote.
 - The new version is greater than the latest release, and its tag does not exist locally or on the remote.
 - Every reference pattern in `spr.json` matches its file.
 - The remote accepts a push, checked with `git push --dry-run`, which sends nothing. A read-only token fails here.
@@ -57,7 +57,7 @@ To write such a step yourself, also pass `--attestation-directory PATH`, an exis
 spr release --dry-run
 ```
 
-A dry run does everything up to the tag in a temporary Git worktree of the checked out commit, which it removes. It prepares the changelog and references, runs `validate`, `download`, `packageCommand`, and `artifactCheckCommand`, and checks container images against each registry. It prints what a release would still do, and the notes. It does not tag, push, attest, publish, or run `success` or `failure`. See [Dry Run](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#dry-run) for what libraries share.
+A dry run does everything up to the tag in a temporary Git worktree of the checked out commit, which it removes. It prepares the changelog and references, runs `validation`, `download`, `package-command`, and `artifact-check-command`, and checks container images against each registry. It prints what a release would still do, and the notes. It does not tag, push, attest, publish, or run `success-command` or `failure-command`. See [Dry Run](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#dry-run) for what libraries share.
 
 - The worktree has only committed files. Commands build from scratch and do not see ignored files.
 - Commands must be safe to run without a release.
@@ -73,7 +73,7 @@ with:
 
 ### Safe Rerun
 
-If a release stops after its tag is pushed, run it again. `spr` creates only what is missing: the GitHub Release with the notes of the tag, the assets rebuilt from the tagged commit, floating tags, and the next version. It does not run `validate` again. With the `container` destination, rebuilt assets are published as images, and otherwise the output names `spr containers <version>`. A dry run names what is missing.
+If a release stops after its tag is pushed, run it again. `spr` creates only what is missing: the GitHub Release with the notes of the tag, the assets rebuilt from the tagged commit, floating tags, and the next version. It does not run `validation` again. With the `container` destination, rebuilt assets are published as images, and otherwise the output names `spr containers <version>`. A dry run names what is missing.
 
 Which release it finishes:
 
@@ -88,23 +88,23 @@ The next version is also started on top of later commits when nothing there has 
 Floating tags move to each release, for consumers that name a tag instead of a version range, such as users of a GitHub Action or a `.revision("v1")` dependency.
 
 ```json
-{ "floatingTags": ["major", "minor"] }
+{ "floating-tags": ["major", "minor"] }
 ```
 
-- `major` moves `v1` and `minor` moves `v1.2`, whatever `tagPrefix` is. They move after the GitHub Release is created.
+- `major` moves `v1` and `minor` moves `v1.2`, whatever `tag-prefix` is. They move after the GitHub Release is created.
 - Tags only move forward. A patch to an older line moves its `v1.2` and leaves `v1` alone. Prereleases and channel builds never move them.
 - `spr` stops before releasing when a floating tag points at a commit without a release tag of its line.
 - No tag ruleset may restrict creating or updating these tags or require signatures, which `spr` checks on GitHub Actions.
 - Changing to only `major` leaves the `v1.2` tags where they are.
-- Swift Package Manager ignores `v1`, but reads `v1.2` as version 1.2.0. So `spr` moves `v1.2` only when release 1.2.0 exists and `tagPrefix` is empty or `v`, and warns otherwise.
+- Swift Package Manager ignores `v1`, but reads `v1.2` as version 1.2.0. So `spr` moves `v1.2` only when release 1.2.0 exists and `tag-prefix` is empty or `v`, and warns otherwise.
 
 ## Preflight
 
 ```sh
-spr preflight [major|minor|patch|X.Y.Z|CHANNEL] [--date YYYY/MM/DD] [--directory PATH]
+spr preflight [major|minor|patch|X.Y.Z|CHANNEL] [--date YYYY/MM/DD] [--root PATH]
 ```
 
-Preflight runs the [checks](#checks) of a release, then stops. It changes nothing, and runs no project command, Git `pre-push` hook, `success`, or `failure`. Use it before a release, or in CI. With the `container` destination, it also stops when a registry already has the version tag. A release compares the images it built, and stops before its tag when that tag holds another image.
+Preflight runs the [checks](#checks) of a release, then stops. It changes nothing, and runs no project command, Git `pre-push` hook, `success-command`, or `failure-command`. Use it before a release, or in CI. With the `container` destination, it also stops when a registry already has the version tag. A release compares the images it built, and stops before its tag when that tag holds another image.
 
 ### Repository Rules
 
@@ -140,16 +140,16 @@ spr release next
 
 See [Prerelease Channels](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#prerelease-channels) for how builds are numbered and tagged. In Swift:
 
-- The version is `<next release>-<channel>.<n>`, and the tag adds the `tagPrefix`, such as `v1.3.0-next.14`.
+- The version is `<next release>-<channel>.<n>`, and the tag adds the `tag-prefix`, such as `v1.3.0-next.14`.
 - The next release is the version in the changelog heading (its final version for a prerelease heading), or the one the Conventional Commits choose with the semantic workflow, or else the next patch after the latest final release. Before the first release, name it in the heading.
 - Without version references, the tag points at the checked out commit. With them, a commit on no branch sets them, and gets the tag. The changelog and release references do not change.
-- `validate`, assets, downloads, and attestations run as for a release. The channel's `destinations` default to `github`, and `swift-package-index` runs the index step.
+- `validation`, assets, downloads, and attestations run as for a release. The channel's `destinations` default to `github`, and `swift-package-index` runs the index step.
 - The notes are the unreleased changelog entries, the Conventional Commits since the latest final release, or GitHub's generated notes since the previous tag of any kind, an earlier build included.
 - The checkout is clean and on the release branch or a [maintenance branch](configuration.md#maintenance-branches), and its commit is in that branch's history on the remote. It may be behind the tip, but not older than the branch's latest release.
 - `spr release` and `spr version` ignore the tags of declared channels. A manual prerelease named like a build, such as `1.3.0-next.2`, is taken for one.
 - If another build pushes the same tag first, the push fails. Run one channel's builds one at a time, in a concurrency group.
-- A rerun for a commit that already has a build of the same release finishes it, with the same tag and notes, without running `validate`. A hosted asset with the same SHA-256 is kept, and one that differs stops the build.
-- With [`keep`](configuration.md#prerelease-channels), older builds are deleted last. A dry run names them. If that fails, the build is still released, the command fails, `failure` runs and `success` does not, and the next build deletes the rest.
+- A rerun for a commit that already has a build of the same release finishes it, with the same tag and notes, without running `validation`. A hosted asset with the same SHA-256 is kept, and one that differs stops the build.
+- With [`keep`](configuration.md#prerelease-channels), older builds are deleted last. A dry run names them. If that fails, the build is still released, the command fails, `failure-command` runs and `success-command` does not, and the next build deletes the rest.
 
 ### Using Prerelease Builds
 

@@ -3,7 +3,7 @@ name: Release Swift Package
 on:
   workflow_call:
     inputs:
-      bump:
+      version:
         description: major, minor, patch, an exact version such as 1.3.0 or 1.3.0-rc.1, or a prerelease channel in spr.json such as next, which releases its next build. Empty uses the version in the changelog heading, or the commits with the semantic workflow.
         type: string
         default: ''
@@ -19,16 +19,16 @@ on:
         description: JSON argv run first in the job, before checkout and without the token, such as to install the GitHub CLI in a container.
         type: string
         default: ''
-      spr-repository:
+      tool-repository:
         description: Repository that spr is built from.
         type: string
         default: dblock/swift-package-release
-      spr-ref:
+      tool-ref:
         description: Tag, branch, or commit of spr to build. Pin a release tag.
         type: string
         default: master
-      directory:
-        description: Directory of the package in the calling repository.
+      root:
+        description: Directory that holds the package in the calling repository.
         type: string
         default: .
       attestations:
@@ -66,16 +66,16 @@ on:
 
 # Builds of a prerelease channel after CI are serialized apart from releases, so that a queued build never replaces a queued release.
 concurrency:
-  group: swift-package-release-${{ github.repository }}${{ github.event_name == 'workflow_run' && format('-{0}', inputs.bump) || '' }}${{ inputs.dry-run && '-dry-run' || '' }}
+  group: swift-package-release-${{ github.repository }}${{ github.event_name == 'workflow_run' && format('-{0}', inputs.version) || '' }}${{ inputs.dry-run && '-dry-run' || '' }}
   cancel-in-progress: false
 
 jobs:
   release:
     name: Release Swift Package
     # spr decides which branches may release: the default branch, or the ones listed in `branches` in spr.json. A build of a
-    # prerelease channel, named by `bump`, may also follow a successful CI run of a push.
+    # prerelease channel, named by `version`, may also follow a successful CI run of a push.
     if: >-
-      ${{ (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/')) || (inputs.bump != ''
+      ${{ (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/')) || (inputs.version != ''
       && github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
       && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository) }}
     runs-on: ${{ inputs.runs-on }}
@@ -84,9 +84,9 @@ jobs:
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
-      SPR_BUMP: ${{ inputs.bump }}
+      SPR_VERSION_INPUT: ${{ inputs.version }}
       SPR_DRY_RUN: ${{ inputs.dry-run && '--dry-run' || '' }}
-      SPR_DIRECTORY: ${{ inputs.directory }}
+      SPR_ROOT: ${{ inputs.root }}
     steps:
       - name: Keep Container Search Path
         if: inputs.container != ''
@@ -130,17 +130,17 @@ jobs:
         # After CI, only a channel build runs, never a release. spr builds a channel only from a release branch, and checks that the
         # commit is in its history on the remote.
         run: |
-          case "$SPR_BUMP" in
+          case "$SPR_VERSION_INPUT" in
             major | minor | patch | [0-9]*)
-              echo "After CI, bump must name a prerelease channel in spr.json, such as next, not $SPR_BUMP." >&2
+              echo "After CI, version must name a prerelease channel in spr.json, such as next, not $SPR_VERSION_INPUT." >&2
               exit 1
               ;;
           esac
           git checkout --quiet -B "$SPR_BRANCH"
       - name: Fetch spr
         env:
-          SPR_REPOSITORY: ${{ inputs.spr-repository }}
-          SPR_REF: ${{ inputs.spr-ref }}
+          SPR_REPOSITORY: ${{ inputs.tool-repository }}
+          SPR_REF: ${{ inputs.tool-ref }}
         run: |
           # Outside the workspace, so the checkout being released stays clean.
           git init --quiet "$RUNNER_TEMP/spr"
@@ -167,13 +167,13 @@ jobs:
           SPR_CONTAINER_TOKEN: ${{ secrets.container-token }}
         run: |
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
-            "$RUNNER_TEMP/spr/.build/release/spr" containers "$SPR_VERSION" --directory "$SPR_DIRECTORY" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"}
+            "$RUNNER_TEMP/spr/.build/release/spr" containers "$SPR_VERSION" --root "$SPR_ROOT" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"}
       - name: Release
         if: inputs.publish-containers == '' && (inputs.attestations == '' || inputs.dry-run)
         env:
           SPR_CONTAINER_USERNAME: ${{ secrets.container-username }}
           SPR_CONTAINER_TOKEN: ${{ secrets.container-token }}
-          SPR_REPOSITORY: ${{ inputs.spr-repository }}
+          SPR_REPOSITORY: ${{ inputs.tool-repository }}
           SPR_ATTESTATIONS: ${{ inputs.attestations }}
         run: |
           spr="$RUNNER_TEMP/spr/.build/release/spr"
@@ -184,7 +184,7 @@ jobs:
           fi
           # spr and the project's commands never need an OIDC token, even when the caller grants `id-token: write`.
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
-            "$spr" release ${SPR_BUMP:+"$SPR_BUMP"} --directory "$SPR_DIRECTORY" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"} ${attestations[@]+"${attestations[@]}"}
+            "$spr" release ${SPR_VERSION_INPUT:+"$SPR_VERSION_INPUT"} --root "$SPR_ROOT" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"} ${attestations[@]+"${attestations[@]}"}
       # GitHub creates attestations only from a step, so spr runs in the background, and waits after checking the assets and before
       # the tag for the next steps to attest them. See "Attesting Release Assets" in RELEASING.
       - name: Release Until Attestation
@@ -194,7 +194,7 @@ jobs:
           SPR_CONTAINER_USERNAME: ${{ secrets.container-username }}
           SPR_CONTAINER_TOKEN: ${{ secrets.container-token }}
           # The reusable workflow signs the attestations, and it comes from the repository that spr is built from.
-          SPR_REPOSITORY: ${{ inputs.spr-repository }}
+          SPR_REPOSITORY: ${{ inputs.tool-repository }}
           SPR_ATTESTATIONS: ${{ inputs.attestations }}
         run: |
           handoff="$RUNNER_TEMP/spr-attest"
@@ -204,7 +204,7 @@ jobs:
           (
             status=0
             env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
-              "$spr" release ${SPR_BUMP:+"$SPR_BUMP"} --directory "$SPR_DIRECTORY" --attestations "$SPR_ATTESTATIONS" \
+              "$spr" release ${SPR_VERSION_INPUT:+"$SPR_VERSION_INPUT"} --root "$SPR_ROOT" --attestations "$SPR_ATTESTATIONS" \
               --attestation-directory "$handoff" --attestation-signer "$SPR_REPOSITORY" || status=$?
             echo "$status" > "$handoff/status"
           ) < /dev/null >> "$handoff/log" 2>&1 &

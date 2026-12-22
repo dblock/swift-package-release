@@ -45,8 +45,8 @@ import Testing
 - `host` records the GitHub Releases and their assets. Set `host.failure` to test a release that stops after the push, then release the same version again to finish it.
 - `index` lists the package already. Set `index.status` to `unknown` to see it submitted, and read `index.submissions`.
 - `containers` records the versions that would be published, without reading images.
-- With `"changelogFormat": "github-release-notes"`, the notes are a fixed line.
+- With `"changelog-format": "github-release-notes"`, the notes are a fixed line.
 
-`runner` runs commands without your global and system Git configuration and without the `GIT_` variables that your shell or a Git hook sets, so nothing is signed, and it refuses `gh`. The `validate`, `packageCommand` and other commands of `spr.json` really run, so give a test project quick ones.
+`runner` runs commands without your global and system Git configuration and without the `GIT_` variables that your shell or a Git hook sets, so nothing is signed, and it refuses `gh`. The `validation`, `package-command` and other commands of `spr.json` really run, so give a test project quick ones.
 
 This is not a sandbox. Your commands and hooks can still reach the network. Attestations, downloads and repository rules are not simulated, and a configuration with `download` entries fails.

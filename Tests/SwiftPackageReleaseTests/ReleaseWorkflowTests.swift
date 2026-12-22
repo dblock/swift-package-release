@@ -6,9 +6,9 @@ import Testing
 @Suite struct ReleaseWorkflowTests {
   static let configuration = """
     {
-      "versionReferences": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
-      "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
-      "validate": [["true"]]
+      "version-references": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
+      "release-references": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
+      "validation": [["true"]]
     }
     """
 
@@ -97,7 +97,7 @@ import Testing
   }
 
   @Test func usesATagPrefix() throws {
-    let repository = try TestRepository(configuration: #"{ "tagPrefix": "v" }"#, tags: ["v1.2.0", "1.9.0", "not-a-version"])
+    let repository = try TestRepository(configuration: #"{ "tag-prefix": "v" }"#, tags: ["v1.2.0", "1.9.0", "not-a-version"])
     defer { repository.remove() }
     let plan = try repository.workflow().run(bump: .patch, date: date, dryRun: false)
     #expect(plan.latest == Version(major: 1, minor: 2, patch: 0))
@@ -124,7 +124,7 @@ import Testing
   }
 
   @Test func usesAConfiguredBranchAndRemote() throws {
-    let repository = try TestRepository(configuration: #"{ "branch": "master", "remote": "origin" }"#)
+    let repository = try TestRepository(configuration: #"{ "default-branch": "master", "remote": "origin" }"#)
     defer { repository.remove() }
     #expect(try repository.workflow().plan(bump: nil, date: date).branch == "master")
   }
@@ -148,9 +148,9 @@ import Testing
     #expect(capture.text.contains("Dry run: nothing was changed."))
   }
 
-  @Test(arguments: ["validate", "packageCommand"])
+  @Test(arguments: ["validation", "package-command"])
   func aDryRunFailsAsTheReleaseWouldAndRestoresTheCheckout(_ step: String) throws {
-    let command = step == "validate" ? #"[["false"]]"# : #"["false"], "assets": ["a.zip"]"#
+    let command = step == "validation" ? #"[["false"]]"# : #"["false"], "assets": ["a.zip"]"#
     let repository = try TestRepository(configuration: #"{ "\#(step)": \#(command) }"#)
     defer { repository.remove() }
     let head = try repository.git.head()
@@ -218,7 +218,7 @@ import Testing
       [Unreleased]: https://github.com/o/r/compare/v1.2.0...master
 
       """
-    let repository = try TestRepository(files: ["CHANGELOG.md": changelog], configuration: #"{ "tagPrefix": "v" }"#)
+    let repository = try TestRepository(files: ["CHANGELOG.md": changelog], configuration: #"{ "tag-prefix": "v" }"#)
     defer { repository.remove() }
     let host = FakeHost()
     _ = try repository.workflow(host: host).run(bump: .exact(Version(major: 1, minor: 3, patch: 0)), date: date, dryRun: false)
@@ -279,7 +279,7 @@ import Testing
   }
 
   @Test func requiresTheBranchToExistOnTheRemote() throws {
-    let repository = try TestRepository(configuration: #"{ "branch": "main" }"#)
+    let repository = try TestRepository(configuration: #"{ "default-branch": "main" }"#)
     defer { repository.remove() }
     try repository.gitWork("checkout", "--quiet", "-b", "main")
     #expect(throws: ReleaseError("origin has no branch main.")) { try repository.workflow().plan(bump: nil, date: date) }
@@ -332,7 +332,7 @@ import Testing
   @Test func requiresReferencesToMatch() throws {
     let repository = try TestRepository(
       files: ["X.podspec": "nothing here\n"],
-      configuration: #"{ "versionReferences": [{ "file": "X.podspec", "pattern": "version = \"([^\"]+)\"" }] }"#)
+      configuration: #"{ "version-references": [{ "file": "X.podspec", "pattern": "version = \"([^\"]+)\"" }] }"#)
     defer { repository.remove() }
     #expect(throws: ReleaseError.self) { try repository.workflow().plan(bump: nil, date: date) }
   }
@@ -361,8 +361,8 @@ import Testing
       files: Self.files,
       configuration: """
         {
-          "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
-          "validate": [["true"], ["sh", "-c", "echo broken >&2; exit 1"]]
+          "release-references": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
+          "validation": [["true"], ["sh", "-c", "echo broken >&2; exit 1"]]
         }
         """)
     defer { repository.remove() }
@@ -378,8 +378,8 @@ import Testing
       files: Self.files,
       configuration: """
         {
-          "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
-          "validate": [["sh", "-c", "mkdir -p .build && touch .build/out Package.resolved && echo more >> X.podspec"]]
+          "release-references": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
+          "validation": [["sh", "-c", "mkdir -p .build && touch .build/out Package.resolved && echo more >> X.podspec"]]
         }
         """)
     defer { repository.remove() }
@@ -387,7 +387,7 @@ import Testing
     #expect(
       throws: ReleaseError(
         """
-        The validate commands changed the checkout (3 paths):
+        The validation commands changed the checkout (3 paths):
            M X.podspec
           ?? .build/
           ?? Package.resolved
@@ -404,17 +404,17 @@ import Testing
 
   @Test func acceptsValidationThatWritesIgnoredFiles() throws {
     let repository = try TestRepository(
-      files: [".gitignore": "/.build/\n"], configuration: #"{ "validate": [["sh", "-c", "mkdir -p .build && touch .build/out"]] }"#)
+      files: [".gitignore": "/.build/\n"], configuration: #"{ "validation": [["sh", "-c", "mkdir -p .build && touch .build/out"]] }"#)
     defer { repository.remove() }
     try repository.workflow().run(bump: nil, date: date, dryRun: false)
     #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") != nil)
   }
 
   @Test func rejectsValidationThatStagesAReleaseEdit() throws {
-    let repository = try TestRepository(configuration: #"{ "validate": [["git", "add", "CHANGELOG.md"]] }"#)
+    let repository = try TestRepository(configuration: #"{ "validation": [["git", "add", "CHANGELOG.md"]] }"#)
     defer { repository.remove() }
     let error = thrownError { try repository.workflow().run(bump: nil, date: date, dryRun: false) }
-    #expect(error?.message == "The validate commands changed the checkout (1 path):\n  M  CHANGELOG.md")
+    #expect(error?.message == "The validation commands changed the checkout (1 path):\n  M  CHANGELOG.md")
     // The staged release edit is put back too, so the checkout can release again.
     #expect(try repository.git.isClean())
     #expect(try repository.read("CHANGELOG.md") == TestRepository.changelog)
@@ -425,28 +425,28 @@ import Testing
       files: Self.files,
       configuration: """
         {
-          "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
-          "validate": [["rm", "README.md"]]
+          "release-references": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
+          "validation": [["rm", "README.md"]]
         }
         """)
     defer { repository.remove() }
     let error = thrownError { try repository.workflow().run(bump: nil, date: date, dryRun: false) }
-    #expect(error?.message == "The validate commands changed the checkout (1 path):\n   D README.md")
+    #expect(error?.message == "The validation commands changed the checkout (1 path):\n   D README.md")
     #expect(try repository.git.isClean())
   }
 
   @Test func rejectsValidationThatChangesAReleaseEditAgain() throws {
-    let repository = try TestRepository(configuration: #"{ "validate": [["sh", "-c", "echo more >> CHANGELOG.md"]] }"#)
+    let repository = try TestRepository(configuration: #"{ "validation": [["sh", "-c", "echo more >> CHANGELOG.md"]] }"#)
     defer { repository.remove() }
     let error = thrownError { try repository.workflow().run(bump: nil, date: date, dryRun: false) }
-    #expect(error?.message == "The validate commands changed the checkout (1 path):\n   M CHANGELOG.md")
+    #expect(error?.message == "The validation commands changed the checkout (1 path):\n   M CHANGELOG.md")
     #expect(try repository.git.isClean())
   }
 
   @Test func rejectsAnEmptyValidateCommand() throws {
-    let repository = try TestRepository(configuration: #"{ "validate": [[]] }"#)
+    let repository = try TestRepository(configuration: #"{ "validation": [[]] }"#)
     defer { repository.remove() }
-    #expect(throws: ReleaseError("A validate command in spr.json is empty.")) {
+    #expect(throws: ReleaseError("A validation command in spr.json is empty.")) {
       try repository.workflow().run(bump: nil, date: date, dryRun: false)
     }
     #expect(try repository.git.isClean())
@@ -538,7 +538,7 @@ import Testing
       files: ["X.podspec": "s.version = \"1.2.0\"\n"],
       configuration: """
         {
-          "versionReferences": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
+          "version-references": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
           "branches": \(branches)
         }
         """)
@@ -671,7 +671,7 @@ import Testing
   }
 
   @Test func aConfiguredMainBranchIsNotAMaintenanceBranch() throws {
-    let repository = try TestRepository(configuration: #"{ "branch": "stable", "branches": ["stable", "master"] }"#)
+    let repository = try TestRepository(configuration: #"{ "default-branch": "stable", "branches": ["stable", "master"] }"#)
     defer { repository.remove() }
     #expect(try repository.workflow().plan(bump: nil, date: date).maintenance)
     try repository.gitWork("checkout", "--quiet", "-b", "stable")
@@ -745,7 +745,7 @@ import Testing
   private func releaseWithIndexedPackage(_ index: FakeIndex, extra: String = "") throws -> (TestRepository, Capture) {
     let repository = try TestRepository(
       configuration:
-        #"{ "destinations": ["github", "swift-package-index"], "verificationAttempts": 3, "verificationDelaySeconds": 0\#(extra) }"#)
+        #"{ "destinations": ["github", "swift-package-index"], "verification-attempts": 3, "verification-delay-seconds": 0\#(extra) }"#)
     try repository.pretendToBeOnGitHub()
     index.status = .indexed
     let capture = Capture()
@@ -771,7 +771,7 @@ import Testing
     let record = FileManager.default.temporaryDirectory.appendingPathComponent("spr-verification-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: record) }
     let (repository, capture) = try releaseWithIndexedPackage(
-      index, extra: #", "success": ["sh", "-c", "echo $SPR_VERIFICATION > \"$0\"", "\#(record.path)"]"#)
+      index, extra: #", "success-command": ["sh", "-c", "echo $SPR_VERIFICATION > \"$0\"", "\#(record.path)"]"#)
     defer { repository.remove() }
     #expect(index.looks.count == 3)
     #expect(capture.text.contains("Warning: the Swift Package Index did not show 1.3.0 after 3 looks."))
@@ -831,14 +831,14 @@ import Testing
 
   @Test(arguments: [
     (PackageIndexStatus.listed, "", "pending"), (PackageIndexStatus.unknown, "", "pending"),
-    (PackageIndexStatus.indexed, #", "tagPrefix": "release-""#, "pending"),
+    (PackageIndexStatus.indexed, #", "tag-prefix": "release-""#, "pending"),
   ])
   func saysThatTheIndexWasNotChecked(_ status: PackageIndexStatus, _ extra: String, _ expected: String) throws {
     let record = FileManager.default.temporaryDirectory.appendingPathComponent("spr-verification-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: record) }
     let repository = try TestRepository(
       configuration:
-        #"{ "destinations": ["github", "swift-package-index"], "success": ["sh", "-c", "echo $SPR_VERIFICATION > \"$0\"", "\#(record.path)"]\#(extra) }"#,
+        #"{ "destinations": ["github", "swift-package-index"], "success-command": ["sh", "-c", "echo $SPR_VERIFICATION > \"$0\"", "\#(record.path)"]\#(extra) }"#,
       tags: extra.isEmpty ? ["1.2.0"] : ["release-1.2.0"])
     defer { repository.remove() }
     try repository.pretendToBeOnGitHub()
@@ -852,7 +852,7 @@ import Testing
   }
 
   @Test func startsNoNextVersionWhenDisabled() throws {
-    let repository = try TestRepository(configuration: #"{ "destinations": [], "nextVersion": "disabled" }"#)
+    let repository = try TestRepository(configuration: #"{ "destinations": [], "next-version": "disabled" }"#)
     defer { repository.remove() }
     let changelog = try repository.read("CHANGELOG.md")
     let workflow = ReleaseWorkflow(
@@ -870,7 +870,7 @@ import Testing
 
   @Test func buildsAChannelAfterAReleaseWithoutANextVersion() throws {
     let repository = try TestRepository(
-      configuration: #"{ "destinations": [], "nextVersion": "disabled", "channels": { "next": { "destinations": [] } } }"#)
+      configuration: #"{ "destinations": [], "next-version": "disabled", "channels": { "next": { "destinations": [] } } }"#)
     defer { repository.remove() }
     let workflow = ReleaseWorkflow(
       root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: nil)
@@ -890,7 +890,7 @@ import Testing
   }
 
   @Test func movesFloatingTagsToEachRelease() throws {
-    let repository = try TestRepository(configuration: #"{ "destinations": [], "floatingTags": ["major", "minor"] }"#)
+    let repository = try TestRepository(configuration: #"{ "destinations": [], "floating-tags": ["major", "minor"] }"#)
     defer { repository.remove() }
     let workflow = try floatingWorkflow(repository)
     // 1.3.0 starts both lines.
@@ -912,7 +912,7 @@ import Testing
 
   @Test func movesNoMinorTagWithoutItsFirstRelease() throws {
     let repository = try TestRepository(
-      configuration: #"{ "destinations": [], "floatingTags": ["major", "minor"] }"#, tags: ["1.2.0"])
+      configuration: #"{ "destinations": [], "floating-tags": ["major", "minor"] }"#, tags: ["1.2.0"])
     defer { repository.remove() }
     let capture = Capture()
     let workflow = ReleaseWorkflow(
@@ -925,7 +925,7 @@ import Testing
   }
 
   @Test func leavesAFloatingTagThatItDidNotSet() throws {
-    let repository = try TestRepository(configuration: #"{ "destinations": [], "floatingTags": ["major"] }"#)
+    let repository = try TestRepository(configuration: #"{ "destinations": [], "floating-tags": ["major"] }"#)
     defer { repository.remove() }
     let other = try repository.gitWork("commit-tree", "HEAD^{tree}", "-m", "Elsewhere")
     try repository.gitWork("push", "--quiet", "origin", "\(other):refs/tags/v1")
@@ -936,7 +936,7 @@ import Testing
   }
 
   @Test func finishesMovingFloatingTags() throws {
-    let repository = try TestRepository(configuration: #"{ "destinations": [], "floatingTags": ["major"] }"#)
+    let repository = try TestRepository(configuration: #"{ "destinations": [], "floating-tags": ["major"] }"#)
     defer { repository.remove() }
     let workflow = try floatingWorkflow(repository)
     try workflow.run(bump: nil, date: date, dryRun: false)
@@ -1038,18 +1038,18 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
   }
 }
 
-@Suite struct GitHubReleaseNotesTests {
+@Suite struct GitHubReleaseNotesWorkflowTests {
   let date = "2026/12/15"
 
   static let configuration = """
     {
-      "changelogFormat": "github-release-notes",
-      "versionReferences": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
-      "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }]
+      "changelog-format": "github-release-notes",
+      "version-references": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
+      "release-references": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }]
     }
     """
 
-  private func repository(configuration: String = GitHubReleaseNotesTests.configuration, tags: [String] = ["1.2.0"]) throws
+  private func repository(configuration: String = GitHubReleaseNotesWorkflowTests.configuration, tags: [String] = ["1.2.0"]) throws
     -> TestRepository
   {
     try TestRepository(files: ReleaseWorkflowTests.files, configuration: configuration, tags: tags)
@@ -1099,7 +1099,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
   }
 
   @Test func tagsTheCheckedOutCommitWhenNothingChanges() throws {
-    let repository = try repository(configuration: #"{ "changelogFormat": "github-release-notes" }"#)
+    let repository = try repository(configuration: #"{ "changelog-format": "github-release-notes" }"#)
     defer { repository.remove() }
     let source = try repository.git.head()
     let notes = FakeNotes()
@@ -1119,8 +1119,8 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     let repository = try repository(
       configuration: """
         {
-          "changelogFormat": "github-release-notes",
-          "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }]
+          "changelog-format": "github-release-notes",
+          "release-references": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }]
         }
         """)
     defer { repository.remove() }
@@ -1135,7 +1135,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
 
   @Test func releasesAPatchFromAMaintenanceBranch() throws {
     let repository = try repository(
-      configuration: #"{ "changelogFormat": "github-release-notes", "branches": ["master", "1-2-stable"] }"#)
+      configuration: #"{ "changelog-format": "github-release-notes", "branches": ["master", "1-2-stable"] }"#)
     defer { repository.remove() }
     try repository.gitWork("branch", "--quiet", "1-2-stable")
     try repository.write("feature.txt", "new")
@@ -1161,7 +1161,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
 
   @Test func usesTheHighestReleaseInTheHistoryAsTheBaseline() throws {
     let repository = try repository(
-      configuration: #"{ "changelogFormat": "github-release-notes", "tagPrefix": "v" }"#, tags: ["v1.1.0", "v1.2.0", "v2.0.0.beta"])
+      configuration: #"{ "changelog-format": "github-release-notes", "tag-prefix": "v" }"#, tags: ["v1.1.0", "v1.2.0", "v2.0.0.beta"])
     defer { repository.remove() }
     // A higher release on a branch that is not merged is not part of this history.
     try repository.gitWork("checkout", "--quiet", "-b", "elsewhere")
@@ -1305,7 +1305,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
   private func repository(extra: String = "") throws -> (TestRepository, URL) {
     let record = FileManager.default.temporaryDirectory.appendingPathComponent("spr-callback-\(UUID().uuidString)")
     let command = #"["sh", "-c", "{ echo \"PWD=$(pwd -P)\"; env | grep '^SPR_'; } > \"$0\"", "\#(record.path)"]"#
-    let repository = try TestRepository(configuration: #"{ "success": \#(command), "failure": \#(command)\#(extra) }"#)
+    let repository = try TestRepository(configuration: #"{ "success-command": \#(command), "failure-command": \#(command)\#(extra) }"#)
     return (repository, record)
   }
 
@@ -1321,7 +1321,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     // Compared with the shell's own physical path, since macOS reaches temporary directories through a symbolic link.
     let expected = try ProcessRunner().output("pwd", ["-P"], in: root)
     #expect(result["PWD"] == expected)
-    let documented = ["SPR_STATUS", "SPR_RELEASE_VERSION", "SPR_RELEASE_TAG", "SPR_RELEASE_COMMIT", "SPR_ERROR", "SPR_VERIFICATION"]
+    let documented = ["SPR_STATUS", "SPR_RELEASE_VERSION", "SPR_TAG", "SPR_RELEASE_COMMIT", "SPR_ERROR", "SPR_VERIFICATION"]
     return result.filter { documented.contains($0.key) }
   }
 
@@ -1333,7 +1333,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     let releaseCommit = try #require(try repository.git.remoteTag(remote: "origin", tag: "1.3.0"))
     #expect(
       try variables(record, root: repository.work) == [
-        "SPR_STATUS": "success", "SPR_RELEASE_VERSION": "1.3.0", "SPR_RELEASE_TAG": "1.3.0", "SPR_RELEASE_COMMIT": releaseCommit,
+        "SPR_STATUS": "success", "SPR_RELEASE_VERSION": "1.3.0", "SPR_TAG": "1.3.0", "SPR_RELEASE_COMMIT": releaseCommit,
         "SPR_ERROR": "", "SPR_VERIFICATION": "verified",
       ])
     // It runs after everything else.
@@ -1350,18 +1350,18 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     // Nothing was planned, so there is no version yet.
     #expect(
       try variables(record, root: repository.work) == [
-        "SPR_STATUS": "failure", "SPR_RELEASE_VERSION": "", "SPR_RELEASE_TAG": "", "SPR_RELEASE_COMMIT": "", "SPR_ERROR": message,
+        "SPR_STATUS": "failure", "SPR_RELEASE_VERSION": "", "SPR_TAG": "", "SPR_RELEASE_COMMIT": "", "SPR_ERROR": message,
         "SPR_VERIFICATION": "",
       ])
   }
 
   @Test func tellsTheFailureCommandTheVersionWhenValidationFails() throws {
-    let (repository, record) = try repository(extra: #", "validate": [["false"]]"#)
+    let (repository, record) = try repository(extra: #", "validation": [["false"]]"#)
     defer { repository.remove() }
     let error = thrownError { try repository.workflow().run(bump: nil, date: date, dryRun: false) }
     #expect(
       try variables(record, root: repository.work) == [
-        "SPR_STATUS": "failure", "SPR_RELEASE_VERSION": "1.3.0", "SPR_RELEASE_TAG": "1.3.0", "SPR_RELEASE_COMMIT": "",
+        "SPR_STATUS": "failure", "SPR_RELEASE_VERSION": "1.3.0", "SPR_TAG": "1.3.0", "SPR_RELEASE_COMMIT": "",
         "SPR_ERROR": error?.message ?? "", "SPR_VERIFICATION": "",
       ])
   }
@@ -1391,7 +1391,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
   }
 
   @Test func keepsTheReleaseErrorWhenTheFailureCommandFails() throws {
-    let repository = try TestRepository(configuration: #"{ "failure": ["sh", "-c", "echo unreachable >&2; exit 3"] }"#)
+    let repository = try TestRepository(configuration: #"{ "failure-command": ["sh", "-c", "echo unreachable >&2; exit 3"] }"#)
     defer { repository.remove() }
     try repository.write("untracked.txt", "x")
     let capture = Capture()
@@ -1407,7 +1407,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     struct BrokenNotes: ReleaseNotesProvider {
       func notes(for request: ReleaseNotesRequest) throws -> String { throw Broken() }
     }
-    let (repository, record) = try repository(extra: #", "changelogFormat": "github-release-notes""#)
+    let (repository, record) = try repository(extra: #", "changelog-format": "github-release-notes""#)
     defer { repository.remove() }
     let workflow = ReleaseWorkflow(
       root: repository.work, configuration: try Configuration.load(from: repository.work), runner: ProcessRunner(), host: FakeHost(),
@@ -1417,7 +1417,8 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
   }
 
   @Test func failsWhenTheSuccessCommandFailsAfterTheRelease() throws {
-    let repository = try TestRepository(configuration: #"{ "success": ["sh", "-c", "exit 2"], "failure": ["sh", "-c", "exit 9"] }"#)
+    let repository = try TestRepository(
+      configuration: #"{ "success-command": ["sh", "-c", "exit 2"], "failure-command": ["sh", "-c", "exit 9"] }"#)
     defer { repository.remove() }
     let capture = Capture()
     #expect(throws: ReleaseError("Released 1.3.0, but the success command failed: sh -c exit 2 failed with status 2.")) {
@@ -1560,7 +1561,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
   }
 
   @Test func countsOnlyTheTagsInTheHistory() throws {
-    let repository = try repository(["feat: new"], configuration: #"{ "workflow": "semantic", "tagPrefix": "v" }"#, tags: ["v1.2.0"])
+    let repository = try repository(["feat: new"], configuration: #"{ "workflow": "semantic", "tag-prefix": "v" }"#, tags: ["v1.2.0"])
     defer { repository.remove() }
     // A tag on a commit that is not in the history of the release does not become the baseline.
     let other = try repository.clone()
@@ -1593,7 +1594,8 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
   @Test func startsTheNextPatchVersionInVersionReferences() throws {
     let repository = try repository(
       ["feat: new"],
-      configuration: #"{ "workflow": "semantic", "versionReferences": [{ "file": "X.podspec", "pattern": "s\\.version = \"([^\"]+)\"" }] }"#
+      configuration:
+        #"{ "workflow": "semantic", "version-references": [{ "file": "X.podspec", "pattern": "s\\.version = \"([^\"]+)\"" }] }"#
     )
     defer { repository.remove() }
     try repository.write("X.podspec", "s.version = \"1.2.0\"\n")

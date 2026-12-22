@@ -9,7 +9,7 @@ A release is a Git tag and a GitHub Release. Nothing in this repository authoriz
 This package releases itself with `spr`, and `spr.json` keeps `toolVersion` in `Sources/SwiftPackageRelease/ToolVersion.swift` in step with the tag.
 
 1. Check that `master` is green, and that the [CHANGELOG](CHANGELOG.md) lists everything that changed under the version to release.
-2. Run the `Release This Package` workflow on `master`, from the Actions tab or with `gh workflow run self-release.yml`. Give `bump` only to override the heading.
+2. Run the `Release This Package` workflow on `master`, from the Actions tab or with `gh workflow run self-release.yml`. Give `version` only to override the heading.
 3. Check that the tag points at the release commit, that the GitHub Release lists the entries, that `master` ends with the "Preparing next development iteration" commit, and that a package that depends on the tag resolves it.
 
 The workflow builds `spr` from the commit it runs on, runs `scripts/validate-package`, and pushes straight to `master`, whose ruleset forbids force pushes and deletion but requires no pull request. Ordinary development still goes through pull requests.
@@ -31,7 +31,7 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
-      bump:
+      version:
         description: major, minor, patch, or an exact version. Empty uses the version in the changelog heading.
         default: ''
 permissions:
@@ -41,8 +41,8 @@ jobs:
   release:
     uses: dblock/swift-package-release/.github/workflows/release.yml@master
     with:
-      bump: ${{ inputs.bump }}
-      spr-ref: master
+      version: ${{ inputs.version }}
+      tool-ref: master
 ```
 
 The reusable workflow declares no permissions, so grant only these on the calling job.
@@ -54,14 +54,14 @@ The reusable workflow declares no permissions, so grant only these on the callin
 | `packages: write` | [Container images](#publishing-container-images) on `ghcr.io`. |
 | `id-token: write`, `attestations: write` | [Attestations](#attesting-release-assets). |
 
-Pin both the workflow and `spr-ref` to a release tag of this repository. The job releases the branch it was dispatched on, and `spr` allows only the default branch unless [`branches`](docs/configuration.md#maintenance-branches) lists it.
+Pin both the workflow and `tool-ref` to a release tag of this repository. The job releases the branch it was dispatched on, and `spr` allows only the default branch unless [`branches`](docs/configuration.md#maintenance-branches) lists it.
 
 ### Workflow Inputs
 
 | Input | Default | Meaning |
 | ----- | ------- | ------- |
-| `bump` | empty | `major`, `minor`, `patch`, a version, or a [channel](#prerelease-channels). Empty uses the changelog heading, or the commits with the semantic workflow. |
-| `directory` | `.` | The package directory. |
+| `version` | empty | `major`, `minor`, `patch`, a version, or a [channel](#prerelease-channels). Empty uses the changelog heading, or the commits with the semantic workflow. |
+| `root` | `.` | The directory that holds the package. |
 | `dry-run` | `false` | [Rehearse](docs/commands.md#dry-run) the release. |
 | `attestations` | empty | [Attest the assets](#attesting-release-assets). |
 | `publish-containers` | empty | Publish the [images](#publishing-container-images) of a released version instead of releasing. |
@@ -69,13 +69,13 @@ Pin both the workflow and `spr-ref` to a release tag of this repository. The job
 | `runs-on` | `macos-26` | The runner. |
 | `container` | empty | [Container image](#running-in-a-container) for the job. |
 | `system-setup-command` | empty | JSON argv run first, to set up a container. |
-| `spr-repository`, `spr-ref` | this repository, `master` | What `spr` is built from. |
+| `tool-repository`, `tool-ref` | this repository, `master` | What `spr` is built from. |
 
 The secrets `container-username` and `container-token` are for other registries. Releases queue and never cancel each other, and the job times out after 60 minutes.
 
 ### Using the Composite Action
 
-The repository is also an action, for a job of your own, such as one that sets up tools or restores caches before the release. It builds `spr` from its own ref, so there is no `spr-ref`. The job needs Swift 6.0 or later, checks out the branch with all its history, and sets its own permissions, `environment`, and `concurrency`.
+The repository is also an action, for a job of your own, such as one that sets up tools or restores caches before the release. It builds `spr` from its own ref, so there is no `tool-ref`. The job needs Swift 6.0 or later, checks out the branch with all its history, and sets its own permissions, `environment`, and `concurrency`.
 
 ```yaml
 jobs:
@@ -94,14 +94,14 @@ jobs:
           fetch-depth: 0
       - uses: dblock/swift-package-release@master
         with:
-          bump: ${{ inputs.bump }}
+          version: ${{ inputs.version }}
 ```
 
-Its inputs are `bump`, `directory`, `attestations`, `publish-containers`, `dry-run`, `git-user-name`, `git-user-email`, `container-username`, `container-token`, and `github-token`, which defaults to the job's token. After `workflow_run`, it runs only a channel build of a successful push to the repository, and your job must check out the tested commit on a branch of its name. Your workflow signs the attestations, so `gh attestation verify` needs no `--signer-repo`. Pin a release tag of this repository.
+Its inputs are `version`, `root`, `attestations`, `publish-containers`, `dry-run`, `git-user-name`, `git-user-email`, `container-username`, `container-token`, and `github-token`, which defaults to the job's token. After `workflow_run`, it runs only a channel build of a successful push to the repository, and your job must check out the tested commit on a branch of its name. Your workflow signs the attestations, so `gh attestation verify` needs no `--signer-repo`. Pin a release tag of this repository.
 
 ### Publishing Container Images
 
-With the `container` [destination](docs/configuration.md#container-images), grant `packages: write`. The workflow gives `spr` the workflow token for `ghcr.io`. For another registry, set `"auth": "variables"`, `"usernameVariable": "SPR_CONTAINER_USERNAME"`, and `"tokenVariable": "SPR_CONTAINER_TOKEN"` in the entry, and pass the login as secrets.
+With the `container` [destination](docs/configuration.md#container-images), grant `packages: write`. The workflow gives `spr` the workflow token for `ghcr.io`. For another registry, set `"auth": "variables"`, `"username-variable": "SPR_CONTAINER_USERNAME"`, and `"token-variable": "SPR_CONTAINER_TOKEN"` in the entry, and pass the login as secrets.
 
 ```yaml
 permissions:
@@ -112,14 +112,14 @@ jobs:
   release:
     uses: dblock/swift-package-release/.github/workflows/release.yml@master
     with:
-      bump: ${{ inputs.bump }}
+      version: ${{ inputs.version }}
       publish-containers: ${{ inputs.publish-containers }}
     secrets:
       container-username: ${{ secrets.REGISTRY_USERNAME }}
       container-token: ${{ secrets.REGISTRY_TOKEN }}
 ```
 
-`publish-containers` is a released version, such as `1.3.0`, and runs [`spr containers`](docs/commands.md#containers). Declare it as an input of your dispatched workflow, with an empty default. The `validate` and `packageCommand` commands of the package can read the secrets, as they can read the workflow token. With the composite action, pass `container-username` and `container-token` as inputs.
+`publish-containers` is a released version, such as `1.3.0`, and runs [`spr containers`](docs/commands.md#containers). Declare it as an input of your dispatched workflow, with an empty default. The `validation` and `package-command` commands of the package can read the secrets, as they can read the workflow token. With the composite action, pass `container-username` and `container-token` as inputs.
 
 ### Running in a Container
 
@@ -129,14 +129,14 @@ The [Swift images](https://hub.docker.com/_/swift) have Git and `unzip`, but not
 
 ```yaml
     with:
-      bump: ${{ inputs.bump }}
-      spr-ref: master
+      version: ${{ inputs.version }}
+      tool-ref: master
       runs-on: ubuntu-24.04
       container: swift:6.4@sha256:<digest>
       system-setup-command: '["sh", "-c", "apt-get update && apt-get install -y --no-install-recommends gh curl"]'
 ```
 
-The image must use glibc, for GitHub's JavaScript actions. Steps run as the image's user, which is root in the Swift images, so `validate` commands run as root too.
+The image must use glibc, for GitHub's JavaScript actions. Steps run as the image's user, which is root in the Swift images, so `validation` commands run as root too.
 
 ### Attesting Release Assets
 
@@ -152,14 +152,14 @@ jobs:
   release:
     uses: dblock/swift-package-release/.github/workflows/release.yml@master
     with:
-      bump: ${{ inputs.bump }}
-      spr-ref: master
+      version: ${{ inputs.version }}
+      tool-ref: master
       attestations: build-provenance
 ```
 
 - The workflow passes `--attestations` to `spr`, runs `actions/attest-build-provenance`, and `spr` checks each file before it tags. See [Attestations](docs/commands.md#attestations).
 - Only the attestation step can request an OIDC token. `spr` and your commands never can.
-- The workflow checks with `--signer-repo` set to `spr-repository`, so keep that the repository of the reusable workflow.
+- The workflow checks with `--signer-repo` set to `tool-repository`, so keep that the repository of the reusable workflow.
 - It needs `assets` in `spr.json`. Swift Package Manager builds from the tag, so the source is not attested.
 - Attestations need a public repository, or GitHub Enterprise Cloud for a private one.
 - Check an asset with `gh attestation verify <file> --repo <owner>/<name> --signer-repo dblock/swift-package-release`.
@@ -191,13 +191,13 @@ jobs:
     needs: build
     uses: dblock/swift-package-release/.github/workflows/release.yml@master
     with:
-      bump: ${{ inputs.bump }}
-      spr-ref: master
+      version: ${{ inputs.version }}
+      tool-ref: master
 ```
 
 ```json
 {
-  "artifactCheckCommand": ["scripts/check-binaries", "{artifact-directory}"],
+  "artifact-check-command": ["scripts/check-binaries", "{artifact-directory}"],
   "assets": [".build/release-assets/**"],
   "download": [{ "artifact": "binary-*", "into": ".build/release-assets" }]
 }
@@ -206,7 +206,7 @@ jobs:
 - The release job is part of the same run, so it sees the earlier artifacts. It uploads none of its own.
 - Every artifact is extracted into the same `into`, and assets need distinct names, so name the files after the platform.
 - Upload with `overwrite: true`, so that re-running all jobs keeps one artifact per name instead of failing on two.
-- Artifacts are ZIP files and drop executable bits. Restore them in a `packageCommand`, or archive the binaries with `tar` before uploading them.
+- Artifacts are ZIP files and drop executable bits. Restore them in a `package-command`, or archive the binaries with `tar` before uploading them.
 - The earlier jobs build the dispatched commit, before `spr`'s release commit, so their files must not depend on what `spr` edits, such as the changelog. `spr` checks and attaches the files, but cannot prove which source an earlier job built them from.
 
 ## Releasing a Patch From a Maintenance Branch
@@ -243,12 +243,12 @@ jobs:
       actions: read
     uses: dblock/swift-package-release/.github/workflows/release.yml@master
     with:
-      bump: next
-      spr-ref: master
+      version: next
+      tool-ref: master
 ```
 
 - `workflows` names your CI workflow. Keep the `branches` filter, or a push elsewhere starts a build that fails. GitHub runs a `workflow_run` workflow only from the default branch, with that branch's file.
-- A build runs only for a successful run of a push to the same repository, on the commit that CI tested. `bump` must name a channel, so CI never makes a release. You can also dispatch the workflow with `bump: next` to build the tip of the branch.
+- A build runs only for a successful run of a push to the same repository, on the commit that CI tested. `version` must name a channel, so CI never makes a release. You can also dispatch the workflow with `version: next` to build the tip of the branch.
 - Keep the concurrency group. GitHub keeps one waiting run per group, so a newer waiting build replaces an older one, and that commit gets no build. A release and a build can run at once. If two builds race, the second fails to push its tag.
 - Grant [the permissions above](#releasing-another-package). With `keep`, `contents: write` also deletes old builds.
 - Nothing is pushed to a branch, so a build does not trigger CI. To retry, rerun the workflow.
@@ -259,7 +259,7 @@ Read the last line `spr` printed, fix the cause, and run it again. [Safe Rerun](
 
 - **No tag on the remote.** Nothing was published, so run the release again. A killed process can leave a local tag and release commit: delete the tag and reset to the branch on the remote, such as `origin/master`.
 - **Tag pushed, release not finished.** Run `spr release`, or the workflow with the same inputs.
-- **Commits landed after the failed release.** Run `spr release <version>` with the tag's version, or the workflow with it as `bump`.
+- **Commits landed after the failed release.** Run `spr release <version>` with the tag's version, or the workflow with it as `version`.
 - **An asset differs.** A package command that does not give the same bytes each time cannot complete a release with some assets attached. Compare `gh release view <tag> --json assets` to the inventory in the directory named after "The retained assets are in". In CI that directory is gone with the job, so run the command on a machine to get it. Upload only missing files with `gh release upload <tag> <file>...`, without `--clobber`, and the inventory last. Never replace an asset that differs, since someone may have downloaded it.
 - **Released, but container publication failed.** Read the registry tags it names, fix the cause, and run `spr containers <version>`, or the workflow with `publish-containers`. This also works if the release stopped after all assets were attached but before the images.
 - **Channel build stopped after its tag.** Rerun the workflow, or `spr release <channel>` on the same commit.

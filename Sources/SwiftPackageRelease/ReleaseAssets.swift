@@ -123,7 +123,7 @@ enum ReleaseAssets {
     for pattern in patterns where !matched.contains(pattern) {
       if directories.contains(pattern) {
         throw ReleaseError(
-          "The assets pattern \"\(pattern)\" matches only directories. Archive them in the packageCommand and attach the archives.")
+          "The assets pattern \"\(pattern)\" matches only directories. Archive them in the package-command and attach the archives.")
       }
       throw ReleaseError("The assets pattern \"\(pattern)\" matches no file.")
     }

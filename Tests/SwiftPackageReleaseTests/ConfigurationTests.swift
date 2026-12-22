@@ -17,12 +17,12 @@ import Testing
     #expect(configuration.changelog == "CHANGELOG.md")
     #expect(configuration.tagPrefix == "")
     #expect(configuration.remote == "origin")
-    #expect(configuration.branch == nil)
+    #expect(configuration.defaultBranch == nil)
     #expect(configuration.branches == nil)
     #expect(configuration.destinations == [.github])
     #expect(configuration.publishes(to: .github))
     #expect(!configuration.publishes(to: .swiftPackageIndex))
-    #expect(configuration.validate.isEmpty)
+    #expect(configuration.validation.isEmpty)
     #expect(configuration.changelogFormat == .automatic)
   }
 
@@ -30,13 +30,13 @@ import Testing
     let json = """
       {
         "changelog": "CHANGES.md",
-        "tagPrefix": "v",
+        "tag-prefix": "v",
         "remote": "upstream",
-        "branch": "main",
+        "default-branch": "main",
         "branches": ["main", "1-2-stable"],
-        "versionReferences": [{ "file": "X.podspec", "pattern": "version = \\"(.*)\\"" }],
-        "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"(.*)\\"" }],
-        "validate": [["swift", "test"]],
+        "version-references": [{ "file": "X.podspec", "pattern": "version = \\"(.*)\\"" }],
+        "release-references": [{ "file": "README.md", "pattern": "from: \\"(.*)\\"" }],
+        "validation": [["swift", "test"]],
         "destinations": ["swift-package-index"]
       }
       """
@@ -44,11 +44,11 @@ import Testing
     #expect(configuration.changelog == "CHANGES.md")
     #expect(configuration.tagPrefix == "v")
     #expect(configuration.remote == "upstream")
-    #expect(configuration.branch == "main")
+    #expect(configuration.defaultBranch == "main")
     #expect(configuration.branches == ["main", "1-2-stable"])
     #expect(configuration.versionReferences == [Configuration.Reference(file: "X.podspec", pattern: "version = \"(.*)\"")])
     #expect(configuration.releaseReferences == [Configuration.Reference(file: "README.md", pattern: "from: \"(.*)\"")])
-    #expect(configuration.validate == [["swift", "test"]])
+    #expect(configuration.validation == [["swift", "test"]])
     #expect(configuration.destinations == [.swiftPackageIndex])
     #expect(!configuration.publishes(to: .github))
   }
@@ -61,7 +61,7 @@ import Testing
 
   @Test func rejectsAReferenceWithoutAPattern() throws {
     #expect(throws: ReleaseError("Invalid spr.json: missing \"pattern\".")) {
-      try Configuration.load(from: directory(with: #"{ "versionReferences": [{ "file": "x" }] }"#))
+      try Configuration.load(from: directory(with: #"{ "version-references": [{ "file": "x" }] }"#))
     }
   }
 
@@ -86,32 +86,32 @@ import Testing
     ("github-release-notes", .githubReleaseNotes),
   ])
   func readsTheChangelogFormat(_ name: String, _ expected: Configuration.ChangelogFormat) throws {
-    let configuration = try Configuration.load(from: directory(with: #"{ "changelogFormat": "\#(name)" }"#))
+    let configuration = try Configuration.load(from: directory(with: #"{ "changelog-format": "\#(name)" }"#))
     #expect(configuration.changelogFormat == expected)
     #expect(configuration.changelog == "CHANGELOG.md")
   }
 
   @Test func rejectsAnUnknownChangelogFormat() throws {
     let known = "automatic, intridea, keep-a-changelog, github-release-notes"
-    #expect(throws: ReleaseError("Invalid spr.json: unknown changelogFormat \"keepachangelog\". Use \(known).")) {
-      try Configuration.load(from: directory(with: #"{ "changelogFormat": "keepachangelog" }"#))
+    #expect(throws: ReleaseError("Invalid spr.json: unknown changelog-format \"keepachangelog\". Use \(known).")) {
+      try Configuration.load(from: directory(with: #"{ "changelog-format": "keepachangelog" }"#))
     }
   }
 
   @Test func rejectsAChangelogPathWithGitHubReleaseNotes() throws {
     #expect(
       throws: ReleaseError(
-        "Invalid spr.json: the github-release-notes changelogFormat reads no changelog, so remove \"changelog\".")
+        "Invalid spr.json: the github-release-notes changelog-format reads no changelog, so remove \"changelog\".")
     ) {
-      try Configuration.load(from: directory(with: #"{ "changelogFormat": "github-release-notes", "changelog": "CHANGELOG.md" }"#))
+      try Configuration.load(from: directory(with: #"{ "changelog-format": "github-release-notes", "changelog": "CHANGELOG.md" }"#))
     }
   }
 
   @Test(arguments: [#"[]"#, #"["swift-package-index"]"#])
   func rejectsGitHubReleaseNotesWithoutAGitHubRelease(_ destinations: String) throws {
-    #expect(throws: ReleaseError("Invalid spr.json: the github-release-notes changelogFormat needs the github destination.")) {
+    #expect(throws: ReleaseError("Invalid spr.json: the github-release-notes changelog-format needs the github destination.")) {
       try Configuration.load(
-        from: directory(with: #"{ "changelogFormat": "github-release-notes", "destinations": \#(destinations) }"#))
+        from: directory(with: #"{ "changelog-format": "github-release-notes", "destinations": \#(destinations) }"#))
     }
   }
 
@@ -155,7 +155,7 @@ import Testing
     let configuration = try Configuration.load(
       from: directory(
         with:
-          #"{ "assets": ["out/*.zip"], "packageCommand": ["make", "zip"], "artifactCheckCommand": ["make", "check", "{artifact-directory}"] }"#
+          #"{ "assets": ["out/*.zip"], "package-command": ["make", "zip"], "artifact-check-command": ["make", "check", "{artifact-directory}"] }"#
       ))
     #expect(configuration.assets == ["out/*.zip"])
     #expect(configuration.packageCommand == ["make", "zip"])
@@ -166,22 +166,25 @@ import Testing
 
   @Test(arguments: [
     (#"{ "assets": [] }"#, "Invalid spr.json: assets lists no file."),
-    (#"{ "assets": ["a"], "artifactCheckCommand": ["true"] }"#, "Invalid spr.json: assets need a packageCommand or a download."),
-    (#"{ "assets": ["a"], "packageCommand": ["true"] }"#, "Invalid spr.json: assets need an artifactCheckCommand."),
-    (#"{ "packageCommand": ["true"] }"#, "Invalid spr.json: packageCommand needs assets."),
-    (#"{ "artifactCheckCommand": ["true"] }"#, "Invalid spr.json: artifactCheckCommand needs assets."),
-    (#"{ "assets": ["a"], "packageCommand": [], "artifactCheckCommand": ["true"] }"#, "Invalid spr.json: packageCommand is empty."),
-    (#"{ "assets": ["a"], "packageCommand": ["true"], "artifactCheckCommand": [""] }"#, "Invalid spr.json: artifactCheckCommand is empty."),
+    (#"{ "assets": ["a"], "artifact-check-command": ["true"] }"#, "Invalid spr.json: assets need a package-command or a download."),
+    (#"{ "assets": ["a"], "package-command": ["true"] }"#, "Invalid spr.json: assets need an artifact-check-command."),
+    (#"{ "package-command": ["true"] }"#, "Invalid spr.json: package-command needs assets."),
+    (#"{ "artifact-check-command": ["true"] }"#, "Invalid spr.json: artifact-check-command needs assets."),
+    (#"{ "assets": ["a"], "package-command": [], "artifact-check-command": ["true"] }"#, "Invalid spr.json: package-command is empty."),
     (
-      #"{ "assets": ["a"], "packageCommand": ["true"], "artifactCheckCommand": ["true"], "destinations": [] }"#,
+      #"{ "assets": ["a"], "package-command": ["true"], "artifact-check-command": [""] }"#,
+      "Invalid spr.json: artifact-check-command is empty."
+    ),
+    (
+      #"{ "assets": ["a"], "package-command": ["true"], "artifact-check-command": ["true"], "destinations": [] }"#,
       "Invalid spr.json: assets are attached to the GitHub Release, so they need the github destination."
     ),
     (
-      #"{ "assets": ["../a"], "packageCommand": ["true"], "artifactCheckCommand": ["true"] }"#,
+      #"{ "assets": ["../a"], "package-command": ["true"], "artifact-check-command": ["true"] }"#,
       "Invalid spr.json: the assets pattern \"../a\" must be relative to the package root, without .. or empty segments."
     ),
     (
-      #"{ "assets": ["a{b"], "packageCommand": ["true"], "artifactCheckCommand": ["true"] }"#,
+      #"{ "assets": ["a{b"], "package-command": ["true"], "artifact-check-command": ["true"] }"#,
       "Invalid spr.json: the assets pattern is not a glob. The glob \"a{b\" has a { without a closing }."
     ),
   ])
@@ -191,17 +194,17 @@ import Testing
 
   @Test func readsTheCallbacks() throws {
     let configuration = try Configuration.load(
-      from: directory(with: #"{ "success": ["scripts/notify", "released"], "failure": ["scripts/notify", "failed"] }"#))
-    #expect(configuration.success == ["scripts/notify", "released"])
-    #expect(configuration.failure == ["scripts/notify", "failed"])
-    #expect(Configuration().success == nil)
-    #expect(Configuration().failure == nil)
+      from: directory(with: #"{ "success-command": ["scripts/notify", "released"], "failure-command": ["scripts/notify", "failed"] }"#))
+    #expect(configuration.successCommand == ["scripts/notify", "released"])
+    #expect(configuration.failureCommand == ["scripts/notify", "failed"])
+    #expect(Configuration().successCommand == nil)
+    #expect(Configuration().failureCommand == nil)
   }
 
   @Test(arguments: [
-    (#"{ "success": [] }"#, "Invalid spr.json: success is empty."),
-    (#"{ "failure": [""] }"#, "Invalid spr.json: failure is empty."),
-    (#"{ "success": "scripts/notify" }"#, "Invalid spr.json: success has the wrong type."),
+    (#"{ "success-command": [] }"#, "Invalid spr.json: success-command is empty."),
+    (#"{ "failure-command": [""] }"#, "Invalid spr.json: failure-command is empty."),
+    (#"{ "success-command": "scripts/notify" }"#, "Invalid spr.json: success-command has the wrong type."),
   ])
   func rejectsInvalidCallbacks(_ json: String, _ message: String) throws {
     #expect(throws: ReleaseError(message)) { try Configuration.load(from: directory(with: json)) }
@@ -209,7 +212,7 @@ import Testing
 
   @Test func readsTheVerificationSettings() throws {
     let configuration = try Configuration.load(
-      from: directory(with: #"{ "verificationAttempts": 60, "verificationDelaySeconds": 0 }"#))
+      from: directory(with: #"{ "verification-attempts": 60, "verification-delay-seconds": 0 }"#))
     #expect(configuration.verificationAttempts == 60)
     #expect(configuration.verificationDelaySeconds == 0)
     #expect(Configuration().verificationAttempts == 6)
@@ -218,8 +221,8 @@ import Testing
   }
 
   @Test(arguments: [
-    (#"{ "verificationAttempts": 0 }"#, "Invalid spr.json: verificationAttempts must be from 1 to 60."),
-    (#"{ "verificationDelaySeconds": 61 }"#, "Invalid spr.json: verificationDelaySeconds must be from 0 to 60."),
+    (#"{ "verification-attempts": 0 }"#, "Invalid spr.json: verification-attempts must be from 1 to 60."),
+    (#"{ "verification-delay-seconds": 61 }"#, "Invalid spr.json: verification-delay-seconds must be from 0 to 60."),
   ])
   func rejectsInvalidVerificationSettings(_ json: String, _ message: String) throws {
     #expect(throws: ReleaseError(message)) { try Configuration.load(from: directory(with: json)) }
@@ -227,19 +230,19 @@ import Testing
 
   @Test func readsTheWorkflow() throws {
     #expect(try Configuration.load(from: directory(with: #"{ "workflow": "semantic" }"#)).workflow == .semantic)
-    #expect(try Configuration.load(from: directory(with: #"{ "workflow": "standard" }"#)).workflow == .standard)
-    #expect(Configuration().workflow == .standard)
-    let standard = try Configuration.load(
-      from: directory(with: #"{ "workflow": "standard", "changelog": "CHANGES.md", "branches": ["master"] }"#))
-    #expect(standard.changelog == "CHANGES.md")
+    #expect(try Configuration.load(from: directory(with: #"{ "workflow": "numeric" }"#)).workflow == .numeric)
+    #expect(Configuration().workflow == .numeric)
+    let numeric = try Configuration.load(
+      from: directory(with: #"{ "workflow": "numeric", "changelog": "CHANGES.md", "branches": ["master"] }"#))
+    #expect(numeric.changelog == "CHANGES.md")
   }
 
   @Test(arguments: [
-    (#"{ "workflow": "numeric" }"#, "Invalid spr.json: unknown workflow \"numeric\". Use standard, semantic."),
+    (#"{ "workflow": "standard" }"#, "Invalid spr.json: unknown workflow \"standard\". Use numeric, semantic."),
     (#"{ "workflow": "semantic", "changelog": "CHANGES.md" }"#, "Invalid spr.json: the semantic workflow does not take \"changelog\"."),
     (
-      #"{ "workflow": "semantic", "changelogFormat": "intridea" }"#,
-      "Invalid spr.json: the semantic workflow does not take \"changelogFormat\"."
+      #"{ "workflow": "semantic", "changelog-format": "intridea" }"#,
+      "Invalid spr.json: the semantic workflow does not take \"changelog-format\"."
     ),
     (#"{ "workflow": "semantic", "branches": ["master"] }"#, "Invalid spr.json: the semantic workflow does not take \"branches\"."),
   ])
@@ -255,14 +258,14 @@ import Testing
 
   @Test func rejectsAnUnknownNextVersion() {
     #expect(throws: ReleaseError.self) {
-      try JSONDecoder().decode(Configuration.self, from: Data(#"{ "nextVersion": "minor" }"#.utf8))
+      try JSONDecoder().decode(Configuration.self, from: Data(#"{ "next-version": "minor" }"#.utf8))
     }
   }
 
   @Test(arguments: ["[]", #"["patch"]"#, #"["major", "major"]"#])
   func rejectsInvalidFloatingTags(_ value: String) {
     #expect(throws: ReleaseError.self) {
-      try JSONDecoder().decode(Configuration.self, from: Data(#"{ "floatingTags": \#(value) }"#.utf8))
+      try JSONDecoder().decode(Configuration.self, from: Data(#"{ "floating-tags": \#(value) }"#.utf8))
     }
   }
 }

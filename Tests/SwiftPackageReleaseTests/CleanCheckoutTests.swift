@@ -13,14 +13,14 @@ import Testing
 
   @Test func namesTheIgnoreLinesForSwiftPackageManagerOutput() {
     let message = CleanCheckout.message(
-      "The validate commands changed the checkout",
+      "The validation commands changed the checkout",
       changes: [
         CheckoutChange(status: "??", path: ".build/"), CheckoutChange(status: "??", path: "Benchmarks/.swiftpm/"),
         CheckoutChange(status: "??", path: "Package.resolved"), CheckoutChange(status: " M", path: "README.md"),
       ])
     #expect(
       message == """
-        The validate commands changed the checkout (4 paths):
+        The validation commands changed the checkout (4 paths):
           ?? .build/
           ?? Benchmarks/.swiftpm/
           ?? Package.resolved

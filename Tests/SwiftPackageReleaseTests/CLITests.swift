@@ -49,7 +49,7 @@ import Testing
 
   @Test(arguments: [
     ["bogus"], ["--bogus"], ["version", "extra"], ["release", "1.0.0", "extra"], ["release", "huge"], ["release", "--date"],
-    ["release", "--directory"],
+    ["release", "--root"],
     ["release", "--date", "yesterday"], ["release", "--date", "2026-12-15"], ["release", "--date", "2026/1/5"],
   ])
   func rejectsBadUsage(_ arguments: [String]) {
@@ -106,7 +106,7 @@ import Testing
   @Test func usesTheGivenDateAndDirectory() throws {
     let repository = try TestRepository(configuration: #"{ "destinations": [] }"#)
     defer { repository.remove() }
-    let result = run(["--directory", repository.work.path, "release", "1.3.0", "--date", "2030/01/02"], in: nowhere)
+    let result = run(["--root", repository.work.path, "release", "1.3.0", "--date", "2030/01/02"], in: nowhere)
     #expect(result.status == 0)
     #expect(try repository.read("CHANGELOG.md").contains("## 1.3.0 (2030/01/02)"))
   }
@@ -114,7 +114,7 @@ import Testing
   @Test func usesARelativeDirectory() throws {
     let repository = try TestRepository()
     defer { repository.remove() }
-    let result = run(["--directory", "work", "version"], in: repository.directory)
+    let result = run(["--root", "work", "version"], in: repository.directory)
     #expect(result.status == 0)
     #expect(result.output == "1.2.0")
   }
@@ -137,7 +137,7 @@ import Testing
   }
 
   @Test func generatesGitHubReleaseNotesFromTheConfiguredRemote() throws {
-    let repository = try TestRepository(configuration: #"{ "changelogFormat": "github-release-notes" }"#)
+    let repository = try TestRepository(configuration: #"{ "changelog-format": "github-release-notes" }"#)
     defer { repository.remove() }
     try repository.pretendToBeOnGitHub("git@github.com:example/notes.git")
     let gh = ScriptedRunner()
@@ -156,7 +156,7 @@ import Testing
   }
 
   @Test func requiresAGitHubRemoteForGitHubReleaseNotes() throws {
-    let repository = try TestRepository(configuration: #"{ "changelogFormat": "github-release-notes" }"#)
+    let repository = try TestRepository(configuration: #"{ "changelog-format": "github-release-notes" }"#)
     defer { repository.remove() }
     let result = run(["release", "minor", "--dry-run"], in: repository.work)
     #expect(result.status == 1)
@@ -170,7 +170,7 @@ import Testing
     let handoff = repository.directory.appendingPathComponent("handoff")
     try FileManager.default.createDirectory(at: handoff, withIntermediateDirectories: true)
     let result = run(
-      ["release", "--dry-run", "--attestations", "build-provenance", "--attestation-directory", "handoff", "--directory", "work"],
+      ["release", "--dry-run", "--attestations", "build-provenance", "--attestation-directory", "handoff", "--root", "work"],
       in: repository.directory)
     #expect(result.status == 0, "\(result.error)")
     #expect(result.output.contains("Before the tag, the assets and their inventory would be attested, and the attestations checked."))
@@ -191,7 +191,7 @@ import Testing
     let repository = try TestRepository(
       files: [".gitignore": ".build/\n"],
       configuration:
-        #"{ "destinations": ["github"], "assets": [".build/a.zip"], "packageCommand": ["sh", "-c", "mkdir -p .build && echo a > .build/a.zip"], "artifactCheckCommand": ["true"] }"#
+        #"{ "destinations": ["github"], "assets": [".build/a.zip"], "package-command": ["sh", "-c", "mkdir -p .build && echo a > .build/a.zip"], "artifact-check-command": ["true"] }"#
     )
     defer { repository.remove() }
     if let remote { try repository.pretendToBeOnGitHub(remote) }
