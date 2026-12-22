@@ -22,7 +22,13 @@ The latest released version is the highest `MAJOR.MINOR.PATCH` or `MAJOR.MINOR.P
 
 The exit status is 0 on success, 1 when a check or a step failed, and 64 for a usage error. Errors go to standard error.
 
-### Prereleases
+### Safe Rerun
+
+A release that stops after its tag is pushed is finished by running it again. `spr` saves no state. It reads the remote tags, the GitHub Release and its assets, and the files, and makes only what is missing: the GitHub Release with the notes of the tag, the assets rebuilt from the tagged commit, and the next version. The tag never moves. The `validate` commands are not run again, since the tagged commit passed them. With the `container` destination, rebuilt assets are published as images, and otherwise the output names `spr containers <version>`.
+
+Without a version, or with `major`, `minor`, or `patch`, `spr` picks up an unfinished release only at the checked out commit, or below it when the checkout is the next development commit. With the version of the tag, it finishes that release wherever it is in the history of the branch. Naming a different version there stops until the unfinished release is done. After other commits, a different version releases as usual and leaves the unfinished one as it is. The next version is also started on top of later commits when nothing there has moved on from the release. Only an annotated tag made by `spr` counts. A dry run names what is missing and changes nothing.
+
+## Prereleases
 
 A version such as `1.3.0-rc.1`, in the changelog heading or as the argument, is a prerelease. Swift Package Manager resolves prerelease tags, but only for a requirement that names one, so a package that depends on `from: "1.2.0"` does not pick up `1.3.0-rc.1`.
 

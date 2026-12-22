@@ -97,6 +97,8 @@ final class FakeHost: ReleaseHost, @unchecked Sendable {
   var uploads: [String] = []
   var failToAttach = false
 
+  func assetNames(tag: String) throws -> [String] { assets[tag].map { Array($0.keys) } ?? [] }
+
   func attachAssets(tag: String, assets list: [ReleaseAsset], from directory: URL) throws -> [String] {
     if failToAttach { throw ReleaseError("Attaching the assets failed.") }
     var uploaded: [String] = []

@@ -164,6 +164,19 @@ public struct Git: Sendable {
     try tags().contains(tag)
   }
 
+  /// The first line of the message of a commit.
+  public func subject(of commit: String) throws -> String { try run(["log", "-1", "--format=%s", commit, "--"]) }
+
+  /// Whether the commit is in this repository.
+  public func hasCommit(_ commit: String) throws -> Bool {
+    try runner.run("git", ["cat-file", "-e", "\(commit)^{commit}"], in: root).status == 0
+  }
+
+  /// Deletes a tag of this repository only, for a tag that never reached a remote.
+  public func deleteLocalTag(_ name: String) throws {
+    try run(["tag", "--delete", name])
+  }
+
   /// Commits the given files, and nothing else, with the message.
   public func commit(paths: [String], message: String) throws {
     try run(["add", "--"] + paths)

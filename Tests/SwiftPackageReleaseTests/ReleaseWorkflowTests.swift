@@ -409,7 +409,7 @@ import Testing
     defer { repository.remove() }
     let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "push"]) })
     let error = thrownError { try repository.workflow(runner: runner).run(bump: nil, date: date, dryRun: false) }
-    #expect(error?.message.contains("see RELEASING for recovery") == true)
+    #expect(error?.message.hasSuffix("Nothing was pushed, so the tag and the release commit were undone.") == true)
     #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") == nil)
   }
 
@@ -1038,7 +1038,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     let error = thrownError {
       try workflow(repository, notes: notes, host: host, capture: capture).run(bump: .minor, date: date, dryRun: false)
     }
-    #expect(error?.message.contains("see RELEASING for recovery") == true)
+    #expect(error?.message.contains("run spr release 1.3.0 to finish the release") == true)
     // The tag is public, and the log holds the exact notes to finish the release with, without asking GitHub again.
     #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") != nil)
     let printed = try #require(capture.lines.firstIndex(of: "Generated the release notes:"))

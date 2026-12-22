@@ -9,6 +9,8 @@ public protocol ReleaseHost: Sendable {
   /// Attaches files from a directory to the release, in order. A hosted asset with the same name, size, and SHA-256 is kept, one that
   /// differs stops with an error and is never replaced, and the others are uploaded. Returns the names it uploaded.
   func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String]
+  /// The names of the files attached to the release, for finishing one that an earlier run left without some.
+  func assetNames(tag: String) throws -> [String]
   /// The published releases, without drafts, for removing old builds of a prerelease channel.
   func publishedReleases() throws -> [HostedRelease]
   /// Deletes a release and its tag, for removing old builds of a prerelease channel.
@@ -29,6 +31,10 @@ public struct HostedRelease: Equatable, Sendable {
 extension ReleaseHost {
   public func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String] {
     throw ReleaseError("This release host cannot attach assets.")
+  }
+
+  public func assetNames(tag: String) throws -> [String] {
+    throw ReleaseError("This release host cannot list assets.")
   }
 
   public func publishedReleases() throws -> [HostedRelease] {
@@ -62,6 +68,10 @@ public struct GitHubCLIHost: ReleaseHost {
 
   public func releaseExists(tag: String) throws -> Bool {
     try runner.run("gh", ["release", "view", tag], in: root).status == 0
+  }
+
+  public func assetNames(tag: String) throws -> [String] {
+    try hostedAssets(tag: tag).values.filter { $0.state ?? "uploaded" == "uploaded" }.map(\.name)
   }
 
   public func publishedReleases() throws -> [HostedRelease] {
