@@ -1172,7 +1172,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     try repository.gitWork("checkout", "--quiet", "master")
     let notes = FakeNotes()
     let plan = try workflow(repository, notes: notes).plan(bump: .exact(Version(major: 2, minor: 0, patch: 0)), date: date)
-    #expect(plan.latest == Version(major: 1, minor: 5, patch: 0))
+    #expect(plan.latest == Version(major: 1, minor: 2, patch: 0))
     #expect(notes.requests.map(\.previousTag) == ["v1.2.0"])
     #expect(notes.requests.map(\.tag) == ["v2.0.0"])
   }
@@ -1321,7 +1321,10 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     // Compared with the shell's own physical path, since macOS reaches temporary directories through a symbolic link.
     let expected = try ProcessRunner().output("pwd", ["-P"], in: root)
     #expect(result["PWD"] == expected)
-    let documented = ["SPR_STATUS", "SPR_RELEASE_VERSION", "SPR_TAG", "SPR_RELEASE_COMMIT", "SPR_ERROR", "SPR_VERIFICATION"]
+    let documented = [
+      "SPR_STATUS", "SPR_RELEASE_VERSION", "SPR_TAG", "SPR_RELEASE_COMMIT", "SPR_ERROR", "SPR_VERIFICATION", "SPR_NEXT_VERSION",
+      "SPR_CHANNEL",
+    ]
     return result.filter { documented.contains($0.key) }
   }
 
@@ -1334,7 +1337,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     #expect(
       try variables(record, root: repository.work) == [
         "SPR_STATUS": "success", "SPR_RELEASE_VERSION": "1.3.0", "SPR_TAG": "1.3.0", "SPR_RELEASE_COMMIT": releaseCommit,
-        "SPR_ERROR": "", "SPR_VERIFICATION": "verified",
+        "SPR_ERROR": "", "SPR_VERIFICATION": "verified", "SPR_NEXT_VERSION": "1.3.1", "SPR_CHANNEL": "",
       ])
     // It runs after everything else.
     #expect(capture.lines.last?.hasPrefix("Running sh -c") == true)
@@ -1351,7 +1354,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     #expect(
       try variables(record, root: repository.work) == [
         "SPR_STATUS": "failure", "SPR_RELEASE_VERSION": "", "SPR_TAG": "", "SPR_RELEASE_COMMIT": "", "SPR_ERROR": message,
-        "SPR_VERIFICATION": "",
+        "SPR_VERIFICATION": "", "SPR_NEXT_VERSION": "", "SPR_CHANNEL": "",
       ])
   }
 
@@ -1362,7 +1365,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     #expect(
       try variables(record, root: repository.work) == [
         "SPR_STATUS": "failure", "SPR_RELEASE_VERSION": "1.3.0", "SPR_TAG": "1.3.0", "SPR_RELEASE_COMMIT": "",
-        "SPR_ERROR": error?.message ?? "", "SPR_VERIFICATION": "",
+        "SPR_ERROR": error?.message ?? "", "SPR_VERIFICATION": "", "SPR_NEXT_VERSION": "1.3.1", "SPR_CHANNEL": "",
       ])
   }
 
@@ -1591,11 +1594,11 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     #expect(plan.version == Version(major: 1, minor: 2, patch: 1))
   }
 
-  @Test func startsTheNextPatchVersionInVersionReferences() throws {
+  @Test func startsTheNextPatchVersionInVersionReferencesWhenAsked() throws {
     let repository = try repository(
       ["feat: new"],
       configuration:
-        #"{ "workflow": "semantic", "version-references": [{ "file": "X.podspec", "pattern": "s\\.version = \"([^\"]+)\"" }] }"#
+        #"{ "workflow": "semantic", "next-version": "patch", "version-references": [{ "file": "X.podspec", "pattern": "s\\.version = \"([^\"]+)\"" }] }"#
     )
     defer { repository.remove() }
     try repository.write("X.podspec", "s.version = \"1.2.0\"\n")
@@ -1606,6 +1609,20 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     #expect(try repository.read("X.podspec") == "s.version = \"1.3.1\"\n")
     #expect(try repository.gitRemote("log", "--format=%s", "-2", "master") == "Preparing next development iteration, 1.3.1.\nRelease 1.3.0")
     #expect(try repository.read("CHANGELOG.md") == changelog)
+  }
+
+  @Test func startsNoNextVersionByDefault() throws {
+    let repository = try repository(
+      ["feat: new"],
+      configuration:
+        #"{ "workflow": "semantic", "version-references": [{ "file": "X.podspec", "pattern": "s\\.version = \"([^\"]+)\"" }] }"#
+    )
+    defer { repository.remove() }
+    try repository.write("X.podspec", "s.version = \"1.2.0\"\n")
+    try repository.commit("chore: add a podspec")
+    try repository.workflow().run(bump: nil, date: date, dryRun: false)
+    #expect(try repository.read("X.podspec") == "s.version = \"1.3.0\"\n")
+    #expect(try repository.gitRemote("log", "--format=%s", "-1", "master") == "Release 1.3.0")
   }
 
   @Test func needsAFirstVersionToBump() throws {

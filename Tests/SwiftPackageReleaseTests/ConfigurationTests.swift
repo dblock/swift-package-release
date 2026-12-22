@@ -230,6 +230,9 @@ import Testing
 
   @Test func readsTheWorkflow() throws {
     #expect(try Configuration.load(from: directory(with: #"{ "workflow": "semantic" }"#)).workflow == .semantic)
+    #expect(try Configuration.load(from: directory(with: #"{ "workflow": "semantic" }"#)).nextVersion == .disabled)
+    #expect(try Configuration.load(from: directory(with: #"{ "workflow": "semantic", "next-version": "patch" }"#)).nextVersion == .patch)
+    #expect(Configuration().nextVersion == .patch)
     #expect(try Configuration.load(from: directory(with: #"{ "workflow": "numeric" }"#)).workflow == .numeric)
     #expect(Configuration().workflow == .numeric)
     let numeric = try Configuration.load(

@@ -6,6 +6,12 @@ public protocol ReleaseHost: Sendable {
   /// is true, it is marked as a prerelease.
   func createRelease(tag: String, title: String, notes: String, latest: Bool, prerelease: Bool) throws
   func releaseExists(tag: String) throws -> Bool
+  /// The flags of the release of a tag, for correcting them on a rerun, or nil when the host cannot tell.
+  func releaseFlags(tag: String) throws -> ReleaseFlags?
+  /// The tag of the release that is shown as the latest, or nil when there is none or it cannot be read.
+  func latestReleaseTag() throws -> String?
+  /// Changes the flags of an existing release. When `latest` is true, it is shown as the latest release.
+  func updateRelease(tag: String, latest: Bool, prerelease: Bool) throws
   /// Attaches files from a directory to the release, in order. A hosted asset with the same name, size, and SHA-256 is kept, one that
   /// differs stops with an error and is never replaced, and the others are uploaded. Returns the names it uploaded.
   func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String]
@@ -28,7 +34,27 @@ public struct HostedRelease: Equatable, Sendable {
   }
 }
 
+/// How a host shows a release.
+public struct ReleaseFlags: Equatable, Sendable {
+  /// Whether it is the release that is shown as the latest.
+  public let latest: Bool
+  public let prerelease: Bool
+
+  public init(latest: Bool, prerelease: Bool) {
+    self.latest = latest
+    self.prerelease = prerelease
+  }
+}
+
 extension ReleaseHost {
+  public func releaseFlags(tag: String) throws -> ReleaseFlags? { nil }
+
+  public func latestReleaseTag() throws -> String? { nil }
+
+  public func updateRelease(tag: String, latest: Bool, prerelease: Bool) throws {
+    throw ReleaseError("This release host cannot change releases.")
+  }
+
   public func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String] {
     throw ReleaseError("This release host cannot attach assets.")
   }
@@ -68,6 +94,28 @@ public struct GitHubCLIHost: ReleaseHost {
 
   public func releaseExists(tag: String) throws -> Bool {
     try runner.run("gh", ["release", "view", tag], in: root).status == 0
+  }
+
+  /// Nil for a draft, which GitHub does not show, and cannot mark as the latest release.
+  public func releaseFlags(tag: String) throws -> ReleaseFlags? {
+    let view = ["release", "view", tag, "--json", "isDraft,isPrerelease", "--jq", "[.isDraft, .isPrerelease] | @tsv"]
+    let marks = try runner.output("gh", view, in: root).split(whereSeparator: \.isWhitespace)
+    guard marks.first != "true" else { return nil }
+    return ReleaseFlags(latest: try latestReleaseTag() == tag, prerelease: marks.last == "true")
+  }
+
+  public func latestReleaseTag() throws -> String? {
+    let arguments = ["api", "repos/{owner}/{repo}/releases/latest", "--jq", ".tag_name"]
+    let latest = try runner.run("gh", arguments, in: root)
+    // GitHub answers 404 when no release is the latest, such as when all are prereleases.
+    if latest.status != 0, latest.error.contains("HTTP 404") { return nil }
+    guard latest.status == 0 else { throw ReleaseError("Cannot read the latest GitHub Release: \(latest.error)") }
+    return latest.output.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  public func updateRelease(tag: String, latest: Bool, prerelease: Bool) throws {
+    let options = [latest ? "--latest" : "--latest=false", "--prerelease=\(prerelease)"]
+    try runner.output("gh", ["release", "edit", tag] + options, in: root)
   }
 
   public func assetNames(tag: String) throws -> [String] {

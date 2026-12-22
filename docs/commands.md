@@ -26,7 +26,7 @@ The exit status is 0 on success, 1 when a check or a step failed, and 64 for a u
 - Without an argument, the version is the one in the changelog heading, such as `## 1.3.0 (Next)`. An argument overrides it.
 - Give an argument with a plain `## Next` or `## [Unreleased]` heading, and with [GitHub Release Notes](changelog.md#github-release-notes).
 - With the [semantic workflow](configuration.md#semantic-workflow), the commits choose the version unless you give one.
-- The latest release is the highest `MAJOR.MINOR.PATCH` or `MAJOR.MINOR.PATCH-PRERELEASE` tag, after the `tag-prefix`, in [SemVer](https://semver.org) order. Other tags, including ones with build metadata, are ignored. On a [maintenance branch](configuration.md#maintenance-branches), only tags in the history of that branch count.
+- The latest release is the highest `MAJOR.MINOR.PATCH` or `MAJOR.MINOR.PATCH-PRERELEASE` tag, after the `tag-prefix`, in [SemVer](https://semver.org) order. Other tags, including ones with build metadata, are ignored. For a release, only tags in the history of the checked out branch count, so that a [maintenance branch](configuration.md#maintenance-branches) can release an older line. A shallow clone is refused.
 - The first release needs an exact version, except with the semantic workflow, which releases `1.0.0`.
 
 ### Checks
@@ -36,7 +36,7 @@ The exit status is 0 on success, 1 when a check or a step failed, and 64 for a u
 - The changelog has an unreleased section with at least one entry besides the placeholder. With GitHub Release Notes, the generated notes have at least one entry. With the semantic workflow, a commit since the last release calls for a release, or you give the version.
 - The checkout has no uncommitted or untracked files. `spr` lists them. For `.build/`, `.swiftpm/`, and `Package.resolved`, it also names the lines to add to the `.gitignore` at the root of the repository, such as `/.build/`.
 - The checkout is on the release branch, which is the remote's default branch unless `default-branch` says otherwise, or on a branch listed in `branches`, and at the tip of that branch on the remote.
-- The new version is greater than the latest release, and its tag does not exist locally or on the remote.
+- The new version is greater than every release in the history of the branch, and its tag does not exist locally or on the remote.
 - Every reference pattern in `spr.json` matches its file.
 - The remote accepts a push, checked with `git push --dry-run`, which sends nothing. A read-only token fails here.
 - On GitHub Actions with the `github` destination, no [repository rule](#repository-rules) rejects the push.
@@ -73,12 +73,13 @@ with:
 
 ### Safe Rerun
 
-If a release stops after its tag is pushed, run it again. `spr` creates only what is missing: the GitHub Release with the notes of the tag, the assets rebuilt from the tagged commit, floating tags, and the next version. It does not run `validation` again. With the `container` destination, rebuilt assets are published as images, and otherwise the output names `spr containers <version>`. A dry run names what is missing.
+If a release stops after its tag is pushed, run it again. `spr` creates only what is missing: the GitHub Release with the notes of the tag, the assets rebuilt from the tagged commit, floating tags, and the next version. It also corrects a GitHub Release that is wrongly marked, or not marked, as a prerelease or as the latest release. It does not run `validation` again. With the `container` destination, rebuilt assets are published as images, and otherwise the output names `spr containers <version>`. A dry run names what is missing.
 
 Which release it finishes:
 
 - Without a version, or with `major`, `minor`, or `patch`: an unfinished release at the checked out commit, or just below it when the checkout is the next development commit.
 - With the version of the tag: that release, wherever it is in the history of the branch.
+- With `major`, `minor`, `patch`, or a different version, wrong flags alone neither take over the run nor stop it.
 - With a different version: it stops until the unfinished release is done, unless other commits have landed since. Then it releases as usual and leaves the unfinished one as it is.
 
 The next version is also started on top of later commits when nothing there has moved on from the release. Only an annotated tag made by `spr` counts. See [Recovery](../RELEASING.md#recovery) for each way a release can stop.
@@ -148,7 +149,7 @@ See [Prerelease Channels](https://github.com/dblock/releases-as-code/blob/master
 - The checkout is clean and on the release branch or a [maintenance branch](configuration.md#maintenance-branches), and its commit is in that branch's history on the remote. It may be behind the tip, but not older than the branch's latest release.
 - `spr release` and `spr version` ignore the tags of declared channels. A manual prerelease named like a build, such as `1.3.0-next.2`, is taken for one.
 - If another build pushes the same tag first, the push fails. Run one channel's builds one at a time, in a concurrency group.
-- A rerun for a commit that already has a build of the same release finishes it, with the same tag and notes, without running `validation`. A hosted asset with the same SHA-256 is kept, and one that differs stops the build.
+- A rerun for a commit that already has a build of the same release finishes it, with the same tag and notes, without running `validation`, and marks its GitHub Release as a prerelease that is not the latest. A hosted asset with the same SHA-256 is kept, and one that differs stops the build.
 - With [`keep`](configuration.md#prerelease-channels), older builds are deleted last. A dry run names them. If that fails, the build is still released, the command fails, `failure-command` runs and `success-command` does not, and the next build deletes the rest.
 
 ### Using Prerelease Builds
