@@ -142,7 +142,7 @@ public struct Changelog: Equatable, Sendable {
     case (true, false): return .intridea
     case (false, true): return .keepAChangelog
     case (true, true):
-      throw ReleaseError("The changelog mixes Intridea and Keep a Changelog headings. Set changelogFormat to choose one.")
+      throw ReleaseError("The changelog mixes Intridea and Keep a Changelog headings. Set changelog-format to choose one.")
     case (false, false):
       throw ReleaseError("The changelog has no \"## Next\", \"## <version> (Next)\", or \"## [Unreleased]\" section.")
     }

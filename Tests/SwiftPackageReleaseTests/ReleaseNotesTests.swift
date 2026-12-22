@@ -3,7 +3,7 @@ import Testing
 
 @testable import SwiftPackageRelease
 
-@Suite struct GitHubGeneratedNotesTests {
+@Suite struct GitHubReleaseNotesTests {
   static let body = """
     ## What's Changed
     * Added a thing by @dev in https://github.com/example/example/pull/2
@@ -15,7 +15,7 @@ import Testing
 
   private func generate(_ request: ReleaseNotesRequest, result: CommandResult) throws -> (String, RoutedRunner) {
     let runner = RoutedRunner { executable, _ in executable == "gh" ? result : nil }
-    let notes = GitHubGeneratedNotes(runner: runner, root: FileManager.default.temporaryDirectory, repository: repository)
+    let notes = GitHubReleaseNotes(runner: runner, root: FileManager.default.temporaryDirectory, repository: repository)
     return (try notes.notes(for: request), runner)
   }
 
@@ -60,8 +60,8 @@ import Testing
   }
 
   @Test func keepsEntriesAroundAComment() throws {
-    #expect(GitHubGeneratedNotes.hasEntries("<!-- generated -->\n* Fixed it by @dev"))
-    #expect(GitHubGeneratedNotes.hasEntries("## New Contributors\n* @dev made their first contribution"))
+    #expect(GitHubReleaseNotes.hasEntries("<!-- generated -->\n* Fixed it by @dev"))
+    #expect(GitHubReleaseNotes.hasEntries("## New Contributors\n* @dev made their first contribution"))
   }
 
   @Test func reportsAFailedRequest() throws {

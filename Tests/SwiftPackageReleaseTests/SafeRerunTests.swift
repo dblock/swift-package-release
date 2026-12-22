@@ -172,8 +172,8 @@ import Testing
     let repository = try TestRepository(
       files: [".gitignore": ".build/\n"],
       configuration: #"""
-        { "packageCommand": ["sh", "-c", "mkdir -p .build && echo {release-version} > .build/a.zip"],
-          "artifactCheckCommand": ["true"], "assets": [".build/*.zip"] }
+        { "package-command": ["sh", "-c", "mkdir -p .build && echo {release-version} > .build/a.zip"],
+          "artifact-check-command": ["true"], "assets": [".build/*.zip"] }
         """#)
     defer { repository.remove() }
     let host = FakeHost()

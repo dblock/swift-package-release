@@ -31,7 +31,7 @@ jobs:
       - name: Release With the Action
         uses: ./
         with:
-          directory: ${{ runner.temp }}/package
+          root: ${{ runner.temp }}/package
       - name: Check the Release
         run: git --git-dir="$RUNNER_TEMP/remote.git" rev-parse --verify refs/tags/1.0.0
   package:

@@ -3,20 +3,20 @@ import Testing
 
 @testable import SwiftPackageRelease
 
-@Suite struct ReleaseHooksTests {
+@Suite struct LifecycleHooksTests {
   private let date = "2026/12/15"
 
   private final class Log: @unchecked Sendable {
     var entries: [String] = []
   }
 
-  private func workflow(_ repository: TestRepository, hooks: ReleaseHooks) throws -> ReleaseWorkflow {
+  private func workflow(_ repository: TestRepository, hooks: LifecycleHooks) throws -> ReleaseWorkflow {
     ReleaseWorkflow(
       root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: nil, hooks: hooks)
   }
 
-  private func recording(_ log: Log) -> ReleaseHooks {
-    ReleaseStep.allCases.reduce(ReleaseHooks()) { hooks, step in
+  private func recording(_ log: Log) -> LifecycleHooks {
+    ReleaseStep.allCases.reduce(LifecycleHooks()) { hooks, step in
       hooks.before(step) { _ in log.entries.append("before \(step.rawValue)") }
         .after(step) { _ in log.entries.append("after \(step.rawValue)") }
     }.onSuccess { log.entries.append("success \($0.version)") }
@@ -48,7 +48,7 @@ import Testing
   @Test func commitsWhatHooksChange() throws {
     let repository = try TestRepository(configuration: #"{ "destinations": [] }"#)
     defer { repository.remove() }
-    let hooks = ReleaseHooks().after(.prepare) { context in
+    let hooks = LifecycleHooks().after(.prepare) { context in
       try "\(context.plan.version)\n".write(to: context.root.appendingPathComponent("VERSION"), atomically: true, encoding: .utf8)
     }.before(.next) { context in
       try "\(context.plan.next)\n".write(to: context.root.appendingPathComponent("VERSION"), atomically: true, encoding: .utf8)
@@ -68,7 +68,7 @@ import Testing
     let head = try repository.gitWork("rev-parse", "HEAD")
     let log = Log()
     let stop: ReleaseHook = { _ in throw ReleaseError("Stop.") }
-    let hooks = (step == .push ? ReleaseHooks().before(step, stop) : ReleaseHooks().after(step, stop))
+    let hooks = (step == .push ? LifecycleHooks().before(step, stop) : LifecycleHooks().after(step, stop))
       .onFailure { _, plan in log.entries.append(plan?.version.description ?? "") }
 
     #expect(throws: ReleaseError.self) { try workflow(repository, hooks: hooks).run(bump: nil, date: date, dryRun: false) }
@@ -82,7 +82,7 @@ import Testing
   @Test func saysToRunAgainWhenAHookFailsAfterThePush() throws {
     let repository = try TestRepository(configuration: #"{ "destinations": [] }"#)
     defer { repository.remove() }
-    let hooks = ReleaseHooks().after(.push) { _ in throw ReleaseError("Stop.") }
+    let hooks = LifecycleHooks().after(.push) { _ in throw ReleaseError("Stop.") }
 
     let error = thrownError { try workflow(repository, hooks: hooks).run(bump: nil, date: date, dryRun: false) }
 
@@ -96,7 +96,7 @@ import Testing
     let stop: ReleaseHook = { _ in throw ReleaseError("Stop.") }
 
     for step in [ReleaseStep.prepare, .next] {
-      let hooks = ReleaseHooks().before(step, edit).before(step, stop)
+      let hooks = LifecycleHooks().before(step, edit).before(step, stop)
       #expect(throws: ReleaseError.self) { try workflow(repository, hooks: hooks).run(bump: nil, date: date, dryRun: false) }
       #expect(try repository.gitWork("status", "--porcelain").isEmpty)
     }
@@ -105,7 +105,7 @@ import Testing
   @Test func saysWhenAFailedHookLeavesNothingToFinish() throws {
     let repository = try TestRepository(configuration: #"{ "destinations": [] }"#)
     defer { repository.remove() }
-    let hooks = ReleaseHooks().after(.verify) { _ in throw ReleaseError("Stop.") }
+    let hooks = LifecycleHooks().after(.verify) { _ in throw ReleaseError("Stop.") }
 
     let error = thrownError { try workflow(repository, hooks: hooks).run(bump: nil, date: date, dryRun: false) }
 
@@ -115,7 +115,7 @@ import Testing
   @Test func reportsAReleaseWhoseSuccessHookFails() throws {
     let repository = try TestRepository(configuration: #"{ "destinations": [] }"#)
     defer { repository.remove() }
-    let hooks = ReleaseHooks().onSuccess { _ in throw ReleaseError("Offline.") }
+    let hooks = LifecycleHooks().onSuccess { _ in throw ReleaseError("Offline.") }
 
     let error = thrownError { try workflow(repository, hooks: hooks).run(bump: nil, date: date, dryRun: false) }
 
@@ -125,7 +125,7 @@ import Testing
   @Test func commitsWhatHooksChangeInAChannelBuild() throws {
     let repository = try TestRepository(configuration: #"{ "destinations": [], "channels": { "next": { "destinations": [] } } }"#)
     defer { repository.remove() }
-    let hooks = ReleaseHooks().after(.prepare) { context in
+    let hooks = LifecycleHooks().after(.prepare) { context in
       try "\(context.plan.version)\n".write(to: context.root.appendingPathComponent("VERSION"), atomically: true, encoding: .utf8)
     }
     let workflow = try workflow(repository, hooks: hooks)

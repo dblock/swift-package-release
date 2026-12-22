@@ -84,7 +84,7 @@ public struct ReleaseTestProject: Sendable {
   /// Releases the checkout as `spr release` does, with its `spr.json`, and with the simulated services in place of real ones.
   @discardableResult
   public func release(
-    bump: Bump? = nil, channel: String? = nil, date: String = "2026/01/01", dryRun: Bool = false, hooks: ReleaseHooks = ReleaseHooks(),
+    bump: Bump? = nil, channel: String? = nil, date: String = "2026/01/01", dryRun: Bool = false, hooks: LifecycleHooks = LifecycleHooks(),
     report: @escaping Reporter = { _ in }
   ) throws -> ReleasePlan {
     try ReleaseWorkflow(

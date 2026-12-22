@@ -10,9 +10,9 @@ import Testing
   static let configuration = """
     {
       "channels": { "next": {} },
-      "versionReferences": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
-      "releaseReferences": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
-      "validate": [["true"]]
+      "version-references": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
+      "release-references": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
+      "validation": [["true"]]
     }
     """
 
@@ -90,7 +90,7 @@ import Testing
       "Invalid spr.json: destination \"github\" is listed twice in channels.next.destinations."
     ),
     (
-      #"{ "assets": ["a.zip"], "packageCommand": ["true"], "artifactCheckCommand": ["true"], "channels": { "next": { "destinations": [] } } }"#,
+      #"{ "assets": ["a.zip"], "package-command": ["true"], "artifact-check-command": ["true"], "channels": { "next": { "destinations": [] } } }"#,
       "Invalid spr.json: assets are attached to the GitHub Release, so channels.next needs the github destination."
     ),
   ])
@@ -141,7 +141,7 @@ import Testing
   }
 
   @Test func tagsTheSourceCommitWithoutVersionReferences() throws {
-    let repository = try repository(configuration: #"{ "channels": { "next": {} }, "tagPrefix": "v" }"#, tags: ["v1.2.0"])
+    let repository = try repository(configuration: #"{ "channels": { "next": {} }, "tag-prefix": "v" }"#, tags: ["v1.2.0"])
     defer { repository.remove() }
     let source = try repository.gitWork("rev-parse", "HEAD")
     let capture = Capture()
@@ -251,7 +251,7 @@ import Testing
 
   @Test func leadsToTheReleaseThatTheLatestPrereleaseLeadsTo() throws {
     let repository = try repository(
-      configuration: #"{ "channels": { "next": {} }, "changelogFormat": "github-release-notes" }"#,
+      configuration: #"{ "channels": { "next": {} }, "changelog-format": "github-release-notes" }"#,
       tags: ["1.2.0", "1.3.0-rc.1", "1.3.0-next.1"])
     defer { repository.remove() }
     let notes = FakeNotes()
@@ -407,7 +407,7 @@ import Testing
   @Test func leavesNothingWhenACheckFails() throws {
     let repository = try repository(
       configuration:
-        #"{ "channels": { "next": {} }, "versionReferences": [{ "file": "X.podspec", "pattern": "s\\.version = \"([^\"]+)\"" }], "validate": [["false"]] }"#
+        #"{ "channels": { "next": {} }, "version-references": [{ "file": "X.podspec", "pattern": "s\\.version = \"([^\"]+)\"" }], "validation": [["false"]] }"#
     )
     defer { repository.remove() }
     let source = try repository.gitWork("rev-parse", "HEAD")
@@ -440,9 +440,9 @@ import Testing
     let configuration = """
       {
         "channels": { "next": {} },
-        "versionReferences": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
-        "packageCommand": ["sh", "-c", "mkdir -p .build/out && printf 'zip %s' \\"$SPR_RELEASE_VERSION\\" > .build/out/App.zip"],
-        "artifactCheckCommand": ["true"],
+        "version-references": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
+        "package-command": ["sh", "-c", "mkdir -p .build/out && printf 'zip %s' \\"$SPR_RELEASE_VERSION\\" > .build/out/App.zip"],
+        "artifact-check-command": ["true"],
         "assets": [".build/out/*.zip"]
       }
       """
@@ -584,9 +584,9 @@ import Testing
     let configuration = """
       {
         "channels": { "next": {} },
-        "versionReferences": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
-        "packageCommand": ["sh", "-c", "mkdir -p .build/out && printf 'zip' > .build/out/App.zip"],
-        "artifactCheckCommand": ["true"],
+        "version-references": [{ "file": "X.podspec", "pattern": "s\\\\.version = \\"([^\\"]+)\\"" }],
+        "package-command": ["sh", "-c", "mkdir -p .build/out && printf 'zip' > .build/out/App.zip"],
+        "artifact-check-command": ["true"],
         "assets": [".build/out/*.zip"]
       }
       """
@@ -644,7 +644,7 @@ import Testing
   @Test func reportsTheBuildToTheCallbacks() throws {
     let repository = try repository(
       configuration:
-        #"{ "channels": { "next": {} }, "success": ["sh", "-c", "echo \"$SPR_RELEASE_TAG $SPR_RELEASE_COMMIT\" > .build-callback"] }"#
+        #"{ "channels": { "next": {} }, "success-command": ["sh", "-c", "echo \"$SPR_TAG $SPR_RELEASE_COMMIT\" > .build-callback"] }"#
     )
     defer { repository.remove() }
     try repository.write(".gitignore", ".build-callback\n")
@@ -661,7 +661,7 @@ import Testing
     let output = Capture()
     let error = Capture()
     let status = CLI.run(
-      arguments: ["release", "next", "--dry-run", "--directory", repository.work.path],
+      arguments: ["release", "next", "--dry-run", "--root", repository.work.path],
       directory: repository.work, output: output.reporter, errorOutput: error.reporter)
     #expect(status == 0, "\(error.text)")
     #expect(output.text.contains("Releasing 1.3.0-next.1, a build of the next prerelease channel"))
@@ -751,7 +751,7 @@ struct HookRunner: CommandRunner {
 
   @Test func ordersBuildsByNumber() throws {
     let repository = try TestRepository(
-      files: ReleaseWorkflowTests.files, configuration: #"{ "tagPrefix": "v", "channels": { "next": { "keep": 2 } } }"#,
+      files: ReleaseWorkflowTests.files, configuration: #"{ "tag-prefix": "v", "channels": { "next": { "keep": 2 } } }"#,
       tags: ["v1.2.0", "v1.3.0-next.9", "v1.3.0-next.10"])
     defer { repository.remove() }
     try repository.write("Sources.swift", "// Work.\n")

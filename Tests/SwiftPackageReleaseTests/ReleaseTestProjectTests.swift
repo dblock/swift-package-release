@@ -18,7 +18,7 @@ import Testing
     let project = try project(#"{ "destinations": ["github", "swift-package-index"] }"#, branch: "main")
     defer { project.remove() }
     project.index.status = .unknown
-    let hooks = ReleaseHooks().after(.prepare) {
+    let hooks = LifecycleHooks().after(.prepare) {
       try "\($0.plan.version)\n".write(to: $0.root.appendingPathComponent("VERSION"), atomically: true, encoding: .utf8)
     }
 
@@ -58,9 +58,9 @@ import Testing
     let project = try project(
       #"""
       { "destinations": ["github", "container"],
-        "packageCommand": ["sh", "-c", "mkdir -p dist && echo image > dist/tool.tar"],
+        "package-command": ["sh", "-c", "mkdir -p dist && echo image > dist/tool.tar"],
         "assets": ["dist/*.tar"],
-        "artifactCheckCommand": ["true"],
+        "artifact-check-command": ["true"],
         "containers": [{ "registry": "ghcr.io", "repository": "example/example", "images": ["tool.tar"] }] }
       """#)
     defer { project.remove() }

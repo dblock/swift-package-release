@@ -130,7 +130,7 @@ import Testing
   }
 
   @Test func usesTheTagPrefix() throws {
-    let configuration = #"{ "tagPrefix": "v" }"#
+    let configuration = #"{ "tag-prefix": "v" }"#
     let repository = try repository(tags: ["v1.2.0", "v1.3.0-rc.1"], configuration: configuration)
     defer { repository.remove() }
     try repository.write("CHANGELOG.md", Self.changelog("1.3.0-rc.2"))
@@ -157,7 +157,7 @@ import Testing
     // Captures 1.3.0-beta, but not the next prerelease, 1.3.0-beta.1, which would be written after the push.
     let repository = try repository(
       heading: "1.3.0-beta",
-      configuration: #"{ "versionReferences": [{ "file": "X.podspec", "pattern": "s\\.version = \"([0-9.]+-[a-z]+)" }] }"#)
+      configuration: #"{ "version-references": [{ "file": "X.podspec", "pattern": "s\\.version = \"([0-9.]+-[a-z]+)" }] }"#)
     defer { repository.remove() }
     try repository.write("X.podspec", "s.version = \"1.3.0-alpha\"\n")
     try repository.commit("Alpha")
@@ -178,7 +178,7 @@ import Testing
 
   @Test func refusesAReferenceThatCapturesPartOfThePrerelease() throws {
     let repository = try repository(
-      configuration: #"{ "versionReferences": [{ "file": "X.podspec", "pattern": "s\\.version = \"(\\d+\\.\\d+\\.\\d+)" }] }"#)
+      configuration: #"{ "version-references": [{ "file": "X.podspec", "pattern": "s\\.version = \"(\\d+\\.\\d+\\.\\d+)" }] }"#)
     defer { repository.remove() }
     let error = thrownError { _ = try repository.workflow().plan(bump: nil, date: date) }
     #expect(error?.message.hasPrefix("The pattern for X.podspec does not capture all of the prerelease version 1.3.0-rc.1:") == true)

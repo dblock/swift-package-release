@@ -11,7 +11,7 @@ Swift Package Manager resolves versions from Git tags and has no registry, so th
 - Publishing to CocoaPods trunk or any package registry. Container images are the one thing pushed to a registry, and only images the project built.
 - Building, converting, or running container images.
 - Build metadata and per-package versions in one repository.
-- Building binary artifacts. The project builds them, in its `packageCommand` or in other workflow jobs.
+- Building binary artifacts. The project builds them, in its `package-command` or in other workflow jobs.
 - Code signing binary artifacts.
 - Replacing a build system.
 
@@ -29,15 +29,15 @@ Swift Package Manager resolves versions from Git tags and has no registry, so th
 This is the Swift form of the [release order](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#release-order). The tag is the publication, so there is no registry upload and no preserved workflow artifact.
 
 1. **Plan.** Run every check without side effects, including push access and repository rules. Generated notes are asked for here, once. `spr preflight` is this step alone, plus a look for the version tag in each registry of the `container` destination.
-2. **Prepare and commit.** Date the changelog, set the references, run `validate`, and commit only the changed files. When nothing changed, the checked out commit is the release commit.
-3. **Assets.** Run `download`, then `packageCommand`, on the release commit. Copy the matching files with their inventory, check the copies, attest them when asked, and check the images against each registry. A failure here undoes the release commit.
+2. **Prepare and commit.** Date the changelog, set the references, run `validation`, and commit only the changed files. When nothing changed, the checked out commit is the release commit.
+3. **Assets.** Run `download`, then `package-command`, on the release commit. Copy the matching files with their inventory, check the copies, attest them when asked, and check the images against each registry. A failure here undoes the release commit.
 4. **Tag and push.** The assets are checked and attested before the tag exists. The branch and tag go in one atomic push. A push that sends nothing undoes both.
 5. **GitHub Release.** Create it, attach the assets with the inventory last, and move the floating tags.
-6. **Next version.** Skipped without a changelog or version reference, or when `nextVersion` is `disabled`.
+6. **Next version.** Skipped without a changelog or version reference, or when `next-version` is `disabled`.
 7. **Verify.** Check the remote tag, the remote branch, and the GitHub Release.
 8. **Container images.** Publish them.
 9. **Package index.** Runs last, since the release is already public and its problems are only warnings.
-10. **Callbacks.** `success`, or `failure` when any step failed.
+10. **Callbacks.** `success-command`, or `failure-command` when any step failed.
 
 A [prerelease channel](docs/commands.md#prerelease-channels) build has no next version, and pushes only its tag. A [dry run](docs/commands.md#dry-run) runs steps 2 and 3, without attesting, in a temporary worktree with an unsigned commit, since Swift projects build from the files of a checkout and nothing there may leak into a later release.
 
@@ -48,7 +48,7 @@ A [prerelease channel](docs/commands.md#prerelease-channels) build has no next v
 - **No state and no recovery artifacts.** A [rerun](docs/commands.md#safe-rerun) reads the tags, the GitHub Release, and the files, and rebuilds assets from the tagged commit. It creates a missing GitHub Release but does not change the flags of an existing one. Every run downloads `download` files again, into empty directories.
 - **The tag always keeps the notes.** The annotated tag's message holds them for every release, not only generated ones, so a rerun on another runner publishes the same text.
 - **Queues.** A channel build after CI queues apart from releases, but a dispatched one shares the release queue. CI builds run on any release branch that `spr` accepts.
-- **Names.** Keys are camelCase, the version input is `bump`, and `remote`, `branch`, and `tagPrefix` are Swift's own keys. There is no `prepare` or `verify` command and no `config` input. `spr` sets no `SOURCE_DATE_EPOCH`.
+- **Names.** There is no `prepare` or `verify` command and no `config` input. `spr` sets no `SOURCE_DATE_EPOCH`.
 
 ## Choices
 
@@ -63,7 +63,7 @@ A [prerelease channel](docs/commands.md#prerelease-channels) build has no next v
 - **Hashing and globs are plain Swift.** Foundation has no SHA-256 on Linux, and `fnmatch` differs across platforms.
 - **A dirty checkout names its `.gitignore` lines.** A package that does not ignore `.build/`, `.swiftpm/`, or `Package.resolved` fails as soon as anything builds it, and the fix is one line.
 - **Generated notes use the highest release tag in the history of the source commit as the previous tag**, so later merges and tags cannot change them.
-- **The semantic workflow is a value of `workflow`**, not of `changelogFormat`, because it chooses the version too. It writes no changelog file, and it rejects `branches`.
+- **The semantic workflow is a value of `workflow`**, not of `changelog-format`, because it chooses the version too. It writes no changelog file, and it rejects `branches`.
 - **The tag message is passed to Git verbatim from a file**, so the `#` headings of the notes are not taken for comments.
 - **Callbacks are commands, hooks are code.** `spr` reads no code from `spr.json`, and Swift cannot load code at run time, so [hooks](docs/hooks.md) need an executable of the project's own.
 - **Testing helpers are a library of their own.** `SwiftPackageReleaseTesting` depends only on the public API and imports no test framework, so it works with Swift Testing and `XCTest`.

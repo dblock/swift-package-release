@@ -4,7 +4,7 @@
 
 ## Format Detection
 
-The default `changelogFormat`, `automatic`, reads the release headings. `## Next`, `## 1.3.0 (Next)`, and `## 1.2.0 (2026/12/15)` mean Intridea. `## [Unreleased]` and `## [1.2.0] - 2026-12-15` mean Keep a Changelog. A file with both, or neither, stops the release. Set `intridea` or `keep-a-changelog` to choose.
+The default `changelog-format`, `automatic`, reads the release headings. `## Next`, `## 1.3.0 (Next)`, and `## 1.2.0 (2026/12/15)` mean Intridea. `## [Unreleased]` and `## [1.2.0] - 2026-12-15` mean Keep a Changelog. A file with both, or neither, stops the release. Set `intridea` or `keep-a-changelog` to choose.
 
 ## Intridea Headings
 
@@ -30,7 +30,7 @@ The unreleased section becomes `## <version> (<date>)`, and its `- Your contribu
 
 After the release, a new section is added above it: `## <next> (Next)`, where the next version is the release's patch version plus one, or `## Next`, with a placeholder line. After a prerelease, the next version is the next prerelease, so `## 1.3.0-rc.1 (2026/12/15)` is followed by `## 1.3.0-rc.2 (Next)`. Rename it to `## 1.3.0 (Next)` for the final release. Its notes are the entries since the prerelease. A changelog that had no placeholder gets none. Bullets with `-` or `*` and Windows line endings are kept.
 
-With [`nextVersion`](configuration.md#other-options) set to `disabled`, no section is added, and there is no second commit. An unreleased section with no entries stops the release.
+With [`next-version`](configuration.md#other-options) set to `disabled`, no section is added, and there is no second commit. An unreleased section with no entries stops the release.
 
 ## Keep a Changelog
 
@@ -50,14 +50,14 @@ The heading does not name a version, so give it: `major`, `minor`, `patch`, or a
 
 A `- Your contribution here.` line is optional. When present it is removed from the release, along with every category that has no entries, and added to the next section. Categories are not copied to the next section.
 
-An `[Unreleased]:` link is optional. It must end in `/compare/<tag>...<branch>`. The release points it at the new tag, with `tagPrefix`, and adds a `[1.3.0]:` comparison link below it. Before the first release it can instead end in `/commits/<branch>`, and the new version then links to its release page. Any other shape, or a second `[Unreleased]:` link, stops the release before anything changes.
+An `[Unreleased]:` link is optional. It must end in `/compare/<tag>...<branch>`. The release points it at the new tag, with `tag-prefix`, and adds a `[1.3.0]:` comparison link below it. Before the first release it can instead end in `/commits/<branch>`, and the new version then links to its release page. Any other shape, or a second `[Unreleased]:` link, stops the release before anything changes.
 
 ## GitHub Release Notes
 
 GitHub can [generate release notes](https://docs.github.com/en/repositories/releasing-projects-on-github/automatically-generated-release-notes) that list the merged pull requests, their authors, and new contributors, following the repository's `.github/release.yml`. To publish those instead of keeping a changelog, set the format in `spr.json`.
 
 ```json
-{ "changelogFormat": "github-release-notes" }
+{ "changelog-format": "github-release-notes" }
 ```
 
 With `github-release-notes`, `spr` never reads or writes a changelog file, and leaves an existing one untouched. A `changelog` path is rejected, since it would be ignored, and the format needs the `github` destination, since the notes go to the GitHub Release.
@@ -67,6 +67,6 @@ With `github-release-notes`, `spr` never reads or writes a changelog file, and l
 - A failed request, or notes with nothing but headings, comments, and GitHub's `**Full Changelog**` link, stops the release before anything changes.
 - The notes are printed before anything changes, and kept in the release tag, so a [rerun](commands.md#safe-rerun) publishes the same text.
 - `--dry-run` asks for the notes too and prints them, so it needs the GitHub CLI to be signed in.
-- The release commit changes only the files in `versionReferences` and `releaseReferences`. With none, there is no release commit, the checked out commit is tagged, and there is no next development commit.
+- The release commit changes only the files in `version-references` and `release-references`. With none, there is no release commit, the checked out commit is tagged, and there is no next development commit.
 
 The request uses the credentials of the GitHub CLI, `GH_TOKEN` in a workflow, and needs no permission beyond the `contents: write` that creating the release already needs. It creates no tag and no release.
