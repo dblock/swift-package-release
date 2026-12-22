@@ -80,6 +80,32 @@ The reusable workflow has no permissions block of its own, so the release job ha
 
 The release commits and tags are authored by `github-actions[bot]`. Set the `git-user-name` and `git-user-email` inputs to use another identity, such as a team's. They do not change who pushes, which is the token of the job, and the commits are not signed.
 
+### Using the Composite Action
+
+The repository is also an action, for a job of your own, such as one that sets up tools or restores caches before the release. It builds `spr` from its own ref, so there is no `spr-ref`. The job needs Swift 6.0 or later, checks out the branch with all its history, and sets its own permissions, `environment`, and `concurrency`.
+
+```yaml
+jobs:
+  release:
+    runs-on: macos-26
+    environment: release
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: dblock/swift-package-release@master
+        with:
+          bump: ${{ inputs.bump }}
+```
+
+Its inputs are those of the reusable workflow that do not describe the job: `bump`, `directory`, `attestations`, `publish-containers`, `dry-run`, `git-user-name`, `git-user-email`, `container-username`, and `container-token`, plus `github-token`, the token of the job by default. After `workflow_run`, only a channel build of the successful run of a push to the repository runs, and the job must check out the tested commit on a branch of its name. Attestations are signed by your workflow, so `gh attestation verify` needs no `--signer-repo`. Pin a release tag of this repository once one exists.
+
 ### Publishing Container Images
 
 With the `container` [destination](docs/configuration.md#container-images), grant `packages: write`. The workflow gives `spr` the workflow token for `ghcr.io`. For another registry, set `"auth": "variables"`, `"usernameVariable": "SPR_CONTAINER_USERNAME"`, and `"tokenVariable": "SPR_CONTAINER_TOKEN"` in the entry, and pass the login as secrets.

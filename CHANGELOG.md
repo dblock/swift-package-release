@@ -14,6 +14,7 @@
 - [#36](https://github.com/dblock/swift-package-release/pull/36): The `git-user-name` and `git-user-email` inputs of the reusable workflow set who authors the release commits and tags. - [@dblock](https://github.com/dblock).
 - [#37](https://github.com/dblock/swift-package-release/pull/37): `"nextVersion": "disabled"` in `spr.json` leaves the package at the released version, without a next development commit. - [@dblock](https://github.com/dblock).
 - [#38](https://github.com/dblock/swift-package-release/pull/38): `floatingTags` in `spr.json` moves tags such as `v1` and `v1.2` to each release - [@dblock](https://github.com/dblock).
+- [#39](https://github.com/dblock/swift-package-release/pull/39): The repository is a composite action too, to release from a job of your own, with a `dry-run` input - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)
