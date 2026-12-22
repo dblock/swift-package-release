@@ -40,6 +40,7 @@ public enum CLI {
     environment: [String: String] = ProcessInfo.processInfo.environment,
     fetcher: Fetcher? = nil,
     containers: ContainerPublishing? = nil,
+    hooks: ReleaseHooks = ReleaseHooks(),
     output: @escaping Reporter,
     errorOutput: @escaping Reporter
   ) -> Int32 {
@@ -238,7 +239,7 @@ public enum CLI {
         let workflow = ReleaseWorkflow(
           root: directory, configuration: configuration, runner: runner, host: host, index: index, releaseNotes: releaseNotes,
           fetcher: fetcher, attester: attester, containers: destinations.contains(.container) ? publisher() : nil, rules: rules,
-          report: output)
+          hooks: hooks, report: output)
         if command == "preflight" {
           try workflow.preflight(bump: bump, date: date ?? today(now, in: configuration.timezone), channel: channel)
         } else {

@@ -40,11 +40,14 @@ public struct ReleaseWorkflow: Sendable {
   public let containers: ContainerPublishing?
   public let rules: RepositoryRulesChecking?
   public let report: Reporter
+  /// Code that runs around the steps of a release.
+  public let hooks: ReleaseHooks
 
   public init(
     root: URL, configuration: Configuration, runner: CommandRunner, host: ReleaseHost?, index: PackageIndex? = nil,
     releaseNotes: ReleaseNotesProvider? = nil, fetcher: Fetcher? = nil, attester: Attester? = nil,
-    containers: ContainerPublishing? = nil, rules: RepositoryRulesChecking? = nil, report: @escaping Reporter = { _ in }
+    containers: ContainerPublishing? = nil, rules: RepositoryRulesChecking? = nil, hooks: ReleaseHooks = ReleaseHooks(),
+    report: @escaping Reporter = { _ in }
   ) {
     self.fetcher = fetcher
     self.attester = attester
@@ -57,6 +60,7 @@ public struct ReleaseWorkflow: Sendable {
     self.index = index
     self.releaseNotes = releaseNotes
     self.report = report
+    self.hooks = hooks
   }
 
   private var git: Git { Git(runner: runner, root: root) }
@@ -334,6 +338,19 @@ public struct ReleaseWorkflow: Sendable {
     return missing == Missing() ? nil : missing
   }
 
+  /// The error of a release that failed after its tag was pushed. A hook can fail when nothing of the release is missing, and then
+  /// there is nothing to run again for.
+  private func unfinished(_ plan: ReleasePlan, commit: String, message: String, adding: String = "") -> ReleaseError {
+    do {
+      if try missing((plan.version, plan.tag, commit), head: try git.head()) == nil {
+        return ReleaseError("\(message) Released \(plan.version), and nothing of it is left to finish.\(adding)")
+      }
+    } catch {
+      // What is missing cannot be read now, so a rerun will tell.
+    }
+    return ReleaseError("\(message) The tag \(plan.tag) is pushed, so run spr release \(plan.version) to finish the release.\(adding)")
+  }
+
   /// Whether the next development version of a release still has to be started. That is on top of the release commit, or on top of
   /// the commits that landed after it when nothing there has moved on from the release.
   private func lacksNextVersion(_ version: Version, commit: String, head: String) throws -> Bool {
@@ -385,7 +402,7 @@ public struct ReleaseWorkflow: Sendable {
       if missing.release { report("The GitHub Release \(plan.tag) would be created, with the notes of its tag.") }
       if missing.assets {
         if commit != head { try git.detach(at: commit) }
-        if let retained = try buildAssets(plan: plan, releaseCommit: commit) {
+        if let retained = try step(.build, plan: plan, dryRun: true, { try buildAssets(plan: plan, releaseCommit: commit) }) {
           defer { try? FileManager.default.removeItem(at: retained.directory) }
           if configuration.publishes(to: .container), let containers {
             try containers.check(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
@@ -409,7 +426,7 @@ public struct ReleaseWorkflow: Sendable {
       if missing.assets {
         if commit != head { try git.detach(at: commit) }
         do {
-          retained = try buildAssets(plan: plan, releaseCommit: commit)
+          retained = try step(.build, plan: plan, dryRun: false) { try buildAssets(plan: plan, releaseCommit: commit) }
         } catch {
           if commit != head { checkOutAgain(plan.branch) }
           throw error
@@ -424,6 +441,8 @@ public struct ReleaseWorkflow: Sendable {
           try containers.check(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
         }
       }
+      let hosts = missing.release || missing.assets
+      if hosts, configuration.publishes(to: .github) { try runHooks(hooks.before(.host), .host, plan: plan, dryRun: false) }
       if configuration.publishes(to: .github), let host {
         if missing.release {
           // A newer release, a patch to an older version and a prerelease must not lose or take the latest release. The tags of
@@ -446,22 +465,25 @@ public struct ReleaseWorkflow: Sendable {
         let uploaded = try host.attachAssets(tag: plan.tag, assets: retained.all, from: retained.directory)
         report("Attached \(retained.all.count) assets to the GitHub Release \(plan.tag), \(uploaded.count) uploaded.")
       }
+      if hosts, configuration.publishes(to: .github) { try runHooks(hooks.after(.host), .host, plan: plan, dryRun: false) }
       if missing.floatingTags { try moveFloatingTags(plan.version, commit: commit) }
       if missing.nextVersion { try startNextVersion(plan: plan, like: try releasedSection(commit: commit)) }
-      try verify(plan: plan, releaseCommit: commit)
+      try step(.verify, plan: plan, dryRun: false) { try verify(plan: plan, releaseCommit: commit) }
     } catch {
       if let retained {
         keep = true
         report("The retained assets are in \(retained.directory.path).")
       }
       let message = (error as? ReleaseError)?.message ?? error.localizedDescription
-      throw ReleaseError("\(message) The tag \(plan.tag) is pushed, so run spr release \(plan.version) to finish the release.")
+      throw unfinished(plan, commit: commit, message: message)
     }
     if configuration.publishes(to: .container), let containers {
       if let retained {
         do {
           try retained.verify()
-          try containers.publish(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
+          try step(.publish, plan: plan, dryRun: false) {
+            try containers.publish(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
+          }
         } catch {
           let message = (error as? ReleaseError)?.message ?? error.localizedDescription
           throw ReleaseError("Released \(plan.version), but \(message) Run spr containers \(plan.version) to publish what is missing.")
@@ -530,6 +552,13 @@ public struct ReleaseWorkflow: Sendable {
     do {
       plan = try perform(bump: bump, date: date, dryRun: false, channel: channel, progress: progress)
     } catch {
+      for hook in hooks.failureHooks {
+        do {
+          try hook(error, progress.plan)
+        } catch {
+          report("Warning: a failure hook failed: \((error as? ReleaseError)?.message ?? error.localizedDescription)")
+        }
+      }
       if let command = configuration.failure {
         do {
           let message = (error as? ReleaseError)?.message ?? error.localizedDescription
@@ -540,6 +569,12 @@ public struct ReleaseWorkflow: Sendable {
         }
       }
       throw error
+    }
+    do {
+      for hook in hooks.successHooks { try hook(plan) }
+    } catch {
+      let message = (error as? ReleaseError)?.message ?? error.localizedDescription
+      throw ReleaseError("Released \(plan.version), but a success hook failed: \(message)")
     }
     if let command = configuration.success {
       do {
@@ -610,24 +645,29 @@ public struct ReleaseWorkflow: Sendable {
       report(plan.notes)
     }
     let referenceFiles = Set(releasedReferences(for: plan.version).map(\.file))
-    let changed = (section == nil ? [] : [configuration.changelog]) + referenceFiles.sorted()
 
     // Prepare the release commit.
+    var changed = (section == nil ? [] : [configuration.changelog]) + referenceFiles.sorted()
+    let before = hooks.isEmpty ? nil : try git.changes()
     do {
-      if let section {
-        try write(
-          readChangelog().releasing(
-            section, version: plan.version, date: plan.date, tagPrefix: configuration.tagPrefix
-          ).text, to: configuration.changelog)
+      try step(.prepare, plan: plan, dryRun: dryRun) {
+        if let section {
+          try write(
+            readChangelog().releasing(
+              section, version: plan.version, date: plan.date, tagPrefix: configuration.tagPrefix
+            ).text, to: configuration.changelog)
+        }
+        for reference in releasedReferences(for: plan.version) {
+          try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
+        }
       }
-      for reference in releasedReferences(for: plan.version) {
-        try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
-      }
+      if let before, hooks.surrounds(.prepare) { changed += try hookEdits(since: before, besides: changed) }
       if !changed.isEmpty { report("Updated \(changed.joined(separator: ", ")).") }
-      try runValidate(changed: changed)
+      try step(.validate, plan: plan, dryRun: dryRun) { try runValidate(changed: changed) }
+      if !changed.isEmpty { try runHooks(hooks.before(.commit), .commit, plan: plan, dryRun: dryRun) }
     } catch {
       // Nothing has been committed, so put the files back as they were.
-      try? git.restore(changed)
+      undoEdits(changed, since: before)
       throw error
     }
 
@@ -636,12 +676,16 @@ public struct ReleaseWorkflow: Sendable {
     do {
       if !changed.isEmpty { try commitRelease(changed, version: plan.version, dryRun: dryRun) }
     } catch {
-      try? git.restore(changed)
+      undoEdits(changed, since: before)
       throw error
     }
     let releaseCommit = try git.head()
     var retained: RetainedAssets?
+    var tagged = false
     do {
+      if !changed.isEmpty { try runHooks(hooks.after(.commit), .commit, plan: plan, dryRun: dryRun) }
+      let builds = !configuration.assets.isEmpty
+      if builds { try runHooks(hooks.before(.build), .build, plan: plan, dryRun: dryRun) }
       retained = try buildAssets(plan: plan, releaseCommit: releaseCommit)
       if let attester, let retained, !dryRun {
         try attester.attest(retained.all.map { retained.directory.appendingPathComponent($0.name) })
@@ -652,12 +696,20 @@ public struct ReleaseWorkflow: Sendable {
       if configuration.publishes(to: .container), let containers, let retained {
         try containers.check(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
       }
+      if builds { try runHooks(hooks.after(.build), .build, plan: plan, dryRun: dryRun) }
       // The tag keeps the notes, so a release that stops after the push can be finished with the text it would have published.
-      if !dryRun { try git.tag(plan.tag, message: Self.tagMessage(plan)) }
+      if !dryRun {
+        try runHooks(hooks.before(.tag), .tag, plan: plan, dryRun: false)
+        try git.tag(plan.tag, message: Self.tagMessage(plan))
+        tagged = true
+        try runHooks(hooks.after(.tag), .tag, plan: plan, dryRun: false)
+        try runHooks(hooks.before(.push), .push, plan: plan, dryRun: false)
+      }
     } catch {
       if let retained { try? FileManager.default.removeItem(at: retained.directory) }
       // Nothing is tagged or pushed, so undo the release commit and the checkout can release again.
       let failure = error as? ReleaseError ?? ReleaseError(error.localizedDescription)
+      if tagged { try? git.deleteLocalTag(plan.tag) }
       // The worktree of a dry run is removed with its commit.
       guard releaseCommit != start, !dryRun else { throw failure }
       do {
@@ -688,7 +740,9 @@ public struct ReleaseWorkflow: Sendable {
     // From here on the release is public, so failures say what already happened.
     do {
       report("Pushed \(plan.branch) and \(plan.tag) to \(configuration.remote).")
+      try runHooks(hooks.after(.push), .push, plan: plan, dryRun: false)
       if configuration.publishes(to: .github), let host {
+        try runHooks(hooks.before(.host), .host, plan: plan, dryRun: false)
         // A patch to an older version and a prerelease must not replace the latest release.
         try host.createRelease(
           tag: plan.tag, title: plan.tag, notes: plan.notes, latest: !plan.maintenance && !plan.version.isPrerelease,
@@ -700,9 +754,10 @@ public struct ReleaseWorkflow: Sendable {
         let uploaded = try host.attachAssets(tag: plan.tag, assets: retained.all, from: retained.directory)
         report("Attached \(retained.all.count) assets to the GitHub Release \(plan.tag), \(uploaded.count) uploaded.")
       }
+      if configuration.publishes(to: .github), host != nil { try runHooks(hooks.after(.host), .host, plan: plan, dryRun: false) }
       try moveFloatingTags(plan.version, commit: releaseCommit)
       try startNextVersion(plan: plan, like: section)
-      try verify(plan: plan, releaseCommit: releaseCommit)
+      try step(.verify, plan: plan, dryRun: false) { try verify(plan: plan, releaseCommit: releaseCommit) }
     } catch {
       // The copies are kept, so that missing assets can be attached by hand.
       if let retained { report("The retained assets are in \(retained.directory.path).") }
@@ -710,14 +765,16 @@ public struct ReleaseWorkflow: Sendable {
       let images =
         configuration.publishes(to: .container)
         ? " No container image is published; once every asset is attached, run spr containers \(plan.version)." : ""
-      throw ReleaseError("\(message) The tag \(plan.tag) is pushed, so run spr release \(plan.version) to finish the release.\(images)")
+      throw unfinished(plan, commit: releaseCommit, message: message, adding: images)
     }
     // The GitHub Release is published, so a registry that fails leaves the release as it is.
     var unpublished: String?
     if configuration.publishes(to: .container), let containers, let retained {
       do {
         try retained.verify()
-        try containers.publish(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
+        try step(.publish, plan: plan, dryRun: false) {
+          try containers.publish(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
+        }
       } catch {
         unpublished = (error as? ReleaseError)?.message ?? error.localizedDescription
       }
@@ -844,10 +901,54 @@ public struct ReleaseWorkflow: Sendable {
 
   /// Runs the `validate` commands after the release edits, and checks that they left everything else, and the edits, as they were,
   /// since the release commit holds only the edits.
+  private func runHooks(_ list: [ReleaseHook], _ step: ReleaseStep, plan: ReleasePlan, dryRun: Bool) throws {
+    for hook in list {
+      try hook(ReleaseHookContext(step: step, plan: plan, root: root, runner: runner, dryRun: dryRun, report: report))
+    }
+  }
+
+  private func step<Result>(_ step: ReleaseStep, plan: ReleasePlan, dryRun: Bool, _ body: () throws -> Result) throws -> Result {
+    try runHooks(hooks.before(step), step, plan: plan, dryRun: dryRun)
+    let result = try body()
+    try runHooks(hooks.after(step), step, plan: plan, dryRun: dryRun)
+    return result
+  }
+
+  /// The files that hooks changed since `before` and that `besides` does not list, relative to the directory of the package.
+  private func hookEdits(since before: [CheckoutChange], besides paths: [String]) throws -> [String] {
+    let prefix = try git.run(["rev-parse", "--show-prefix"])
+    return try git.changes().filter { !before.contains($0) }.compactMap { change in
+      guard change.path.hasPrefix(prefix) else {
+        throw ReleaseError("A hook changed \(change.path), which is outside the directory of the package.")
+      }
+      let path = String(change.path.dropFirst(prefix.count))
+      return paths.contains(path) ? nil : path
+    }
+  }
+
+  /// Puts back the files of a release that is not committed: those in `paths` and, when hooks ran, everything they changed since
+  /// `before`, including outside the directory of the package. A new file that a hook made is left, and reported.
+  private func undoEdits(_ paths: [String], since before: [CheckoutChange]?) {
+    guard let before else {
+      try? git.restore(paths)
+      return
+    }
+    for change in (try? git.changes()) ?? [] where !before.contains(change) {
+      let path = ":(top)\(change.path)"
+      _ = try? git.run(["reset", "--quiet", "--", path])
+      do {
+        try git.restore([path])
+      } catch {
+        report("Left the new file \(change.path).")
+      }
+    }
+  }
+
   private func runValidate(changed: [String]) throws {
     guard !configuration.validate.isEmpty else { return }
     let before = try git.changes()
-    let edits = try changed.map { try read($0) }
+    // A hook may have deleted one.
+    let edits = changed.map { try? read($0) }
     for command in configuration.validate {
       guard let executable = command.first else { throw ReleaseError("A validate command in \(Configuration.fileName) is empty.") }
       report("Running \(command.joined(separator: " ")).")
@@ -1063,17 +1164,25 @@ public struct ReleaseWorkflow: Sendable {
 
   private func startNextVersion(plan: ReleasePlan, like section: Changelog.Section?) throws {
     guard configuration.nextVersion != .disabled else { return }
-    if let section {
-      try write(readChangelog().addingNextSection(like: section, version: plan.next).text, to: configuration.changelog)
-    }
-    for reference in configuration.versionReferences {
-      try write(References.updated(try read(reference.file), for: reference, version: plan.next), to: reference.file)
-    }
-    let paths = (section == nil ? [] : [configuration.changelog]) + Set(configuration.versionReferences.map(\.file)).sorted()
-    // With no file that carries the version, the next version exists only as the next tag.
-    guard !paths.isEmpty else { return }
+    let before = hooks.isEmpty ? nil : try git.changes()
+    var paths = (section == nil ? [] : [configuration.changelog]) + Set(configuration.versionReferences.map(\.file)).sorted()
     let released = try git.head()
-    try git.commit(paths: paths, message: "\(Self.nextIterationSubject)\(plan.next).")
+    do {
+      try runHooks(hooks.before(.next), .next, plan: plan, dryRun: false)
+      if let section {
+        try write(readChangelog().addingNextSection(like: section, version: plan.next).text, to: configuration.changelog)
+      }
+      for reference in configuration.versionReferences {
+        try write(References.updated(try read(reference.file), for: reference, version: plan.next), to: reference.file)
+      }
+      if let before, hooks.surrounds(.next) { paths += try hookEdits(since: before, besides: paths) }
+      // With no file that carries the version, the next version exists only as the next tag.
+      guard !paths.isEmpty else { return try runHooks(hooks.after(.next), .next, plan: plan, dryRun: false) }
+      try git.commit(paths: paths, message: "\(Self.nextIterationSubject)\(plan.next).")
+    } catch {
+      if before != nil { undoEdits(paths, since: before) }
+      throw error
+    }
     do {
       try git.run(["push", "--quiet", configuration.remote, "HEAD:refs/heads/\(plan.branch)"])
     } catch {
@@ -1082,6 +1191,7 @@ public struct ReleaseWorkflow: Sendable {
       throw error
     }
     report("Started \(plan.next).")
+    try runHooks(hooks.after(.next), .next, plan: plan, dryRun: false)
   }
 
   private func verify(plan: ReleasePlan, releaseCommit: String) throws {
@@ -1278,7 +1388,7 @@ extension ReleaseWorkflow {
     // version references, instead of making another build of the same commit.
     let earlier = try builds.sorted { $0.number > $1.number }.first { build in
       if build.commit == source { return true }
-      guard !configuration.versionReferences.isEmpty else { return false }
+      guard !configuration.versionReferences.isEmpty || hooks.surrounds(.prepare) else { return false }
       if try git.parent(of: build.commit) == nil {
         _ = try git.fetchCommit(remote: configuration.remote, ref: "refs/tags/\(build.tag)")
       }
@@ -1401,8 +1511,9 @@ extension ReleaseWorkflow {
     if destinations.contains(.github) {
       report("Its GitHub Release is marked as a prerelease, and not as the latest release.")
     }
-    let edits = plan.earlierBuild == nil && !configuration.versionReferences.isEmpty
-    let referenceFiles = Set(configuration.versionReferences.map(\.file)).sorted()
+    let builds = plan.earlierBuild == nil
+    var edits = builds && (!configuration.versionReferences.isEmpty || hooks.surrounds(.prepare))
+    var changed = Set(configuration.versionReferences.map(\.file)).sorted()
     // The build commit is on no branch, so checking out the branch again puts its files back as they were.
     var detached = false
     defer {
@@ -1417,6 +1528,8 @@ extension ReleaseWorkflow {
     }
     let buildCommit: String
     var retained: RetainedAssets?
+    var tagged = false
+    var before: [CheckoutChange]?
     do {
       if let earlier = plan.earlierBuild {
         if earlier != source {
@@ -1426,27 +1539,43 @@ extension ReleaseWorkflow {
       } else if edits {
         try git.detach()
         detached = true
-        for reference in configuration.versionReferences {
-          try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
+        before = hooks.isEmpty ? nil : try git.changes()
+        try step(.prepare, plan: plan, dryRun: dryRun) {
+          for reference in configuration.versionReferences {
+            try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
+          }
         }
-        report("Updated \(referenceFiles.joined(separator: ", ")).")
+        if let before, hooks.surrounds(.prepare) { changed += try hookEdits(since: before, besides: changed) }
+        edits = !changed.isEmpty
+        if edits { report("Updated \(changed.joined(separator: ", ")).") }
       }
-      if plan.earlierBuild == nil {
-        try runValidate(changed: edits ? referenceFiles : [])
-        if edits { try commitRelease(referenceFiles, version: plan.version, dryRun: dryRun) }
+      if builds {
+        try step(.validate, plan: plan, dryRun: dryRun) { try runValidate(changed: edits ? changed : []) }
+        if edits {
+          try step(.commit, plan: plan, dryRun: dryRun) { try commitRelease(changed, version: plan.version, dryRun: dryRun) }
+        }
       }
       buildCommit = try git.head()
+      if !configuration.assets.isEmpty { try runHooks(hooks.before(.build), .build, plan: plan, dryRun: dryRun) }
       retained = try buildAssets(plan: plan, releaseCommit: buildCommit)
       if let attester, let retained, !dryRun {
         try attester.attest(retained.all.map { retained.directory.appendingPathComponent($0.name) })
         try retained.verify()
         report("Attested \(retained.all.map(\.name).joined(separator: ", ")), and checked the attestations.")
       }
-      if plan.earlierBuild == nil, !dryRun { try git.tag(plan.tag, message: Self.tagMessage(plan)) }
+      if !configuration.assets.isEmpty { try runHooks(hooks.after(.build), .build, plan: plan, dryRun: dryRun) }
+      if builds, !dryRun {
+        try runHooks(hooks.before(.tag), .tag, plan: plan, dryRun: false)
+        try git.tag(plan.tag, message: Self.tagMessage(plan))
+        tagged = true
+        try runHooks(hooks.after(.tag), .tag, plan: plan, dryRun: false)
+        try runHooks(hooks.before(.push), .push, plan: plan, dryRun: false)
+      }
     } catch {
+      if tagged { try? git.deleteLocalTag(plan.tag) }
       if let retained { try? FileManager.default.removeItem(at: retained.directory) }
       // Edits that were not committed would follow the checkout back to the branch.
-      if detached { try? git.restore(referenceFiles) }
+      if detached { undoEdits(changed, since: before) }
       throw error
     }
     if dryRun {
@@ -1501,7 +1630,9 @@ extension ReleaseWorkflow {
     }
 
     do {
+      if builds { try runHooks(hooks.after(.push), .push, plan: plan, dryRun: false) }
       if destinations.contains(.github), let host {
+        try runHooks(hooks.before(.host), .host, plan: plan, dryRun: false)
         if try host.releaseExists(tag: plan.tag) {
           report("The GitHub Release \(plan.tag) already exists.")
         } else {
@@ -1515,8 +1646,11 @@ extension ReleaseWorkflow {
         let uploaded = try host.attachAssets(tag: plan.tag, assets: retained.all, from: retained.directory)
         report("Attached \(retained.all.count) assets to the GitHub Release \(plan.tag), \(uploaded.count) uploaded.")
       }
-      guard try git.remoteTag(remote: configuration.remote, tag: plan.tag) == buildCommit else {
-        throw ReleaseError("The tag \(plan.tag) on \(configuration.remote) does not point at the build commit.")
+      if destinations.contains(.github), host != nil { try runHooks(hooks.after(.host), .host, plan: plan, dryRun: false) }
+      try step(.verify, plan: plan, dryRun: false) {
+        guard try git.remoteTag(remote: configuration.remote, tag: plan.tag) == buildCommit else {
+          throw ReleaseError("The tag \(plan.tag) on \(configuration.remote) does not point at the build commit.")
+        }
       }
       if destinations.contains(.github), let host, try !host.releaseExists(tag: plan.tag) {
         throw ReleaseError("The GitHub Release \(plan.tag) does not exist.")
