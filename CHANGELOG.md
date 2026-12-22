@@ -23,6 +23,7 @@
 - [#46](https://github.com/dblock/swift-package-release/pull/46): A release that the separate `spr preflight` step of the reusable workflow or the action stops now runs `failure-command`, once. Added `spr release --phase preflight` - [@dblock](https://github.com/dblock).
 - [#47](https://github.com/dblock/swift-package-release/pull/47): A build of a prerelease channel is now compared with the stable releases of its branch only, so a manual prerelease no longer blocks it, and an older commit builds when its next release is higher. The check also sees a release tagged after the checkout fetched its tags. See [Upgrading](UPGRADING.md). - [@dblock](https://github.com/dblock).
 - [#49](https://github.com/dblock/swift-package-release/pull/49): `spr` no longer waits tens of milliseconds after each command on macOS, and CI runs faster - [@dblock](https://github.com/dblock).
+- [#50](https://github.com/dblock/swift-package-release/pull/50): Retry GitHub Release creation while GitHub does not see the pushed tag, and let a rerun from the source commit finish a release whose release commit is pushed - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)
