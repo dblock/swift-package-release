@@ -149,7 +149,8 @@ See [Prerelease Channels](https://github.com/dblock/releases-as-code/blob/master
 - Without version references, the tag points at the checked out commit. With them, a commit on no branch sets them, and gets the tag. The changelog and release references do not change.
 - `validation`, assets, downloads, and attestations run as for a release. The channel's `destinations` default to `github`, and `swift-package-index` runs the index step.
 - The notes are the unreleased changelog entries, the Conventional Commits since the latest final release, or GitHub's generated notes since the previous tag of any kind, an earlier build included.
-- The checkout is clean and on the release branch or a [maintenance branch](configuration.md#maintenance-branches), and its commit is in that branch's history on the remote. It may be behind the tip, but not older than the branch's latest release.
+- The checkout is clean and on the release branch or a [maintenance branch](configuration.md#maintenance-branches), and its commit is in that branch's history on the remote. It may be behind the tip.
+- The next release must be higher than every stable release tagged on that branch, so a build of a commit older than such a release can stop. Prereleases, such as `1.3.0-rc.1`, do not count.
 - `spr release` and `spr version` ignore the tags of declared channels. A manual prerelease named like a build, such as `1.3.0-next.2`, is taken for one.
 - If another build pushes the same tag first, the push fails. Run one channel's builds one at a time, in a concurrency group.
 - A rerun for a commit that already has a build of the same release finishes it, with the same tag and notes, without running `validation`, and marks its GitHub Release as a prerelease that is not the latest. A hosted asset with the same SHA-256 is kept, and one that differs stops the build.

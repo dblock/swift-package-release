@@ -564,7 +564,9 @@ import Testing
   }
 
   @Test func refusesAMaintenanceCommitOlderThanItsLatestRelease() throws {
-    let repository = try repository(configuration: #"{ "channels": { "next": {} }, "branches": ["master", "1-2-stable"] }"#)
+    let repository = try repository(
+      configuration: #"{ "channels": { "next": {} }, "branches": ["master", "1-2-stable"] }"#,
+      changelog: "## 1.2.1 (Next)\n\n- Fixed a thing.\n")
     defer { repository.remove() }
     try repository.gitWork("switch", "--quiet", "-c", "1-2-stable", "1.2.0")
     let old = try repository.gitWork("rev-parse", "HEAD")
@@ -578,6 +580,93 @@ import Testing
       thrownError { _ = try workflow(repository).plan(bump: nil, date: date, channel: "next") }?.message
         == "The latest release, 1.2.1, is not in the history of this commit, which is older. Builds follow releases, so build a newer commit."
     )
+  }
+
+  @Test func buildsDespiteAHigherManualPrerelease() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let old = try repository.gitWork("rev-parse", "HEAD")
+    try repository.gitWork("commit", "--quiet", "--allow-empty", "-m", "Newer")
+    try repository.gitWork("tag", "1.4.0-beta.1")
+    try repository.gitWork("push", "--quiet", "origin", "master", "1.4.0-beta.1")
+
+    let heading = try workflow(repository).plan(bump: nil, date: date, channel: "next")
+    // An older commit too, since a prerelease is no release that builds follow.
+    try repository.gitWork("switch", "--quiet", "--detach", old)
+    try repository.gitWork("switch", "--quiet", "-C", "master")
+    let older = try workflow(repository).plan(bump: nil, date: date, channel: "next")
+
+    #expect(heading.tag == "1.3.0-next.1")
+    #expect(older.tag == "1.3.0-next.1")
+  }
+
+  @Test func refusesABuildOfAReleaseThatOnlyTheRemoteHasTagged() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let old = try repository.gitWork("rev-parse", "HEAD")
+    try repository.gitWork("commit", "--quiet", "--allow-empty", "-m", "Release 1.3.0.")
+    try repository.gitWork("tag", "1.3.0")
+    try repository.gitWork("push", "--quiet", "origin", "master", "1.3.0")
+    // The checkout fetched its tags before the release was made.
+    try repository.gitWork("tag", "--delete", "1.3.0")
+    try repository.gitWork("reset", "--quiet", "--hard", old)
+
+    let error = thrownError { _ = try workflow(repository).plan(bump: nil, date: date, channel: "next") }
+
+    #expect(
+      error?.message
+        == "The latest release, 1.3.0, is not in the history of this commit, which is older. Builds follow releases, so build a newer commit."
+    )
+  }
+
+  /// A release made elsewhere, whose commit the checkout does not have, on the branch or off it.
+  @Test(arguments: [("master", nil as String?), ("elsewhere", "1.3.0-next.1")])
+  func readsTheReleasesThatTheCheckoutDoesNotHave(_ branch: String, _ tag: String?) throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let other = repository.work.deletingLastPathComponent().appendingPathComponent("other")
+    try repository.gitWork("clone", "--quiet", repository.remote.path, other.path)
+    for arguments in [
+      ["switch", "--quiet", "-C", branch],
+      [
+        "-c", "user.name=Other", "-c", "user.email=other@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet",
+        "--allow-empty", "-m", "Release 1.3.0.",
+      ],
+      ["tag", "--no-sign", "1.3.0"], ["push", "--quiet", "origin", branch, "1.3.0"],
+    ] {
+      _ = try ProcessRunner().output("git", arguments, in: other)
+    }
+
+    if let tag {
+      #expect(try workflow(repository).plan(bump: nil, date: date, channel: "next").tag == tag)
+    } else {
+      let error = thrownError { _ = try workflow(repository).plan(bump: nil, date: date, channel: "next") }
+      #expect(error?.message.hasPrefix("The latest release, 1.3.0, is not in the history of this commit") == true)
+    }
+  }
+
+  @Test func comparesWithAReleaseInItsHistoryThatOnlyTheRemoteHasTagged() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    try repository.gitWork("tag", "1.3.0")
+    try repository.gitWork("push", "--quiet", "origin", "1.3.0")
+    try repository.gitWork("tag", "--delete", "1.3.0")
+
+    let error = thrownError { _ = try workflow(repository).plan(bump: nil, date: date, channel: "next") }
+
+    #expect(error?.message == "The next release, 1.3.0, must be greater than the latest release, 1.3.0.")
+  }
+
+  @Test func buildsAnOlderCommitThatLeadsToAHigherRelease() throws {
+    let repository = try repository(changelog: "## 2.0.0 (Next)\n\n- Changed a thing.\n")
+    defer { repository.remove() }
+    let old = try repository.gitWork("rev-parse", "HEAD")
+    try repository.gitWork("commit", "--quiet", "--allow-empty", "-m", "Release 1.3.0.")
+    try repository.gitWork("tag", "1.3.0")
+    try repository.gitWork("push", "--quiet", "origin", "master", "1.3.0")
+    try repository.gitWork("reset", "--quiet", "--hard", old)
+
+    #expect(try workflow(repository).plan(bump: nil, date: date, channel: "next").tag == "2.0.0-next.1")
   }
 
   @Test func attestsABuildBeforeItsTag() throws {
