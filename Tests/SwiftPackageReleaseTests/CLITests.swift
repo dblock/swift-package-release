@@ -19,7 +19,7 @@ import Testing
     let error = Capture()
     let status = CLI.run(
       arguments: arguments, directory: directory, runner: runner,
-      now: Date(timeIntervalSince1970: 1_797_336_000),  // Midday on 2026-12-15 UTC, so the same date in every time zone.
+      now: Date(timeIntervalSince1970: 1_797_336_000),  // Midday on 2026-12-15 UTC.
       environment: environment, output: output.reporter, errorOutput: error.reporter)
     return Result(status: status, output: output.text, error: error.text)
   }
@@ -91,6 +91,16 @@ import Testing
     #expect(result.status == 0)
     #expect(result.output.contains("Released 1.3.0."))
     #expect(try repository.read("CHANGELOG.md").contains("## 1.3.0 (2026/12/15)"))
+  }
+
+  // The clock of the tests reads 12:00 UTC, which is already the next day 14 hours ahead.
+  @Test(arguments: [("", "2026/12/15"), (#", "timezone": "Pacific/Kiritimati""#, "2026/12/16")])
+  func datesTheReleaseInTheConfiguredTimeZone(_ setting: String, _ date: String) throws {
+    let repository = try TestRepository(configuration: #"{ "destinations": []\#(setting) }"#)
+    defer { repository.remove() }
+    let result = run(["release", "1.3.0"], in: repository.work)
+    #expect(result.status == 0)
+    #expect(try repository.read("CHANGELOG.md").contains("## 1.3.0 (\(date))"))
   }
 
   @Test func usesTheGivenDateAndDirectory() throws {

@@ -10,6 +10,7 @@
 - [#32](https://github.com/dblock/swift-package-release/pull/32): A dry run now runs the `validate` and package commands on an unsigned release commit in a temporary worktree, and the reusable workflow has a `dry-run` input. - [@dblock](https://github.com/dblock).
 - [#33](https://github.com/dblock/swift-package-release/pull/33): A release waits for the Swift Package Index to show it, bounded by `verificationAttempts` and `verificationDelaySeconds`, and tells the `success` command in `SPR_VERIFICATION`. - [@dblock](https://github.com/dblock).
 - [#34](https://github.com/dblock/swift-package-release/pull/34): `MarkdownSection` edits one section of a Markdown file from Swift. - [@dblock](https://github.com/dblock).
+- [#35](https://github.com/dblock/swift-package-release/pull/35): The release date is today in UTC, no longer in the local time zone, and `timezone` in `spr.json` chooses another zone. - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)

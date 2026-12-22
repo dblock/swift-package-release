@@ -221,6 +221,7 @@ The callbacks run once `spr release` has read `spr.json` and found what it needs
 | `workflow`        | `standard`           | How the version and the notes are chosen: from the changelog and the argument, or `semantic` for the [Semantic Workflow](#semantic-workflow). |
 | `verificationAttempts` | `6` | How many times to look for a release on the [Swift Package Index](#swift-package-index), from 1 to 60. |
 | `verificationDelaySeconds` | `5` | The seconds between those looks, from 0 to 60. |
+| `timezone` | `UTC` | The IANA time zone, such as `America/New_York`, of the release date that `spr release` picks without `--date`. |
 | `channels`        | none                 | The [prerelease channels](#prerelease-channels) that `spr release <channel>` releases builds to.                                              |
 
 ## Prerelease Channels

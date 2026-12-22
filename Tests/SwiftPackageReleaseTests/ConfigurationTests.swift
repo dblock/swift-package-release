@@ -246,4 +246,10 @@ import Testing
   func rejectsAnInvalidWorkflow(_ json: String, _ message: String) throws {
     #expect(throws: ReleaseError(message)) { try Configuration.load(from: directory(with: json)) }
   }
+
+  @Test func rejectsAnUnknownTimeZone() {
+    #expect(throws: ReleaseError.self) {
+      try JSONDecoder().decode(Configuration.self, from: Data(#"{ "timezone": "Mars/Olympus" }"#.utf8))
+    }
+  }
 }
