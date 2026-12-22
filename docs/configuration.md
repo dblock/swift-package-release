@@ -40,7 +40,7 @@ Patterns are JSON strings, so write a backslash twice. `^` and `$` anchor a line
 
 The commands run in order in the package directory, after the files are updated and before the commit. The first failure stops the release and restores the files.
 
-`validation`, `package-command`, and `artifact-check-command` run with `SOURCE_DATE_EPOCH` set to the committer time of the source commit, the one the release was made from, also on a rerun, so that builds can be reproducible.
+`validation`, `package-command`, and `artifact-check-command` run with `SOURCE_DATE_EPOCH` set to the committer time of the source commit, the one the release was made from, also on a rerun, so that builds can be reproducible. A rerun takes a release commit with the subject `Release X.Y.Z` to be the one `spr` made, and uses its parent's time. If you made a commit with that subject by hand, and it was released unchanged, a rerun uses the wrong time and rebuilt assets may differ from the attached ones, so give such a commit another subject.
 
 They must not change the checkout, including the files `spr` updated. Write build output to an ignored directory. Otherwise `spr` stops, restores its files, and lists the changes. For Swift Package Manager output, such as `.build/`, it also names the `.gitignore` lines, or suggests committing `Package.resolved`. The same applies to `package-command` and `artifact-check-command`.
 
@@ -225,9 +225,11 @@ Notes group commits under Breaking Changes, Features, Bug Fixes, Performance Imp
 | `SPR_ERROR`           | The error, for `failure-command`. |
 | `SPR_VERIFICATION`    | `verified` when the Swift Package Index shows the release or is not used, `not-visible` when it did not show it in time, `pending` when it was not checked. Empty after a failure. |
 
+A release that stops in [`spr release --phase preflight`](commands.md#preflight), the preflight step of the reusable workflow and the action, runs `failure-command` once, except in a dry run.
+
 A variable that is not known yet is set but empty. Other `SPR_` variables may be set, such as those of the reusable workflow.
 
-The callbacks do not run when the release fails before `spr release` has read `spr.json` and started, such as a failed `spr preflight` step of the reusable workflow or the action, a workflow that cannot build `spr`, an invalid `spr.json`, or `github-release-notes` or `download` without a GitHub remote.
+The callbacks do not run when the release fails before `spr release` has read `spr.json` and started, such as a workflow that cannot build `spr`, an invalid `spr.json`, or `github-release-notes` or `download` without a GitHub remote.
 
 ## Other Options
 

@@ -20,6 +20,7 @@
 - [#42](https://github.com/dblock/swift-package-release/pull/42): Simplify the documentation, and keep only what is particular to Swift in DESIGN - [@dblock](https://github.com/dblock).
 - [#43](https://github.com/dblock/swift-package-release/pull/43): Breaking: renamed inputs, the `--directory` flag, `spr.json` keys, environment variables, the `standard` workflow, `Configuration` properties, and Swift types to the common names of the Releases as Code libraries. See [Upgrading](UPGRADING.md). - [@dblock](https://github.com/dblock).
 - [#45](https://github.com/dblock/swift-package-release/pull/45): Running a release again now corrects a GitHub Release that is wrongly marked as a prerelease or as the latest release. `success-command` and `failure-command` get `SPR_NEXT_VERSION` and `SPR_CHANNEL`, and build and package commands get `SOURCE_DATE_EPOCH`. The reusable workflow and the action run `spr preflight` first. A new version is now compared with the releases in the history of the branch, and the semantic workflow no longer starts a next version by default. See [Upgrading](UPGRADING.md). - [@dblock](https://github.com/dblock).
+- [#46](https://github.com/dblock/swift-package-release/pull/46): A release that the separate `spr preflight` step of the reusable workflow or the action stops now runs `failure-command`, once. Added `spr release --phase preflight` - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)

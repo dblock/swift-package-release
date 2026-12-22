@@ -45,7 +45,7 @@ Keep the executable in a package of its own, so that the released package gains 
 
 A hook gets a `ReleaseHookContext` with the `step`, the `plan` of the release, `root`, which is the directory of the package, a command `runner`, `report` to print a line, and `dryRun`. In a dry run, `root` is in a temporary worktree, so write there and not to the current directory.
 
-`onSuccess` adds a hook that runs once after a release succeeds, with its plan, and `onFailure` one that runs once after it fails, with the error and the plan when one was made. They run before the `success-command` and `failure-command` [commands](configuration.md#callbacks), never in a dry run.
+`onSuccess` adds a hook that runs once after a release succeeds, with its plan, and `onFailure` one that runs once after it fails, with the error and the plan when one was made. They run before the `success-command` and `failure-command` [commands](configuration.md#callbacks), never in a dry run. `onFailure` also runs when [`spr release --phase preflight`](commands.md#preflight) fails, with no plan if planning failed, and never for `spr preflight`.
 
 A build of a [prerelease channel](commands.md#prerelease-channels) runs `prepare` when there are version references or `prepare` hooks, and no `next` or `publish`. A rerun that [finishes a release](commands.md#safe-rerun) runs the hooks of the steps it still performs.
 

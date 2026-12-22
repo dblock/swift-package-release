@@ -85,6 +85,102 @@ import Testing
     #expect(errors == "The next section of CHANGELOG.md has no entries.")
   }
 
+  /// A release that stops in its preflight phase has failed. Preflight on its own, and a dry run, run no callbacks.
+  @Test(arguments: [
+    (["release", "--phase", "preflight"], 1), (["release", "--phase", "preflight", "--dry-run"], 0), (["preflight"], 0),
+  ])
+  func runsTheFailureCommandOnceOnlyWhenAsked(_ arguments: [String], _ runs: Int) throws {
+    let repository = try TestRepository(
+      changelog: "## 1.3.0 (Next)\n\n- Your contribution here.\n",
+      configuration: #"{ "failure-command": ["sh", "-c", "echo $SPR_STATUS $SPR_ERROR >> .failures"] }"#)
+    defer { repository.remove() }
+
+    let (status, _, errors) = cli(repository, arguments)
+
+    #expect(status == 1)
+    #expect(errors == "The next section of CHANGELOG.md has no entries.")
+    let written = (try? repository.read(".failures")) ?? ""
+    #expect(written == String(repeating: "failure The next section of CHANGELOG.md has no entries.\n", count: runs))
+  }
+
+  @Test func namesThePlannedReleaseToTheFailureCommand() throws {
+    let repository = try TestRepository(
+      configuration: #"{ "destinations": [], "failure-command": ["sh", "-c", "echo $SPR_RELEASE_VERSION $SPR_TAG > .failures"] }"#)
+    defer { repository.remove() }
+    let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "push", "--dry-run"]) })
+
+    let (status, _, _) = cli(repository, ["release", "--phase", "preflight"], runner: runner)
+
+    #expect(status == 1)
+    #expect(try repository.read(".failures") == "1.3.0 1.3.0\n")
+  }
+
+  @Test(arguments: [(["release", "--phase", "preflight"], 1), (["preflight"], 0)])
+  func runsTheFailureHookOnceInThePreflightPhase(_ arguments: [String], _ runs: Int) throws {
+    let repository = try TestRepository(changelog: "## 1.3.0 (Next)\n\n- Your contribution here.\n")
+    defer { repository.remove() }
+    let log = Capture()
+    let hooks = LifecycleHooks().onFailure { _, plan in log.reporter(plan?.version.description ?? "unplanned") }
+
+    let status = CLI.run(
+      arguments: arguments, directory: repository.work, runner: ProcessRunner(), environment: [:], hooks: hooks, output: { _ in },
+      errorOutput: { _ in })
+
+    #expect(status == 1)
+    #expect(log.text == String(repeating: "unplanned", count: runs))
+  }
+
+  @Test func runsNoFailureCommandWhenPreflightPasses() throws {
+    let repository = try TestRepository(configuration: #"{ "failure-command": ["sh", "-c", "exit 1"] }"#)
+    defer { repository.remove() }
+
+    let head = try repository.git.head()
+
+    let (status, output, errors) = cli(repository, ["release", "--phase", "preflight"])
+
+    #expect(status == 0, "\(errors)")
+    #expect(!output.contains("Running sh"))
+    #expect(try repository.git.head() == head)
+    #expect(try !repository.git.localTagExists("1.3.0"))
+  }
+
+  @Test(arguments: [
+    (["preflight", "--phase", "preflight"], "--phase is an option of release."),
+    (["release", "--phase", "publish"], "--phase takes preflight, and \"publish\" is not that."),
+    (
+      ["release", "--phase", "preflight", "--attestations", "build-provenance", "--attestation-directory", "a"],
+      "--phase preflight attests nothing, so it takes no --attestations."
+    ),
+  ])
+  func rejectsAPhaseThatCannotRun(_ arguments: [String], _ message: String) throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+
+    let (status, _, errors) = cli(repository, arguments)
+
+    #expect(status == 64)
+    #expect(errors.hasPrefix(message))
+  }
+
+  /// The reusable workflow and the action run the preflight phase as a step, and skip the release when it fails.
+  @Test(arguments: [".github/workflows/release.yml", "action.yml"])
+  func runsThePreflightPhaseInTheReleaseJobs(_ path: String) throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
+    let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+
+    #expect(text.contains(#"--phase preflight --root "$SPR_ROOT" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"}"#))
+    // A step that runs after a failed preflight could run the callback again.
+    let lines = text.components(separatedBy: "\n")
+    let preflight = try #require(lines.firstIndex { $0.hasSuffix("- name: Preflight") })
+    let release = try #require(lines.indices.first { $0 > preflight && lines[$0].contains("- name: ") })
+    // The dry-run flag comes from the action's step, or from the job of the workflow.
+    let environment = path == "action.yml" ? lines[preflight..<release] : lines[..<preflight]
+    #expect(environment.contains { $0.contains("SPR_DRY_RUN: ${{ inputs.dry-run") })
+    let after = try #require(lines.indices.first { $0 > release && lines[$0].contains("- name: ") } ?? lines.endIndex)
+    let steps = lines[preflight..<after].joined(separator: "\n")
+    for condition in ["always()", "failure()", "cancelled()", "continue-on-error"] { #expect(!steps.contains(condition)) }
+  }
+
   @Test func takesNoDryRun() throws {
     let repository = try TestRepository()
     defer { repository.remove() }

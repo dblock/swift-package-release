@@ -19,6 +19,8 @@ public enum CLI {
       --dry-run          Validate and build the release without publishing it, or check the index status or the images.
       --date YYYY/MM/DD  The release date, by default today in the configured timezone, or UTC.
       --root PATH        The package directory, the current directory by default.
+      --phase preflight  With release, stop after the preflight checks, and run failure-command when one fails. The release
+                         workflow and the action run this as their own step before the release.
       --attestations KINDS
                          Attest the release assets before the tag, with build-provenance, the only kind.
       --attestation-directory PATH
@@ -46,6 +48,7 @@ public enum CLI {
   ) -> Int32 {
     var arguments = arguments
     var dryRun = false
+    var phase: String?
     var date: String?
     let workingDirectory = directory
     var directory = directory
@@ -65,13 +68,19 @@ public enum CLI {
         return 0
       case "--dry-run":
         dryRun = true
-      case "--date", "--root", "--attestations", "--attestation-directory", "--attestation-signer":
+      case "--date", "--root", "--phase", "--attestations", "--attestation-directory", "--attestation-signer":
         guard !arguments.isEmpty else {
           errorOutput("\(argument) needs a value.")
           return 64
         }
         let value = arguments.removeFirst()
-        if argument == "--date" {
+        if argument == "--phase" {
+          guard value == "preflight" else {
+            errorOutput("--phase takes preflight, and \"\(value)\" is not that.")
+            return 64
+          }
+          phase = value
+        } else if argument == "--date" {
           guard isDate(value) else {
             errorOutput("--date must look like 2026/12/15.")
             return 64
@@ -106,6 +115,12 @@ public enum CLI {
       return 64
     }
     let rest = Array(positional.dropFirst())
+    if phase != nil, command != "release" {
+      return usageError("--phase is an option of release.", errorOutput)
+    }
+    if phase != nil, attestations != nil {
+      return usageError("--phase preflight attests nothing, so it takes no --attestations.", errorOutput)
+    }
     if attestations != nil || attestationDirectory != nil || attestationSigner != nil, command != "release" {
       return usageError("--attestations, --attestation-directory, and --attestation-signer are options of release.", errorOutput)
     }
@@ -240,8 +255,11 @@ public enum CLI {
           root: directory, configuration: configuration, runner: runner, host: host, index: index, releaseNotes: releaseNotes,
           fetcher: fetcher, attester: attester, containers: destinations.contains(.container) ? publisher() : nil, rules: rules,
           hooks: hooks, report: output)
-        if command == "preflight" {
-          try workflow.preflight(bump: bump, date: date ?? today(now, in: configuration.timezone), channel: channel)
+        if command == "preflight" || phase == "preflight" {
+          // A dry run runs no callbacks, and neither does preflight on its own.
+          try workflow.preflight(
+            bump: bump, date: date ?? today(now, in: configuration.timezone), channel: channel,
+            runsFailureCommand: phase != nil && !dryRun)
         } else {
           try workflow.run(bump: bump, date: date ?? today(now, in: configuration.timezone), dryRun: dryRun, channel: channel)
         }
