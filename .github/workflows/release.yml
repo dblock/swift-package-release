@@ -43,6 +43,14 @@ on:
         description: Validate and build the release, or check the container images, without tagging, pushing, attesting, or publishing.
         type: boolean
         default: false
+      git-user-name:
+        description: Author and tagger name of the release commits and tags.
+        type: string
+        default: github-actions[bot]
+      git-user-email:
+        description: Author and tagger email of the release commits and tags.
+        type: string
+        default: 41898282+github-actions[bot]@users.noreply.github.com
     secrets:
       container-username:
         description: A registry user name, which spr sees as SPR_CONTAINER_USERNAME, for a containers entry with variables auth.
@@ -144,11 +152,13 @@ jobs:
       - name: Configure Git Identity
         env:
           SPR_CONTAINER: ${{ inputs.container }}
+          SPR_GIT_USER_NAME: ${{ inputs.git-user-name }}
+          SPR_GIT_USER_EMAIL: ${{ inputs.git-user-email }}
         run: |
           # In a container, the workspace belongs to the runner's user and steps run as the image's, so Git refuses it otherwise.
           if [ -n "$SPR_CONTAINER" ]; then git config --global --add safe.directory "$GITHUB_WORKSPACE"; fi
-          git config --local user.name 'github-actions[bot]'
-          git config --local user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config --local user.name "${SPR_GIT_USER_NAME:-github-actions[bot]}"
+          git config --local user.email "${SPR_GIT_USER_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
       - name: Publish Container Images
         if: inputs.publish-containers != ''
         env:
