@@ -342,6 +342,23 @@ final class FakeIndex: PackageIndex, @unchecked Sendable {
     return status
   }
 
+  /// The looks that miss the tag before one finds it.
+  var missedLooks = 0
+  private var looked: [String] = []
+
+  var looks: [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    return looked
+  }
+
+  func shows(tag: String, of repository: PackageRepository) throws -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    looked.append(tag)
+    return looked.count > missedLooks
+  }
+
   func submit(_ repository: PackageRepository) throws -> PackageSubmission {
     if let submitFailure { throw submitFailure }
     lock.lock()

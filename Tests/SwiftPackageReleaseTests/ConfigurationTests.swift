@@ -207,6 +207,24 @@ import Testing
     #expect(throws: ReleaseError(message)) { try Configuration.load(from: directory(with: json)) }
   }
 
+  @Test func readsTheVerificationSettings() throws {
+    let configuration = try Configuration.load(
+      from: directory(with: #"{ "verificationAttempts": 60, "verificationDelaySeconds": 0 }"#))
+    #expect(configuration.verificationAttempts == 60)
+    #expect(configuration.verificationDelaySeconds == 0)
+    #expect(Configuration().verificationAttempts == 6)
+    #expect(Configuration().verificationDelaySeconds == 5)
+    #expect(configuration != Configuration())
+  }
+
+  @Test(arguments: [
+    (#"{ "verificationAttempts": 0 }"#, "Invalid spr.json: verificationAttempts must be from 1 to 60."),
+    (#"{ "verificationDelaySeconds": 61 }"#, "Invalid spr.json: verificationDelaySeconds must be from 0 to 60."),
+  ])
+  func rejectsInvalidVerificationSettings(_ json: String, _ message: String) throws {
+    #expect(throws: ReleaseError(message)) { try Configuration.load(from: directory(with: json)) }
+  }
+
   @Test func readsTheWorkflow() throws {
     #expect(try Configuration.load(from: directory(with: #"{ "workflow": "semantic" }"#)).workflow == .semantic)
     #expect(try Configuration.load(from: directory(with: #"{ "workflow": "standard" }"#)).workflow == .standard)

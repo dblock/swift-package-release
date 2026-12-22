@@ -100,6 +100,18 @@ import Testing
     #expect(throws: ReleaseError.self) { try client(runner).status(of: repository) }
   }
 
+  @Test(arguments: [("1.3.0", true), ("1.3", false), ("1.4.0", false)])
+  func findsTheReleaseOnThePackagePage(_ tag: String, _ shown: Bool) throws {
+    let page = #"<a href="https://github.com/Example/Example/releases/tag/1.3.0"><span>1.3.0</span></a>"#
+    let client = client(RoutedRunner { executable, _ in executable == "curl" ? RoutedRunner.ok(page) : nil })
+    #expect(try client.shows(tag: tag, of: repository) == shown)
+  }
+
+  @Test func reportsAPackagePageThatCannotBeRead() {
+    let runner = RoutedRunner { _, _ in RoutedRunner.failure("offline") }
+    #expect(throws: ReleaseError.self) { try client(runner).shows(tag: "1.3.0", of: repository) }
+  }
+
   // MARK: Submission
 
   private func submitRunner(

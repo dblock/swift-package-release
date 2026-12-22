@@ -742,6 +742,43 @@ import Testing
     #expect(capture.text.contains("Warning: opened https://github.com/SwiftPackageIndex/PackageList/issues/1"))
   }
 
+  private func releaseWithIndexedPackage(_ index: FakeIndex, extra: String = "") throws -> (TestRepository, Capture) {
+    let repository = try TestRepository(
+      configuration:
+        #"{ "destinations": ["github", "swift-package-index"], "verificationAttempts": 3, "verificationDelaySeconds": 0\#(extra) }"#)
+    try repository.pretendToBeOnGitHub()
+    index.status = .indexed
+    let capture = Capture()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index,
+      report: capture.reporter)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    return (repository, capture)
+  }
+
+  @Test func waitsForTheIndexToShowTheRelease() throws {
+    let index = FakeIndex()
+    index.missedLooks = 2
+    let (repository, capture) = try releaseWithIndexedPackage(index)
+    defer { repository.remove() }
+    #expect(index.looks == ["1.3.0", "1.3.0", "1.3.0"])
+    #expect(capture.text.contains("The Swift Package Index shows 1.3.0."))
+  }
+
+  @Test func warnsWhenTheIndexDoesNotShowTheReleaseInTime() throws {
+    let index = FakeIndex()
+    index.missedLooks = 3
+    let record = FileManager.default.temporaryDirectory.appendingPathComponent("spr-verification-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: record) }
+    let (repository, capture) = try releaseWithIndexedPackage(
+      index, extra: #", "success": ["sh", "-c", "echo $SPR_VERIFICATION > \"$0\"", "\#(record.path)"]"#)
+    defer { repository.remove() }
+    #expect(index.looks.count == 3)
+    #expect(capture.text.contains("Warning: the Swift Package Index did not show 1.3.0 after 3 looks."))
+    #expect(capture.text.contains("Released 1.3.0."))
+    #expect(try String(contentsOf: record, encoding: .utf8) == "not-visible\n")
+  }
+
   @Test func doesNothingWhenNotConfigured() throws {
     let repository = try repository(enabled: false)
     defer { repository.remove() }
@@ -750,6 +787,68 @@ import Testing
       root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index)
     try workflow.run(bump: nil, date: date, dryRun: false)
     #expect(index.submissions.isEmpty)
+  }
+
+  @Test func doesNotWaitForAVersionThatTheIndexPageDoesNotShow() throws {
+    let repository = try TestRepository(
+      configuration: #"{ "destinations": ["github", "swift-package-index"], "branches": ["master", "1-2-stable"] }"#)
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    // A maintenance release, while the main branch is at 2.0.0, which the page shows instead.
+    try repository.gitWork("branch", "--quiet", "1-2-stable")
+    try repository.write("feature.txt", "new")
+    try repository.commit("A feature for 2.0.0")
+    try repository.gitWork("tag", "2.0.0")
+    try repository.gitWork("push", "--quiet", "origin", "2.0.0")
+    try repository.gitWork("checkout", "--quiet", "1-2-stable")
+    try repository.gitWork("push", "--quiet", "--set-upstream", "origin", "1-2-stable")
+    let index = FakeIndex()
+    index.status = .indexed
+    let capture = Capture()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index,
+      report: capture.reporter)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    #expect(index.looks.isEmpty)
+    #expect(capture.text.contains("The Swift Package Index page shows the newest versions, so it is not checked for 1.3.0."))
+  }
+
+  @Test func waitsForAReleaseThatOnlyAPrereleaseExceeds() throws {
+    let repository = try TestRepository(
+      configuration: #"{ "destinations": ["github", "swift-package-index"], "branches": ["master", "next"] }"#)
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    // A prerelease of the next major version, which the page shows next to the latest release.
+    let later = try repository.gitWork("commit-tree", "HEAD^{tree}", "-m", "Next major")
+    try repository.gitWork("push", "--quiet", "origin", "\(later):refs/tags/2.0.0-beta.1")
+    let index = FakeIndex()
+    index.status = .indexed
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    #expect(index.looks == ["1.3.0"])
+  }
+
+  @Test(arguments: [
+    (PackageIndexStatus.listed, "", "pending"), (PackageIndexStatus.unknown, "", "pending"),
+    (PackageIndexStatus.indexed, #", "tagPrefix": "release-""#, "pending"),
+  ])
+  func saysThatTheIndexWasNotChecked(_ status: PackageIndexStatus, _ extra: String, _ expected: String) throws {
+    let record = FileManager.default.temporaryDirectory.appendingPathComponent("spr-verification-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: record) }
+    let repository = try TestRepository(
+      configuration:
+        #"{ "destinations": ["github", "swift-package-index"], "success": ["sh", "-c", "echo $SPR_VERIFICATION > \"$0\"", "\#(record.path)"]\#(extra) }"#,
+      tags: extra.isEmpty ? ["1.2.0"] : ["release-1.2.0"])
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    let index = FakeIndex()
+    index.status = status
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), index: index)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    #expect(index.looks.isEmpty)
+    #expect(try String(contentsOf: record, encoding: .utf8) == "\(expected)\n")
   }
 
   @Test func neverFailsAPublishedRelease() throws {
@@ -1127,7 +1226,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     // Compared with the shell's own physical path, since macOS reaches temporary directories through a symbolic link.
     let expected = try ProcessRunner().output("pwd", ["-P"], in: root)
     #expect(result["PWD"] == expected)
-    let documented = ["SPR_STATUS", "SPR_RELEASE_VERSION", "SPR_RELEASE_TAG", "SPR_RELEASE_COMMIT", "SPR_ERROR"]
+    let documented = ["SPR_STATUS", "SPR_RELEASE_VERSION", "SPR_RELEASE_TAG", "SPR_RELEASE_COMMIT", "SPR_ERROR", "SPR_VERIFICATION"]
     return result.filter { documented.contains($0.key) }
   }
 
@@ -1140,7 +1239,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     #expect(
       try variables(record, root: repository.work) == [
         "SPR_STATUS": "success", "SPR_RELEASE_VERSION": "1.3.0", "SPR_RELEASE_TAG": "1.3.0", "SPR_RELEASE_COMMIT": releaseCommit,
-        "SPR_ERROR": "",
+        "SPR_ERROR": "", "SPR_VERIFICATION": "verified",
       ])
     // It runs after everything else.
     #expect(capture.lines.last?.hasPrefix("Running sh -c") == true)
@@ -1157,6 +1256,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     #expect(
       try variables(record, root: repository.work) == [
         "SPR_STATUS": "failure", "SPR_RELEASE_VERSION": "", "SPR_RELEASE_TAG": "", "SPR_RELEASE_COMMIT": "", "SPR_ERROR": message,
+        "SPR_VERIFICATION": "",
       ])
   }
 
@@ -1167,7 +1267,7 @@ final class FakeNotes: ReleaseNotesProvider, @unchecked Sendable {
     #expect(
       try variables(record, root: repository.work) == [
         "SPR_STATUS": "failure", "SPR_RELEASE_VERSION": "1.3.0", "SPR_RELEASE_TAG": "1.3.0", "SPR_RELEASE_COMMIT": "",
-        "SPR_ERROR": error?.message ?? "",
+        "SPR_ERROR": error?.message ?? "", "SPR_VERIFICATION": "",
       ])
   }
 
