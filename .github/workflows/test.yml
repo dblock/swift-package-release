@@ -6,7 +6,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Pushes to master get a group each, so that they never wait for one another.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
@@ -33,6 +34,11 @@ jobs:
           git config --global user.name "Test"
           git config --global user.email "test@example.com"
           git config --global init.defaultBranch master
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      # A checkout dates every file now, so Swift would compile all of them again despite the cache. A date made from the content
+      # stays the same until the content changes.
+      - name: Date Files by Content
+        run: git ls-files -s -z | perl -0 -ne 'chomp; my ($hash, $path) = /^\d+ ([0-9a-f]{7})\S* \d\t(.*)$/s or next; utime hex($hash), hex($hash), $path'
       - name: Test
         run: swift test --enable-code-coverage
       - name: Export coverage

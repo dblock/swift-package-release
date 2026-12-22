@@ -216,29 +216,84 @@ struct TestRepository {
     configuration: String? = nil,
     tags: [String] = ["1.2.0"]
   ) throws {
-    let fileManager = FileManager.default
-    directory = fileManager.temporaryDirectory.appendingPathComponent("spr-test-\(UUID().uuidString)")
+    var contents = ["CHANGELOG.md": changelog]
+    if let configuration { contents[Configuration.fileName] = configuration }
+    contents.merge(files) { $1 }
+    let template = try Templates.shared.directory(files: contents, tags: tags)
+
+    directory = Self.temporaryDirectory()
     remote = directory.appendingPathComponent("remote.git")
     work = directory.appendingPathComponent("work")
-    try fileManager.createDirectory(at: remote, withIntermediateDirectories: true)
-    try fileManager.createDirectory(at: work, withIntermediateDirectories: true)
-    try git(in: remote, "init", "--quiet", "--bare", "--initial-branch=master")
-    try git(in: work, "init", "--quiet", "--initial-branch=master")
-    try git(in: work, "config", "user.name", "Test")
-    try git(in: work, "config", "user.email", "test@example.com")
-    try git(in: work, "config", "commit.gpgsign", "false")
-    try git(in: work, "config", "tag.gpgsign", "false")
-    try git(in: work, "remote", "add", "origin", remote.path)
-    try write("CHANGELOG.md", changelog)
-    if let configuration { try write(Configuration.fileName, configuration) }
-    for (path, content) in files { try write(path, content) }
-    try git(in: work, "add", "--all")
-    try git(in: work, "commit", "--quiet", "-m", "Initial commit")
-    for tag in tags { try git(in: work, "tag", tag) }
-    try git(in: work, "push", "--quiet", "origin", "master", "--tags")
-    try git(in: work, "branch", "--quiet", "--set-upstream-to=origin/master")
-    // Make the remote HEAD resolve to master, as it does for a repository created on GitHub.
-    try git(in: remote, "symbolic-ref", "HEAD", "refs/heads/master")
+    try FileManager.default.copyItem(at: template, to: directory)
+    // The remote is recorded by its path, which the copy must point at its own.
+    let gitConfiguration = work.appendingPathComponent(".git/config")
+    try String(contentsOf: gitConfiguration, encoding: .utf8)
+      .replacingOccurrences(of: template.path, with: directory.path)
+      .write(to: gitConfiguration, atomically: true, encoding: .utf8)
+  }
+
+  private static func temporaryDirectory() -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("spr-test-\(UUID().uuidString)")
+  }
+
+  /// Creates a repository once for each set of files and tags, for tests to copy. Creating one takes many commands, which are slow
+  /// on macOS.
+  private final class Templates: @unchecked Sendable {
+    private struct Key: Hashable {
+      let files: [String: String]
+      let tags: [String]
+    }
+
+    static let shared = Templates()
+
+    /// Holds every template, and is removed when the tests exit.
+    private static let root: URL = {
+      atexit { try? FileManager.default.removeItem(at: Templates.root) }
+      return FileManager.default.temporaryDirectory.appendingPathComponent("spr-templates-\(UUID().uuidString)")
+    }()
+
+    private let lock = NSLock()
+    private var directories: [Key: URL] = [:]
+
+    func directory(files: [String: String], tags: [String]) throws -> URL {
+      lock.lock()
+      defer { lock.unlock() }
+      let key = Key(files: files, tags: tags)
+      if let directory = directories[key] { return directory }
+      let directory = Self.root.appendingPathComponent(UUID().uuidString)
+      try create(in: directory, files: files, tags: tags)
+      directories[key] = directory
+      return directory
+    }
+
+    private func create(in directory: URL, files: [String: String], tags: [String]) throws {
+      let remote = directory.appendingPathComponent("remote.git")
+      let work = directory.appendingPathComponent("work")
+      try FileManager.default.createDirectory(at: remote, withIntermediateDirectories: true)
+      try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+      func git(_ directory: URL, _ arguments: String...) throws {
+        _ = try ProcessRunner().output("git", arguments, in: directory)
+      }
+      try git(remote, "init", "--quiet", "--bare", "--initial-branch=master")
+      try git(work, "init", "--quiet", "--initial-branch=master")
+      try git(work, "config", "user.name", "Test")
+      try git(work, "config", "user.email", "test@example.com")
+      try git(work, "config", "commit.gpgsign", "false")
+      try git(work, "config", "tag.gpgsign", "false")
+      try git(work, "remote", "add", "origin", remote.path)
+      for (path, content) in files {
+        let url = work.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try content.write(to: url, atomically: true, encoding: .utf8)
+      }
+      try git(work, "add", "--all")
+      try git(work, "commit", "--quiet", "-m", "Initial commit")
+      for tag in tags { try git(work, "tag", tag) }
+      try git(work, "push", "--quiet", "origin", "master", "--tags")
+      try git(work, "branch", "--quiet", "--set-upstream-to=origin/master")
+      // Make the remote HEAD resolve to master, as it does for a repository created on GitHub.
+      try git(remote, "symbolic-ref", "HEAD", "refs/heads/master")
+    }
   }
 
   var git: Git { Git(runner: ProcessRunner(), root: work) }
