@@ -68,6 +68,8 @@ public struct PackageSubmission: Equatable, Sendable {
 /// The Swift Package Index lists packages from a public list and discovers new versions from their tags, so a release only needs the first submission.
 public protocol PackageIndex: Sendable {
   func status(of repository: PackageRepository) throws -> PackageIndexStatus
+  /// Whether the package's page links to the release of a tag.
+  func shows(tag: String, of repository: PackageRepository) throws -> Bool
   func submit(_ repository: PackageRepository) throws -> PackageSubmission
 }
 
@@ -111,6 +113,12 @@ public struct SwiftPackageIndexClient: PackageIndex {
         ".[0].url // empty",
       ], in: root)
     return existing.isEmpty ? .unknown : .submitted(existing)
+  }
+
+  public func shows(tag: String, of repository: PackageRepository) throws -> Bool {
+    let page = try runner.output(
+      "curl", ["--fail", "--silent", "--show-error", "--location", "--max-time", "30", repository.pageURL], in: root)
+    return page.contains("/releases/tag/\(tag)\"")
   }
 
   public func submit(_ repository: PackageRepository) throws -> PackageSubmission {

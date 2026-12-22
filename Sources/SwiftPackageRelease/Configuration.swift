@@ -100,11 +100,25 @@ public struct Configuration: Equatable, Sendable {
 
   /// The registry repositories of the `container` destination.
   public var containers: [ContainerTarget] = []
+  /// How many times to look for a release on its page of the Swift Package Index, from 1 to 60.
+  public var verificationAttempts = 6
+  /// The seconds between those looks, from 0 to 60.
+  public var verificationDelaySeconds = 5
 
   /// Whether a release is published to the destination.
   public func publishes(to destination: Destination) -> Bool { destinations.contains(destination) }
 
   public init() {}
+
+  private static func integer(
+    _ name: String, _ range: ClosedRange<Int>, _ container: KeyedDecodingContainer<AnyKey>, _ key: (String) -> AnyKey
+  ) throws -> Int? {
+    guard let value = try container.decodeIfPresent(Int.self, forKey: key(name)) else { return nil }
+    guard range.contains(value) else {
+      throw ReleaseError("Invalid \(fileName): \(name) must be from \(range.lowerBound) to \(range.upperBound).")
+    }
+    return value
+  }
 
   // Written out because downloads are of several types. Compare every stored property.
   public static func == (lhs: Configuration, rhs: Configuration) -> Bool {
@@ -115,6 +129,7 @@ public struct Configuration: Equatable, Sendable {
       && lhs.packageCommand == rhs.packageCommand && lhs.artifactCheckCommand == rhs.artifactCheckCommand
       && lhs.download.elementsEqual(rhs.download) { $0.isEqual(to: $1) } && lhs.success == rhs.success && lhs.failure == rhs.failure
       && lhs.workflow == rhs.workflow && lhs.channels == rhs.channels && lhs.containers == rhs.containers
+      && lhs.verificationAttempts == rhs.verificationAttempts && lhs.verificationDelaySeconds == rhs.verificationDelaySeconds
   }
 
   /// Reads `spr.json` from the root, or returns the defaults when there is none.
@@ -152,7 +167,7 @@ extension Configuration: Decodable {
   private static let knownKeys: Set<String> = [
     "changelog", "changelogFormat", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate",
     "destinations", "assets", "packageCommand", "artifactCheckCommand", "download", "success", "failure", "workflow",
-    "channels", "containers",
+    "channels", "containers", "verificationAttempts", "verificationDelaySeconds",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -208,6 +223,8 @@ extension Configuration: Decodable {
       }
       self.destinations = destinations
     }
+    verificationAttempts = try Self.integer("verificationAttempts", 1...60, container, key) ?? verificationAttempts
+    verificationDelaySeconds = try Self.integer("verificationDelaySeconds", 0...60, container, key) ?? verificationDelaySeconds
     try decodeAssets(container, key)
     success = try Self.command("success", container, key)
     failure = try Self.command("failure", container, key)

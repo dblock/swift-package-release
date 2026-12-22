@@ -202,6 +202,7 @@ They get these environment variables.
 | `SPR_RELEASE_TAG`     | The tag of the release, once the checks have passed. It may not have been pushed.        |
 | `SPR_RELEASE_COMMIT`  | The full hash of the release commit, once it is tagged. It may not have been pushed.     |
 | `SPR_ERROR`           | The error that stopped the release, for `failure`.                                       |
+| `SPR_VERIFICATION` | `verified` when the Swift Package Index shows the release, or the release does not use it. `not-visible` when the index did not show it in time, and `pending` when the index was not checked for it. Empty after a failure. |
 
 A variable that is not known yet is set but empty, so a value from the environment that `spr` runs in never passes for one. Other `SPR_` variables may be set, such as those of the reusable workflow.
 
@@ -218,6 +219,8 @@ The callbacks run once `spr release` has read `spr.json` and found what it needs
 | `branch`          | the remote's default | The main release branch.                                                                                                                      |
 | `branches`        | only `branch`        | The exact names of the branches a release may be made from.                                                                                   |
 | `workflow`        | `standard`           | How the version and the notes are chosen: from the changelog and the argument, or `semantic` for the [Semantic Workflow](#semantic-workflow). |
+| `verificationAttempts` | `6` | How many times to look for a release on the [Swift Package Index](#swift-package-index), from 1 to 60. |
+| `verificationDelaySeconds` | `5` | The seconds between those looks, from 0 to 60. |
 | `channels`        | none                 | The [prerelease channels](#prerelease-channels) that `spr release <channel>` releases builds to.                                              |
 
 ## Prerelease Channels
@@ -254,9 +257,11 @@ A listed branch other than the main release branch is a maintenance branch. A re
 
 Swift Package Manager has no registry to upload to, and the [Swift Package Index](https://swiftpackageindex.com) discovers new versions from a package's tags, so a package only needs to be listed once. With the `swift-package-index` destination, a release ends by checking where the package stands.
 
-- If the package has a page on the index, nothing is needed, and the new tag is picked up by itself.
+- If the package has a page on the index, the new tag is picked up by itself, and `spr` waits for the page to show it.
 - If it is in the index's package list but has no page yet, the page appears after the next index run.
 - If a request to list it is already open, `spr` reports it.
 - Otherwise `spr` opens an "Add Package" issue on the index's `SwiftPackageIndex/PackageList` repository with the package's GitHub URL, as the index's form does, and waits about a minute for the index's automated check to reply. The check validates the package and opens a pull request that adds it. This is a public request on another project's repository, so it is off by default.
 
-A prerelease runs the same step. Listing is once per package, the index finds every tag by itself, and it shows prereleases apart from releases, so the step does nothing that only suits a final release. The step runs after the release is public, so a problem with it is reported as a warning and never fails the release. The package must be public, on GitHub, and have a `Package.swift` in its root and at least one semantic version tag. The default `GITHUB_TOKEN` of a GitHub Actions workflow cannot open issues on other repositories, so a release from a workflow warns about an unlisted package and prints a link that opens the index's form with the package filled in. Submit that form once, or list the package with [`spr index`](commands.md) from a machine where `gh` is signed in, and later releases only need the status check.
+The wait reads the page `verificationAttempts` times, `verificationDelaySeconds` apart, by default 6 times with 5 seconds between them. The index can take much longer than that to pick up a tag, so a release that the page does not show in time still succeeds, with a warning and `SPR_VERIFICATION` set to `not-visible`. Raise the two settings, each at most 60, to wait longer, up to 30 minutes. The page names the latest release, and a prerelease after it, so a release that a later release exceeds, such as a maintenance release, is not waited for. Nor is a tag with a `tagPrefix` other than `v`, which the index reads no version from.
+
+A prerelease runs the same step. Listing is once per package, the index finds every tag by itself, and it shows prereleases apart from releases, so the step does nothing that only suits a final release. A [prerelease channel](commands.md#prerelease-channels) build is not waited for. The step runs after the release is public, so a problem with it is reported as a warning and never fails the release. The package must be public, on GitHub, and have a `Package.swift` in its root and at least one semantic version tag. The default `GITHUB_TOKEN` of a GitHub Actions workflow cannot open issues on other repositories, so a release from a workflow warns about an unlisted package and prints a link that opens the index's form with the package filled in. Submit that form once, or list the package with [`spr index`](commands.md) from a machine where `gh` is signed in, and later releases only need the status check.

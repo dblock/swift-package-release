@@ -401,7 +401,7 @@ public struct ReleaseWorkflow: Sendable {
         report("Run spr containers \(plan.version) to publish any container image that a registry lacks.")
       }
     }
-    submitToPackageIndex(configuration.destinations)
+    waitForPackageIndex(plan: plan, progress: progress)
     report("Released \(plan.version).")
     return plan
   }
@@ -446,6 +446,8 @@ public struct ReleaseWorkflow: Sendable {
   private final class Progress {
     var plan: ReleasePlan?
     var releaseCommit: String?
+    /// What `SPR_VERIFICATION` says.
+    var verification = "verified"
   }
 
   /// Plans the release and, unless this is a dry run, performs it, then runs the `success` or the `failure` command.
@@ -490,6 +492,7 @@ public struct ReleaseWorkflow: Sendable {
       "SPR_RELEASE_TAG": progress.plan?.tag ?? "",
       "SPR_RELEASE_COMMIT": progress.releaseCommit ?? "",
       "SPR_ERROR": error ?? "",
+      "SPR_VERIFICATION": status == "success" ? progress.verification : "",
     ]
     report("Running \(command.joined(separator: " ")).")
     try runner.output(command[0], Array(command.dropFirst()), in: root, environment: environment)
@@ -650,7 +653,7 @@ public struct ReleaseWorkflow: Sendable {
       }
     }
     if let retained { try? FileManager.default.removeItem(at: retained.directory) }
-    submitToPackageIndex(configuration.destinations)
+    waitForPackageIndex(plan: plan, progress: progress)
     if let unpublished {
       throw ReleaseError("Released \(plan.version), but \(unpublished) Run spr containers \(plan.version) to publish what is missing.")
     }
@@ -880,21 +883,59 @@ public struct ReleaseWorkflow: Sendable {
     }
   }
 
+  /// What `SPR_VERIFICATION` says about a release on the Swift Package Index.
+  private enum Verification: String {
+    /// The page shows the release, or there is no index to show it.
+    case verified
+    /// The page did not show it in time.
+    case notVisible = "not-visible"
+    /// The page was not looked at, or cannot show it yet.
+    case pending
+  }
+
+  /// Submits the package to the index, and waits for the page of a listed package to show the release, when the page shows it: it
+  /// names the latest release, and a prerelease after that one, so an earlier version does not appear there.
+  private func waitForPackageIndex(plan: ReleasePlan, progress: Progress) {
+    guard configuration.publishes(to: .swiftPackageIndex) else { return }
+    var awaited: String?
+    // Swift Package Manager, and so the index, reads versions from tags with no prefix or with v.
+    if !["", "v"].contains(configuration.tagPrefix) {
+      report("The Swift Package Index reads no version from the tag \(plan.tag), so it is not checked for it.")
+    } else if let newest = try? newestOnIndex(prerelease: plan.version.isPrerelease), newest <= plan.version {
+      awaited = plan.tag
+    } else {
+      report("The Swift Package Index page shows the newest versions, so it is not checked for \(plan.version).")
+    }
+    progress.verification = submitToPackageIndex(configuration.destinations, awaiting: awaited).rawValue
+  }
+
+  /// The highest version on the remote that the page would show instead: among releases for a release, among all for a prerelease.
+  private func newestOnIndex(prerelease: Bool) throws -> Version? {
+    try git.remoteTags(remote: configuration.remote).keys.compactMap { name -> Version? in
+      guard name.hasPrefix(configuration.tagPrefix), let version = Version(String(name.dropFirst(configuration.tagPrefix.count))),
+        prerelease || !version.isPrerelease, !isChannelBuild(version)
+      else { return nil }
+      return version
+    }.max()
+  }
+
   /// Makes sure the package is listed. The release is already public, so a problem here is reported, never thrown.
-  private func submitToPackageIndex(_ destinations: [Configuration.Destination]) {
-    guard destinations.contains(.swiftPackageIndex) else { return }
+  @discardableResult
+  private func submitToPackageIndex(_ destinations: [Configuration.Destination], awaiting tag: String? = nil) -> Verification {
+    guard destinations.contains(.swiftPackageIndex) else { return .verified }
     guard let index else {
       report("Warning: the swift-package-index destination is configured but there is no client for it.")
-      return
+      return .pending
     }
     do {
       guard let repository = PackageRepository(remoteURL: try git.remoteURL(configuration.remote)) else {
         report("Warning: \(configuration.remote) is not a GitHub repository, so it cannot be submitted to the Swift Package Index.")
-        return
+        return .pending
       }
       switch try index.status(of: repository) {
       case .indexed:
         report("The Swift Package Index lists \(repository.pageURL) and picks up new tags by itself.")
+        if let tag { return wait(for: tag, of: repository, on: index) }
       case .listed:
         report("The Swift Package Index package list has \(repository.cloneURL), and its page appears after the next index run.")
       case .submitted(let url):
@@ -906,7 +947,7 @@ public struct ReleaseWorkflow: Sendable {
         } catch let error as ReleaseError {
           report("Warning: could not ask the Swift Package Index to list \(repository.cloneURL): \(error.message)")
           report("List it once by hand, with the form filled in: \(repository.submissionURL)")
-          return
+          return .pending
         }
         if submission.acknowledged {
           report("Asked the Swift Package Index to list \(repository.cloneURL): \(submission.url)")
@@ -921,6 +962,30 @@ public struct ReleaseWorkflow: Sendable {
     } catch {
       report("Warning: the Swift Package Index step failed: \(error.localizedDescription)")
     }
+    return .pending
+  }
+
+  /// The longest a release waits, well under the time that the reusable workflow gives its job.
+  private static let longestWait: TimeInterval = 30 * 60
+
+  private func wait(for tag: String, of repository: PackageRepository, on index: PackageIndex) -> Verification {
+    let attempts = configuration.verificationAttempts
+    let deadline = Date().addingTimeInterval(Self.longestWait)
+    var looks = 0
+    for attempt in 1...attempts {
+      // A look that fails counts as one that did not find the tag, since the release is already public.
+      looks = attempt
+      if (try? index.shows(tag: tag, of: repository)) == true {
+        report("The Swift Package Index shows \(tag).")
+        return .verified
+      }
+      if Date() >= deadline { break }
+      if attempt < attempts { Thread.sleep(forTimeInterval: TimeInterval(configuration.verificationDelaySeconds)) }
+    }
+    report(
+      "Warning: the Swift Package Index did not show \(tag) after \(looks == 1 ? "1 look" : "\(looks) looks"). The release is published, and the index picks up the tag later."
+    )
+    return .notVisible
   }
 
   private static let nextIterationSubject = "Preparing next development iteration, "
@@ -1387,7 +1452,7 @@ extension ReleaseWorkflow {
       throw ReleaseError("\(message) The tag \(plan.tag) is pushed, so run the build again to finish it.")
     }
     if let retained { try? FileManager.default.removeItem(at: retained.directory) }
-    submitToPackageIndex(destinations)
+    progress.verification = submitToPackageIndex(destinations).rawValue
     // Last, since the build is public: a failure fails the command, as a failed success command does, and leaves the rest for the
     // next build.
     if let keep = configuration.channels[channel]?.keep, let host {
