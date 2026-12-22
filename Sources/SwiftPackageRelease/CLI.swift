@@ -16,7 +16,7 @@ public enum CLI {
       index                              Show where the package stands on the Swift Package Index, and ask to list it if it is not.
 
     Options:
-      --dry-run          Check the release, the index status, or the images, without changing anything.
+      --dry-run          Validate and build the release without publishing it, or check the index status or the images.
       --date YYYY/MM/DD  The release date, today by default.
       --directory PATH   The package directory, the current directory by default.
       --attestations KINDS

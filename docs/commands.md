@@ -18,11 +18,24 @@ The latest released version is the highest `MAJOR.MINOR.PATCH` or `MAJOR.MINOR.P
 - The remote accepts a push, checked with `git push --dry-run`, which sends nothing. A read-only token fails here.
 - On GitHub Actions with the `github` destination, no [repository rule](#repository-rules) would reject the push.
 
-`--dry-run` stops after those checks and prints the release notes. `--date` sets the date in the changelog, today by default, and `--directory` sets the package directory, the current one by default.
+`--dry-run` goes on as [Dry Run](#dry-run) describes, and publishes nothing. `--date` sets the date in the changelog, today by default, and `--directory` sets the package directory, the current one by default.
 
 `--attestations build-provenance` has a workflow step attest the [release assets](configuration.md#release-assets) and their inventory with build provenance before the tag. Kinds are separated by commas or spaces, and `build-provenance` is the only one. It needs `--attestation-directory PATH`, the handoff with the workflow step. `PATH` is an existing directory without the files below, relative to the current directory. After the assets are checked, `spr` writes their paths to `subjects`, one per line, creates `ready`, and waits up to 30 minutes for `attested` or `failed`. After `attested`, it checks each file with `gh attestation verify <file> --repo <owner/name>`, with `GITHUB_REPOSITORY` or the remote as the repository, and goes on to the tag. `--attestation-signer` adds `--signer-repo`, for attestations that a reusable workflow in another repository signs. After `failed`, a failed check, or the wait, it undoes the release commit and publishes nothing. It needs `assets` in `spr.json`. The reusable workflow does all of this with its `attestations` input, see [RELEASING](../RELEASING.md#attesting-release-assets).
 
 The exit status is 0 on success, 1 when a check or a step failed, and 64 for a usage error. Errors go to standard error.
+
+### Dry Run
+
+`spr release --dry-run` does everything a release does up to the tag, in a temporary Git worktree of the checked out commit, which it removes afterwards. It dates the changelog section and sets the references, runs the `validate` commands, makes the release commit without signing it or running Git hooks, runs the `download` entries, the `packageCommand`, and the `artifactCheckCommand`, and checks the container images against each registry. Then it prints what a release would still do, and the notes. It tags, pushes, attests, and publishes nothing, and runs neither the `success` nor the `failure` command. It fails where the release would fail before the tag. A build of a prerelease channel is rehearsed the same way.
+
+The worktree has only committed files, so the commands build from scratch there, and do not see ignored files of the checkout. They must be safe to run without a release. An interrupted dry run leaves the worktree, which `git worktree remove --force <path>` removes, with the path from `git worktree list`.
+
+With the reusable workflow, set the `dry-run` input. With `publish-containers`, it checks the images without writing to a registry.
+
+```yaml
+with:
+  dry-run: true
+```
 
 ### Safe Rerun
 

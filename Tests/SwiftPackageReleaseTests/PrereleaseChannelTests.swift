@@ -431,6 +431,8 @@ import Testing
     #expect(try repository.gitRemote("tag", "--list", "1.3.0-next.*").isEmpty)
     #expect(try repository.gitWork("tag", "--list", "1.3.0-next.*").isEmpty)
     #expect(capture.text.contains("The version references would be set to 1.3.0-next.1 in a commit on no branch"))
+    #expect(try repository.git.currentBranch() == "master")
+    #expect(try repository.git.isClean())
     #expect(capture.text.contains("Dry run: nothing was changed."))
   }
 

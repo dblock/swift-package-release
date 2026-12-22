@@ -32,7 +32,7 @@ From a clean checkout of your default branch, at the tip of its remote, with a `
 - Your contribution here.
 ```
 
-1. Check the release and print its notes. Nothing is changed.
+1. Prepare and check the release without publishing it, and print its notes.
 
    ```sh
    spr release --dry-run
@@ -41,6 +41,7 @@ From a clean checkout of your default branch, at the tip of its remote, with a `
    ```text
    Releasing 1.3.0 as tag 1.3.0 from master, after 1.2.0.
    Verified push access to master.
+   Updated CHANGELOG.md.
    Dry run: nothing was changed.
    - Added a thing.
    ```

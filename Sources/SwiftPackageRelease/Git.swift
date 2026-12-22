@@ -183,6 +183,12 @@ public struct Git: Sendable {
     try run(["commit", "--quiet", "-m", message, "--"] + paths)
   }
 
+  /// Commits as `commit` does, without signing or hooks, for a commit that is thrown away.
+  public func commitUnsigned(paths: [String], message: String) throws {
+    try run(["add", "--"] + paths)
+    try run(["-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--no-gpg-sign", "-m", message, "--"] + paths)
+  }
+
   /// Whether the checkout has only part of the history, as a shallow clone does.
   public func isShallow() throws -> Bool { try run(["rev-parse", "--is-shallow-repository"]) == "true" }
 
