@@ -212,7 +212,7 @@ The callbacks run once `spr release` has read `spr.json` and found what it needs
 | Key               | Default              | Meaning                                                                                                                                       |
 | ----------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `changelog`       | `CHANGELOG.md`       | The changelog path.                                                                                                                           |
-| `changelogFormat` | `intridea`           | Where release notes come from: the changelog, or `github-release-notes` for [GitHub's generated notes](changelog.md#github-release-notes).    |
+| `changelogFormat` | `automatic`          | Where release notes come from: `automatic`, `intridea`, `keep-a-changelog`, or `github-release-notes`. See [Changelog](changelog.md).        |
 | `tagPrefix`       | empty                | Prepended to the version to make the tag, such as `v`.                                                                                        |
 | `remote`          | `origin`             | The remote that is pushed to and checked.                                                                                                     |
 | `branch`          | the remote's default | The main release branch.                                                                                                                      |

@@ -159,6 +159,38 @@ import Testing
     }
   }
 
+  @Test func releasesAKeepAChangelog() throws {
+    let changelog = """
+      # Changelog
+
+      ## [Unreleased]
+
+      - Added a thing.
+
+      [Unreleased]: https://github.com/o/r/compare/v1.2.0...master
+
+      """
+    let repository = try TestRepository(files: ["CHANGELOG.md": changelog], configuration: #"{ "tagPrefix": "v" }"#)
+    defer { repository.remove() }
+    let host = FakeHost()
+    _ = try repository.workflow(host: host).run(bump: .exact(Version(major: 1, minor: 3, patch: 0)), date: date, dryRun: false)
+
+    #expect(host.releases.map(\.notes) == ["- Added a thing."])
+    let released = try repository.gitRemote("show", "v1.3.0:CHANGELOG.md")
+    #expect(released.contains("## [1.3.0] - 2026-12-15"))
+    #expect(released.contains("[1.3.0]: https://github.com/o/r/compare/v1.2.0...v1.3.0"))
+    #expect(try repository.read("CHANGELOG.md").hasPrefix("# Changelog\n\n## [Unreleased]\n\n## [1.3.0]"))
+  }
+
+  @Test func rejectsAVersionThatAKeepAChangelogAlreadyHas() throws {
+    let changelog = "## [Unreleased]\n\n- One.\n\n## [2.0.0] - 2026-01-01\n\n- Old.\n"
+    let repository = try TestRepository(files: ["CHANGELOG.md": changelog])
+    defer { repository.remove() }
+    #expect(throws: ReleaseError("CHANGELOG.md already has a released 2.0.0 section.")) {
+      try repository.workflow().plan(bump: .exact(Version(major: 2, minor: 0, patch: 0)), date: date)
+    }
+  }
+
   @Test func requiresAChangelog() throws {
     let repository = try TestRepository(configuration: #"{ "changelog": "MISSING.md" }"#)
     defer { repository.remove() }

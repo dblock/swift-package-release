@@ -25,8 +25,12 @@ public struct Configuration: Equatable, Sendable {
 
   /// Where the notes of a release come from.
   public enum ChangelogFormat: String, CaseIterable, Sendable {
+    /// Detects `intridea` or `keep-a-changelog` from the release headings of the changelog file.
+    case automatic
     /// A changelog file with a `## Next` or `## <version> (Next)` section, which is dated in the release.
     case intridea
+    /// A changelog file in the Keep a Changelog format, with an `## [Unreleased]` section.
+    case keepAChangelog = "keep-a-changelog"
     /// GitHub's generated notes, which list merged pull requests. No changelog file is read or written.
     case githubReleaseNotes = "github-release-notes"
   }
@@ -60,7 +64,7 @@ public struct Configuration: Equatable, Sendable {
   /// The changelog, relative to the root.
   public var changelog = "CHANGELOG.md"
   /// Where the notes of a release come from.
-  public var changelogFormat = ChangelogFormat.intridea
+  public var changelogFormat = ChangelogFormat.automatic
   /// How the version and the notes of a release are chosen.
   public var workflow = Workflow.standard
   /// A prefix for tag names, such as `v`. Empty by default, which is what Swift Package Manager examples use.
