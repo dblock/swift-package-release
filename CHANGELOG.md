@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 (Next)
+
+- Your contribution here.
+
 ## 0.3.0 (2026/12/22)
 
 - [#26](https://github.com/dblock/swift-package-release/pull/26): Added the `container` destination and `containers`, to push images the build attached to the release to OCI registries, logging in with the GitHub token only to `ghcr.io`, and `spr containers` to publish what a registry lacks - [@dblock](https://github.com/dblock).
