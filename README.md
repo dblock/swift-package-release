@@ -72,7 +72,7 @@ For a complete project that releases this way from GitHub Actions, see [ARTiledI
 
 ## Extending the Workflow
 
-To run Swift code around the release steps, make an executable that hands [lifecycle hooks](docs/hooks.md) to the `SwiftPackageRelease` library. To edit other Markdown in them, see [Updating Markdown Sections](docs/markdown.md).
+To run Swift code around the release steps, make an executable that hands [lifecycle hooks](docs/hooks.md) to the `SwiftPackageRelease` library. To edit other Markdown in them, see [Updating Markdown Sections](docs/markdown.md). To [test your release setup](docs/testing.md) without publishing, use the `SwiftPackageReleaseTesting` library.
 
 ## Documentation
 
@@ -80,6 +80,7 @@ To run Swift code around the release steps, make an executable that hands [lifec
 - [Changelog](docs/changelog.md) covers the Intridea and Keep a Changelog formats, what `spr` rewrites, and GitHub's generated release notes.
 - [Configuration](docs/configuration.md) covers `spr.json`: version references, validation commands, release assets and downloads, maintenance branches, container images, the Swift Package Index step, and the other options.
 - [Lifecycle Hooks](docs/hooks.md) covers running code around the release steps.
+- [Testing Your Release Setup](docs/testing.md) covers releasing a throwaway project from your tests.
 - [RELEASING](RELEASING.md) covers releasing from GitHub Actions, with the reusable workflow or the composite action, and recovering a release that stopped part way.
 - [Updating Markdown Sections](docs/markdown.md) covers editing one section of a Markdown file from Swift.
 

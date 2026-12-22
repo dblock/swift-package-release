@@ -1,0 +1,118 @@
+import Foundation
+import SwiftPackageRelease
+
+/// A release host in memory, in place of GitHub.
+public final class SimulatedReleaseHost: ReleaseHost, @unchecked Sendable {
+  public struct Release: Equatable, Sendable {
+    public let tag: String
+    public let title: String
+    public let notes: String
+    public let latest: Bool
+    public let prerelease: Bool
+  }
+
+  private let lock = NSLock()
+  private var releaseStorage: [Release] = []
+  private var assetStorage: [String: [ReleaseAsset]] = [:]
+  private var failureStorage: String?
+
+  public init() {}
+
+  /// The releases, oldest first.
+  public var releases: [Release] { lock.withLock { releaseStorage } }
+
+  /// When set, creating a release and attaching assets fail with this message, to test a release that stops after the push.
+  public var failure: String? {
+    get { lock.withLock { failureStorage } }
+    set { lock.withLock { failureStorage = newValue } }
+  }
+
+  /// The assets attached to the release of a tag.
+  public func assets(tag: String) -> [ReleaseAsset] { lock.withLock { assetStorage[tag] ?? [] } }
+
+  public func createRelease(tag: String, title: String, notes: String, latest: Bool, prerelease: Bool) throws {
+    try lock.withLock {
+      if let failureStorage { throw ReleaseError(failureStorage) }
+      releaseStorage.append(Release(tag: tag, title: title, notes: notes, latest: latest, prerelease: prerelease))
+    }
+  }
+
+  public func releaseExists(tag: String) throws -> Bool { releases.contains { $0.tag == tag } }
+
+  public func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String] {
+    try lock.withLock {
+      if let failureStorage { throw ReleaseError(failureStorage) }
+      var uploaded: [String] = []
+      for asset in assets {
+        if let existing = assetStorage[tag]?.first(where: { $0.name == asset.name }) {
+          guard existing == asset else { throw ReleaseError("The asset \(asset.name) differs from the one that is attached.") }
+          continue
+        }
+        assetStorage[tag, default: []].append(asset)
+        uploaded.append(asset.name)
+      }
+      return uploaded
+    }
+  }
+
+  public func assetNames(tag: String) throws -> [String] { assets(tag: tag).map(\.name) }
+
+  public func publishedReleases() throws -> [HostedRelease] {
+    releases.map { HostedRelease(tag: $0.tag, prerelease: $0.prerelease) }
+  }
+
+  public func deleteRelease(tag: String) throws {
+    lock.withLock {
+      releaseStorage.removeAll { $0.tag == tag }
+      assetStorage[tag] = nil
+    }
+  }
+}
+
+/// A package index that already lists the package, and records what was asked to be listed.
+public final class SimulatedPackageIndex: PackageIndex, @unchecked Sendable {
+  private let lock = NSLock()
+  private var statusStorage = PackageIndexStatus.indexed
+  private var submissionStorage: [PackageRepository] = []
+
+  public init() {}
+
+  /// What the index says about the package, `indexed` by default.
+  public var status: PackageIndexStatus {
+    get { lock.withLock { statusStorage } }
+    set { lock.withLock { statusStorage = newValue } }
+  }
+
+  public var submissions: [PackageRepository] { lock.withLock { submissionStorage } }
+
+  public func status(of repository: PackageRepository) throws -> PackageIndexStatus { status }
+
+  public func shows(tag: String, of repository: PackageRepository) throws -> Bool { true }
+
+  public func submit(_ repository: PackageRepository) throws -> PackageSubmission {
+    lock.withLock { submissionStorage.append(repository) }
+    return PackageSubmission(url: "https://github.com/SwiftPackageIndex/PackageList/issues/1", acknowledged: true)
+  }
+}
+
+/// Records the versions whose container images a release would publish, without reading images or reaching a registry.
+public final class SimulatedContainers: ContainerPublishing, @unchecked Sendable {
+  private let lock = NSLock()
+  private var storage: [Version] = []
+
+  public init() {}
+
+  public var published: [Version] { lock.withLock { storage } }
+
+  public func preview(_ version: Version) throws {}
+
+  public func check(_ version: Version, directory: URL, assets: [String]) throws {}
+
+  public func publish(_ version: Version, directory: URL, assets: [String]) throws {
+    lock.withLock { storage.append(version) }
+  }
+}
+
+struct SimulatedReleaseNotes: ReleaseNotesProvider {
+  func notes(for request: ReleaseNotesRequest) throws -> String { "Release notes of \(request.version)." }
+}

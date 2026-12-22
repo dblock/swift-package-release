@@ -83,12 +83,24 @@ let package = Package(
   targets: [
     .executableTarget(
       name: "consumer",
-      dependencies: [.product(name: "SwiftPackageRelease", package: "swift-package-release")])
+      dependencies: [
+        .product(name: "SwiftPackageRelease", package: "swift-package-release"),
+        .product(name: "SwiftPackageReleaseTesting", package: "swift-package-release"),
+      ])
   ]
 )
 MANIFEST
 cat > "$work/consumer/Sources/consumer/main.swift" <<'SOURCE'
 import SwiftPackageRelease
+import SwiftPackageReleaseTesting
+
+// A release of a throwaway project through the testing library.
+let project = try ReleaseTestProject()
+defer { project.remove() }
+try project.write("CHANGELOG.md", "# Changelog\n\n## 1.0.0 (Next)\n\n- First release.\n- Your contribution here.\n")
+try project.commit()
+try project.release()
+precondition(project.host.releases.map(\.tag) == ["1.0.0"])
 
 print(toolVersion)
 SOURCE
