@@ -6,12 +6,15 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Pushes to master get a group each, so that they never wait for one another.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   lint:
     name: Lint
-    runs-on: macos-26
+    # Not on macOS, whose runners are few, so that lint does not wait for one.
+    runs-on: ubuntu-latest
+    container: swift:6.4
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

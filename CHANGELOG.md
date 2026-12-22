@@ -22,6 +22,7 @@
 - [#45](https://github.com/dblock/swift-package-release/pull/45): Running a release again now corrects a GitHub Release that is wrongly marked as a prerelease or as the latest release. `success-command` and `failure-command` get `SPR_NEXT_VERSION` and `SPR_CHANNEL`, and build and package commands get `SOURCE_DATE_EPOCH`. The reusable workflow and the action run `spr preflight` first. A new version is now compared with the releases in the history of the branch, and the semantic workflow no longer starts a next version by default. See [Upgrading](UPGRADING.md). - [@dblock](https://github.com/dblock).
 - [#46](https://github.com/dblock/swift-package-release/pull/46): A release that the separate `spr preflight` step of the reusable workflow or the action stops now runs `failure-command`, once. Added `spr release --phase preflight` - [@dblock](https://github.com/dblock).
 - [#47](https://github.com/dblock/swift-package-release/pull/47): A build of a prerelease channel is now compared with the stable releases of its branch only, so a manual prerelease no longer blocks it, and an older commit builds when its next release is higher. The check also sees a release tagged after the checkout fetched its tags. See [Upgrading](UPGRADING.md). - [@dblock](https://github.com/dblock).
+- [#49](https://github.com/dblock/swift-package-release/pull/49): `spr` no longer waits tens of milliseconds after each command on macOS, and CI runs faster - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)

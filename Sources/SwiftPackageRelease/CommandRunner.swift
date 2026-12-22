@@ -75,12 +75,16 @@ public struct ProcessRunner: CommandRunner {
     process.standardError = errorHandle
     process.standardInput = FileHandle.nullDevice
 
+    // Not `waitUntilExit`, which polls a run loop on macOS and takes tens of milliseconds longer than a short command does.
+    let exited = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in exited.signal() }
+
     do {
       try process.run()
     } catch {
       throw ReleaseError("Cannot run \(executable): \(error.localizedDescription)")
     }
-    process.waitUntilExit()
+    exited.wait()
     try outputHandle.close()
     try errorHandle.close()
     return CommandResult(
