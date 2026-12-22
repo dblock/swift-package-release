@@ -40,6 +40,7 @@ From a clean checkout of your default branch, at the tip of its remote, with a `
 
    ```text
    Releasing 1.3.0 as tag 1.3.0 from master, after 1.2.0.
+   Verified push access to master.
    Dry run: nothing was changed.
    - Added a thing.
    ```
@@ -52,6 +53,7 @@ From a clean checkout of your default branch, at the tip of its remote, with a `
 
    ```text
    Releasing 1.3.0 as tag 1.3.0 from master, after 1.2.0.
+   Verified push access to master.
    Updated CHANGELOG.md.
    Committed 8fed32d and tagged 1.3.0.
    Pushed master and 1.3.0 to origin.
@@ -69,7 +71,7 @@ For a complete project that releases this way from GitHub Actions, see [ARTiledI
 
 ## Documentation
 
-- [Commands](docs/commands.md) covers `spr release`, `spr containers`, `spr version`, `spr index`, the version argument, and the checks that stop a release.
+- [Commands](docs/commands.md) covers `spr release`, `spr preflight`, `spr containers`, `spr version`, `spr index`, the version argument, and the checks that stop a release.
 - [Changelog](docs/changelog.md) covers the Intridea and Keep a Changelog formats, what `spr` rewrites, and GitHub's generated release notes.
 - [Configuration](docs/configuration.md) covers `spr.json`: version references, validation commands, release assets and downloads, maintenance branches, container images, the Swift Package Index step, and the other options.
 - [RELEASING](RELEASING.md) covers releasing from GitHub Actions, and recovering a release that stopped part way.

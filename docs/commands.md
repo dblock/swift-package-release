@@ -15,6 +15,8 @@ The latest released version is the highest `MAJOR.MINOR.PATCH` or `MAJOR.MINOR.P
 - It is on the release branch, which is the remote's default branch unless `branch` says otherwise, or on a branch listed in `branches`, and at the tip of that branch on the remote.
 - The new version is greater than the latest released version, and its tag does not exist locally or on the remote.
 - Every reference pattern in `spr.json` matches its file.
+- The remote accepts a push, checked with `git push --dry-run`, which sends nothing. A read-only token fails here.
+- On GitHub Actions with the `github` destination, no [repository rule](#repository-rules) would reject the push.
 
 `--dry-run` stops after those checks and prints the release notes. `--date` sets the date in the changelog, today by default, and `--directory` sets the package directory, the current one by default.
 
@@ -27,6 +29,14 @@ The exit status is 0 on success, 1 when a check or a step failed, and 64 for a u
 A release that stops after its tag is pushed is finished by running it again. `spr` saves no state. It reads the remote tags, the GitHub Release and its assets, and the files, and makes only what is missing: the GitHub Release with the notes of the tag, the assets rebuilt from the tagged commit, and the next version. The tag never moves. The `validate` commands are not run again, since the tagged commit passed them. With the `container` destination, rebuilt assets are published as images, and otherwise the output names `spr containers <version>`.
 
 Without a version, or with `major`, `minor`, or `patch`, `spr` picks up an unfinished release only at the checked out commit, or below it when the checkout is the next development commit. With the version of the tag, it finishes that release wherever it is in the history of the branch. Naming a different version there stops until the unfinished release is done. After other commits, a different version releases as usual and leaves the unfinished one as it is. The next version is also started on top of later commits when nothing there has moved on from the release. Only an annotated tag made by `spr` counts. A dry run names what is missing and changes nothing.
+
+## Preflight
+
+`spr preflight [major|minor|patch|X.Y.Z|CHANNEL] [--date YYYY/MM/DD] [--directory PATH]` runs the checks that `spr release` makes before it prepares anything, and stops. It also reads the container registries for an existing version tag. It changes nothing, runs no project command or Git `pre-push` hook, and runs neither the `success` nor the `failure` command. Run it before a release, or in CI to learn that a release is ready.
+
+### Repository Rules
+
+On GitHub Actions, `spr` reads the [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) of the repository with the GitHub CLI. Branch rules that require pull requests, status checks, signed commits, deployments, or a merge queue, or that restrict updates, fail the check for the release branch, which is checked only when the release pushes a commit to it. So do tag rules that restrict creation or require signatures, for the tag. A channel build pushes only its tag, so it skips the branch rules. A rule that the token can always bypass is fine. Signature rules pass when Git is configured to sign commits, or tags. Other rule types, such as commit message or author email rules, are not checked. Classic branch protection needs admin access to read, so a protected branch only adds a warning.
 
 ## Prereleases
 

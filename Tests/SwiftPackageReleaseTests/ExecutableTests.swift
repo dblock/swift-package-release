@@ -101,7 +101,8 @@ import Testing
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
     let path = "\(bin.path):\(ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")"
 
-    let result = try ProcessRunner().run("env", ["PATH=\(path)", Self.executable.path, "release", "minor"], in: repository.work)
+    let result = try ProcessRunner().run(
+      "env", ["-u", "GITHUB_ACTIONS", "PATH=\(path)", Self.executable.path, "release", "minor"], in: repository.work)
     #expect(result.status == 0, "\(result.error)")
 
     let calls = try String(contentsOf: bin.appendingPathComponent("calls.log"), encoding: .utf8).split(separator: "\n")
@@ -157,7 +158,8 @@ import Testing
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gh.path)
     let path = "\(bin.path):\(ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")"
 
-    let result = try ProcessRunner().run("env", ["PATH=\(path)", Self.executable.path, "release"], in: repository.work)
+    let result = try ProcessRunner().run(
+      "env", ["-u", "GITHUB_ACTIONS", "PATH=\(path)", Self.executable.path, "release"], in: repository.work)
     #expect(result.status == 0, "\(result.error)")
     let calls = try String(contentsOf: bin.appendingPathComponent("calls.log"), encoding: .utf8).split(separator: "\n")
     #expect(

@@ -527,7 +527,7 @@ import Testing
     let repository = try repository()
     defer { repository.remove() }
     let host = FakeHost()
-    let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "push"]) })
+    let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "push"]) && !$0.contains("--dry-run") })
     let error = thrownError {
       _ = try workflow(repository, host: host, runner: runner).run(bump: nil, date: date, dryRun: false, channel: "next")
     }

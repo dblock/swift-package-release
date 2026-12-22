@@ -6,6 +6,7 @@
 - [#27](https://github.com/dblock/swift-package-release/pull/27): Give the README the same layout as the other Releases as Code libraries and link to them, and point agents to the conventions they share - [@dblock](https://github.com/dblock).
 - [#28](https://github.com/dblock/swift-package-release/pull/28): Added the Keep a Changelog format, and made `automatic`, which detects it or Intridea from the headings, the default `changelogFormat`. A changelog with headings of both formats now needs `changelogFormat`. - [@dblock](https://github.com/dblock).
 - [#29](https://github.com/dblock/swift-package-release/pull/29): Running a release again after it failed past its tag now finishes it, and a push that sends nothing undoes its tag and release commit. `ReleaseHost` has a new `assetNames(tag:)`, which a custom host with assets must implement. - [@dblock](https://github.com/dblock).
+- [#30](https://github.com/dblock/swift-package-release/pull/30): Added `spr preflight`. It and every release check push access and, on GitHub Actions, the repository rules before anything changes. Releases and dry runs now need push access, and on GitHub Actions a `GH_TOKEN`. - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)
