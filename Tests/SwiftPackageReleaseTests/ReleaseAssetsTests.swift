@@ -323,7 +323,7 @@ import Testing
     host.failToAttach = true
     let capture = Capture()
     let error = thrownError { try repository.workflow(host: host, capture: capture).run(bump: nil, date: date, dryRun: false) }
-    #expect(error?.message == "Attaching the assets failed. The release commit may already be pushed, see RELEASING for recovery.")
+    #expect(error?.message == "Attaching the assets failed. The tag 1.3.0 is pushed, so run spr release 1.3.0 to finish the release.")
     let line = try #require(capture.lines.first { $0.hasPrefix("The retained assets are in ") })
     let directory = String(line.dropFirst("The retained assets are in ".count).dropLast())
     #expect(FileManager.default.fileExists(atPath: "\(directory)/App-1.3.0.zip"))
