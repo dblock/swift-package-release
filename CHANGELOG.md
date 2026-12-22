@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (Next)
+## 0.3.0 (2026/12/22)
 
 - [#26](https://github.com/dblock/swift-package-release/pull/26): Added the `container` destination and `containers`, to push images the build attached to the release to OCI registries, logging in with the GitHub token only to `ghcr.io`, and `spr containers` to publish what a registry lacks - [@dblock](https://github.com/dblock).
 - [#27](https://github.com/dblock/swift-package-release/pull/27): Give the README the same layout as the other Releases as Code libraries and link to them, and point agents to the conventions they share - [@dblock](https://github.com/dblock).
@@ -24,7 +24,6 @@
 - [#47](https://github.com/dblock/swift-package-release/pull/47): A build of a prerelease channel is now compared with the stable releases of its branch only, so a manual prerelease no longer blocks it, and an older commit builds when its next release is higher. The check also sees a release tagged after the checkout fetched its tags. See [Upgrading](UPGRADING.md). - [@dblock](https://github.com/dblock).
 - [#49](https://github.com/dblock/swift-package-release/pull/49): `spr` no longer waits tens of milliseconds after each command on macOS, and CI runs faster - [@dblock](https://github.com/dblock).
 - [#50](https://github.com/dblock/swift-package-release/pull/50): Retry GitHub Release creation while GitHub does not see the pushed tag, and let a rerun from the source commit finish a release whose release commit is pushed - [@dblock](https://github.com/dblock).
-- Your contribution here.
 
 ## 0.2.0 (2026/12/19)
 
