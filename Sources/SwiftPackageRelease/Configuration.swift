@@ -104,6 +104,8 @@ public struct Configuration: Equatable, Sendable {
   public var verificationAttempts = 6
   /// The seconds between those looks, from 0 to 60.
   public var verificationDelaySeconds = 5
+  /// The IANA name of the time zone of the release date that `spr release` picks. UTC by default.
+  public var timezone = "UTC"
 
   /// Whether a release is published to the destination.
   public func publishes(to destination: Destination) -> Bool { destinations.contains(destination) }
@@ -130,6 +132,7 @@ public struct Configuration: Equatable, Sendable {
       && lhs.download.elementsEqual(rhs.download) { $0.isEqual(to: $1) } && lhs.success == rhs.success && lhs.failure == rhs.failure
       && lhs.workflow == rhs.workflow && lhs.channels == rhs.channels && lhs.containers == rhs.containers
       && lhs.verificationAttempts == rhs.verificationAttempts && lhs.verificationDelaySeconds == rhs.verificationDelaySeconds
+      && lhs.timezone == rhs.timezone
   }
 
   /// Reads `spr.json` from the root, or returns the defaults when there is none.
@@ -167,7 +170,7 @@ extension Configuration: Decodable {
   private static let knownKeys: Set<String> = [
     "changelog", "changelogFormat", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate",
     "destinations", "assets", "packageCommand", "artifactCheckCommand", "download", "success", "failure", "workflow",
-    "channels", "containers", "verificationAttempts", "verificationDelaySeconds",
+    "channels", "containers", "verificationAttempts", "verificationDelaySeconds", "timezone",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -179,6 +182,12 @@ extension Configuration: Decodable {
     }
     func key(_ name: String) -> AnyKey { AnyKey(stringValue: name)! }
     changelog = try container.decodeIfPresent(String.self, forKey: key("changelog")) ?? changelog
+    if let name = try container.decodeIfPresent(String.self, forKey: key("timezone")) {
+      guard TimeZone(identifier: name) != nil else {
+        throw ReleaseError("Invalid \(Configuration.fileName): unknown timezone \"\(name)\". Use a name such as America/New_York.")
+      }
+      timezone = name
+    }
     if let name = try container.decodeIfPresent(String.self, forKey: key("changelogFormat")) {
       guard let format = ChangelogFormat(rawValue: name) else {
         let known = ChangelogFormat.allCases.map(\.rawValue).joined(separator: ", ")

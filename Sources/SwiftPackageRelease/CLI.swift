@@ -17,7 +17,7 @@ public enum CLI {
 
     Options:
       --dry-run          Validate and build the release without publishing it, or check the index status or the images.
-      --date YYYY/MM/DD  The release date, today by default.
+      --date YYYY/MM/DD  The release date, by default today in the configured timezone, or UTC.
       --directory PATH   The package directory, the current directory by default.
       --attestations KINDS
                          Attest the release assets before the tag, with build-provenance, the only kind.
@@ -240,9 +240,9 @@ public enum CLI {
           fetcher: fetcher, attester: attester, containers: destinations.contains(.container) ? publisher() : nil, rules: rules,
           report: output)
         if command == "preflight" {
-          try workflow.preflight(bump: bump, date: date ?? today(now), channel: channel)
+          try workflow.preflight(bump: bump, date: date ?? today(now, in: configuration.timezone), channel: channel)
         } else {
-          try workflow.run(bump: bump, date: date ?? today(now), dryRun: dryRun, channel: channel)
+          try workflow.run(bump: bump, date: date ?? today(now, in: configuration.timezone), dryRun: dryRun, channel: channel)
         }
         return 0
       default:
@@ -268,8 +268,10 @@ public enum CLI {
       && parts.allSatisfy { $0.allSatisfy(\.isASCII) && Int($0) != nil }
   }
 
-  private static func today(_ now: Date) -> String {
+  private static func today(_ now: Date, in timezone: String) -> String {
     let formatter = DateFormatter()
+    // The configuration accepts only the names of known time zones.
+    formatter.timeZone = TimeZone(identifier: timezone)
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "yyyy/MM/dd"
     return formatter.string(from: now)
