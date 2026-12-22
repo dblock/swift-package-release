@@ -44,6 +44,182 @@ import Testing
     #expect(capture.text.contains("Released 1.3.0."))
   }
 
+  private func addEntry(_ repository: TestRepository) throws {
+    let changelog = try repository.read("CHANGELOG.md")
+    try repository.write("CHANGELOG.md", changelog.replacingOccurrences(of: "- Your contribution", with: "- More.\n- Your contribution"))
+    try repository.commit("Later work")
+  }
+
+  /// A finished release whose GitHub Release is then marked wrongly.
+  private func marked(latest: Bool, prerelease: Bool, host: FakeHost) throws -> TestRepository {
+    let repository = try TestRepository()
+    try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false)
+    try host.updateRelease(tag: "1.3.0", latest: latest, prerelease: prerelease)
+    host.updated = []
+    return repository
+  }
+
+  @Test(arguments: [nil, Bump.exact(Version(major: 1, minor: 3, patch: 0))], [(false, false), (false, true)])
+  func correctsTheFlagsOfAnExistingGitHubRelease(_ bump: Bump?, _ flags: (latest: Bool, prerelease: Bool)) throws {
+    let host = FakeHost()
+    let repository = try marked(latest: flags.latest, prerelease: flags.prerelease, host: host)
+    defer { repository.remove() }
+    let head = try repository.git.head()
+    let capture = Capture()
+
+    try repository.workflow(host: host, capture: capture).run(bump: bump, date: date, dryRun: false)
+
+    #expect(try host.releaseFlags(tag: "1.3.0") == ReleaseFlags(latest: true, prerelease: false))
+    #expect(try repository.git.head() == head)
+    #expect(capture.text.contains("Corrected the flags of the GitHub Release 1.3.0."))
+  }
+
+  @Test func namesTheFlagsItWouldCorrectInADryRun() throws {
+    let host = FakeHost()
+    let repository = try marked(latest: false, prerelease: true, host: host)
+    defer { repository.remove() }
+    let capture = Capture()
+
+    try repository.workflow(host: host, capture: capture).run(bump: nil, date: date, dryRun: true)
+
+    #expect(host.updated.isEmpty)
+    #expect(capture.text.contains("The flags of the GitHub Release 1.3.0 would be corrected."))
+  }
+
+  /// The branch of a rerun need not be the one the release was made from.
+  @Test func keepsTheLatestMarkOnARerunFromAMaintenanceBranch() throws {
+    let host = FakeHost()
+    let repository = try TestRepository(configuration: #"{ "branches": ["master", "1-3-stable"] }"#)
+    defer { repository.remove() }
+    try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false)
+    try repository.gitWork("switch", "--quiet", "--create", "1-3-stable")
+    try repository.gitWork("push", "--quiet", "origin", "1-3-stable")
+    host.updated = []
+
+    // Nothing is left to do, so the run plans a new release, which has no entries.
+    _ = thrownError { try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false) }
+
+    #expect(host.updated.isEmpty)
+    #expect(try host.releaseFlags(tag: "1.3.0") == ReleaseFlags(latest: true, prerelease: false))
+  }
+
+  @Test func leavesTheLatestMarkOfAnotherPackage() throws {
+    let host = FakeHost()
+    let repository = try marked(latest: false, prerelease: false, host: host)
+    defer { repository.remove() }
+    try host.createRelease(tag: "other-2.0.0", title: "other", notes: "", latest: true, prerelease: false)
+
+    _ = thrownError { try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false) }
+
+    #expect(host.updated.isEmpty)
+    #expect(try host.latestReleaseTag() == "other-2.0.0")
+  }
+
+  @Test func keepsTheLatestMarkWhenTheNewerReleaseIsWithdrawn() throws {
+    let host = FakeHost()
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false)
+    try addEntry(repository)
+    try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false)
+    try host.updateRelease(tag: "1.3.1", latest: false, prerelease: true)
+    try host.updateRelease(tag: "1.3.0", latest: true, prerelease: false)
+    host.updated = []
+
+    _ = thrownError {
+      try repository.workflow(host: host).run(bump: .exact(Version(major: 1, minor: 3, patch: 0)), date: date, dryRun: false)
+    }
+
+    #expect(host.updated.isEmpty)
+    #expect(try host.releaseFlags(tag: "1.3.0") == ReleaseFlags(latest: true, prerelease: false))
+  }
+
+  @Test func givesTheLatestMarkBackToTheNewestRelease() throws {
+    let host = FakeHost()
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false)
+    try addEntry(repository)
+    try repository.workflow(host: host).run(bump: .minor, date: date, dryRun: false)
+    try host.updateRelease(tag: "1.3.0", latest: true, prerelease: false)
+
+    try repository.workflow(host: host).run(bump: .exact(Version("1.3.0")!), date: date, dryRun: false)
+
+    #expect(host.releases.filter(\.latest).map(\.tag) == ["1.4.0"])
+  }
+
+  @Test func doesNotLetWrongFlagsTakeOverAnotherRelease() throws {
+    let host = FakeHost()
+    let repository = try marked(latest: false, prerelease: false, host: host)
+    defer { repository.remove() }
+    try addEntry(repository)
+
+    let plan = try repository.workflow(host: host).run(bump: .minor, date: date, dryRun: true)
+
+    #expect(plan.unfinished == nil)
+    #expect(host.updated.isEmpty)
+  }
+
+  /// A release on the default branch is compared with its own history, so a higher release of another branch does not stop it,
+  /// and stays the latest.
+  @Test func releasesBelowAReleaseOfAnotherBranch() throws {
+    let host = FakeHost()
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.gitWork("switch", "--quiet", "--create", "2-x")
+    try repository.write("two.txt", "2\n")
+    try repository.commit("Work on 2.0", push: false)
+    try repository.gitWork("tag", "2.0.0")
+    try repository.gitWork("push", "--quiet", "origin", "2.0.0")
+    try repository.gitWork("switch", "--quiet", "master")
+
+    let plan = try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false)
+
+    #expect(plan.version == Version(major: 1, minor: 3, patch: 0))
+    #expect(host.releases.map(\.latest) == [false])
+  }
+
+  @Test func refusesAShallowCloneWithoutItsHistory() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.write("other.txt", "later\n")
+    try repository.commit("Later work")
+    let shallow = repository.directory.appendingPathComponent("shallow")
+    try repository.gitWork("clone", "--quiet", "--depth=1", "file://\(repository.remote.path)", shallow.path)
+    let workflow = ReleaseWorkflow(
+      root: shallow, configuration: try Configuration.load(from: shallow), runner: ProcessRunner(), host: FakeHost())
+
+    let error = thrownError { try workflow.plan(bump: nil, date: date) }
+
+    #expect(
+      error?.message
+        == "The version is compared with the releases in the history of the branch, so fetch all of it, not a shallow clone.")
+  }
+
+  /// The package command sees the time of the source commit, also when a rerun builds from the tag.
+  @Test func buildsWithTheTimeOfTheSourceCommit() throws {
+    let host = FakeHost()
+    let repository = try TestRepository(
+      configuration:
+        #"{ "assets": ["out/*"], "validation": [["sh", "-c", "echo $SOURCE_DATE_EPOCH >> .epochs"]], "package-command": ["sh", "-c", "mkdir -p out && echo $SOURCE_DATE_EPOCH > out/asset && echo $SOURCE_DATE_EPOCH >> .epochs"], "artifact-check-command": ["sh", "-c", "echo $SOURCE_DATE_EPOCH >> .epochs"] }"#
+    )
+    defer { repository.remove() }
+    try repository.write(".gitignore", "out/\n.epochs\n")
+    try repository.gitWork("add", ".gitignore")
+    try ProcessRunner().output(
+      "git", ["commit", "--quiet", "--message", "Ignore the output"], in: repository.work,
+      environment: ["GIT_COMMITTER_DATE": "2020-01-01T00:00:00Z"])
+    try repository.gitWork("push", "--quiet", "origin", "master")
+    host.failToCreate = true
+    _ = thrownError { try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false) }
+    host.failToCreate = false
+
+    try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false)
+
+    // Validation, the package command and the artifact check of the release, then the last two of the rerun.
+    #expect(try repository.read(".epochs") == String(repeating: "1577836800\n", count: 5))
+  }
+
   @Test func changesNothingInADryRun() throws {
     let host = FakeHost()
     let repository = try unfinished(host: host)

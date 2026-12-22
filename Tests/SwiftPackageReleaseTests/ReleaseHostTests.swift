@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import SwiftPackageRelease
+@testable import SwiftPackageReleaseTesting
 
 @Suite struct ReleaseHostTests {
   let root = FileManager.default.temporaryDirectory
@@ -17,6 +18,58 @@ import Testing
     // The notes file is removed afterwards.
     let path = try #require(call.arguments.last)
     #expect(!FileManager.default.fileExists(atPath: path))
+  }
+
+  @Test(arguments: [
+    (RoutedRunner.ok("1.2.3\n"), true),
+    (RoutedRunner.ok("1.3.0\n"), false),
+    (RoutedRunner.failure("gh: Not Found (HTTP 404)"), false),
+  ])
+  func readsTheFlagsOfARelease(_ answer: CommandResult, _ latest: Bool) throws {
+    let runner = RoutedRunner { _, arguments in arguments.first == "api" ? answer : RoutedRunner.ok("false\tfalse\n") }
+    let host = GitHubCLIHost(runner: runner, root: root)
+
+    #expect(try host.releaseFlags(tag: "1.2.3") == ReleaseFlags(latest: latest, prerelease: false))
+  }
+
+  @Test func readsNoFlagsOfADraft() throws {
+    let host = GitHubCLIHost(runner: RoutedRunner { _, _ in RoutedRunner.ok("true\tfalse\n") }, root: root)
+
+    #expect(try host.releaseFlags(tag: "1.2.3") == nil)
+  }
+
+  @Test func failsWhenTheLatestReleaseCannotBeRead() throws {
+    let runner = RoutedRunner { _, arguments in
+      arguments.first == "api" ? RoutedRunner.failure("gh: Bad Gateway (HTTP 502)") : RoutedRunner.ok("false\ttrue\n")
+    }
+    let host = GitHubCLIHost(runner: runner, root: root)
+
+    let error = thrownError { try host.releaseFlags(tag: "1.2.3") }
+
+    #expect(error?.message == "Cannot read the latest GitHub Release: gh: Bad Gateway (HTTP 502)")
+  }
+
+  @Test(arguments: [
+    (true, false, ["release", "edit", "1.2.3", "--latest", "--prerelease=false"]),
+    (false, true, ["release", "edit", "1.2.3", "--latest=false", "--prerelease=true"]),
+  ])
+  func changesTheFlagsOfARelease(_ latest: Bool, _ prerelease: Bool, _ expected: [String]) throws {
+    let runner = ScriptedRunner()
+    try GitHubCLIHost(runner: runner, root: root).updateRelease(tag: "1.2.3", latest: latest, prerelease: prerelease)
+
+    #expect(runner.calls.map(\.arguments) == [expected])
+  }
+
+  @Test func changesTheFlagsOfSimulatedReleases() throws {
+    let host = SimulatedReleaseHost()
+    try host.createRelease(tag: "1.0.0", title: "1.0.0", notes: "x", latest: true, prerelease: false)
+    try host.createRelease(tag: "1.1.0", title: "1.1.0", notes: "x", latest: true, prerelease: false)
+    #expect(try host.releaseFlags(tag: "1.0.0") == ReleaseFlags(latest: false, prerelease: false))
+
+    try host.updateRelease(tag: "1.0.0", latest: true, prerelease: false)
+
+    #expect(host.releases.filter(\.latest).map(\.tag) == ["1.0.0"])
+    #expect(try host.releaseFlags(tag: "2.0.0") == nil)
   }
 
   @Test func keepsAMaintenanceReleaseFromBecomingTheLatest() throws {

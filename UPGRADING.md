@@ -2,9 +2,18 @@
 
 ## Upgrading to 0.3.0
 
+### Behavior Changes
+
+- With the `semantic` workflow, no next development version is started after a release, so version references keep the released version. Set `"next-version": "patch"` in `spr.json` to keep starting it.
+- A new version must be higher than every release in the history of the checked out branch, no longer than every release in the repository. A shallow clone is refused, so check out all history.
+- The reusable workflow and the action run `spr preflight` before releasing. A release that preflight stops runs no `failure-command`. With `tool-ref`, build `spr` 0.3.0 or later.
+- Build and package commands run with `SOURCE_DATE_EPOCH` set to the committer time of the source commit, replacing any value of yours.
+
+### Names
+
 `spr` now uses the [common names](https://github.com/dblock/releases-as-code/blob/master/design/names.md) of the Releases as Code libraries. The old names no longer work. Releases do what they did before. Some of the old names were only on `master` and never in a release.
 
-### Workflow, Action, and Command Line
+#### Workflow, Action, and Command Line
 
 | Old | New |
 | --- | --- |
@@ -14,7 +23,7 @@
 | `spr-ref` input | `tool-ref` |
 | `--directory` | `--root` |
 
-### `spr.json`
+#### `spr.json`
 
 `spr` rejects the old keys as unknown.
 
@@ -38,7 +47,7 @@
 | `failure` | `failure-command` |
 | `"workflow": "standard"` | `"workflow": "numeric"` |
 
-### Environment Variables
+#### Environment Variables
 
 | Old | New |
 | --- | --- |
@@ -47,7 +56,7 @@
 
 The `{artifact-directory}` placeholder keeps its name.
 
-### Swift
+#### Swift
 
 | Old | New |
 | --- | --- |

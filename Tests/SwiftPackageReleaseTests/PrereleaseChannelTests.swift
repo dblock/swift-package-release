@@ -644,13 +644,13 @@ import Testing
   @Test func reportsTheBuildToTheCallbacks() throws {
     let repository = try repository(
       configuration:
-        #"{ "channels": { "next": {} }, "success-command": ["sh", "-c", "echo \"$SPR_TAG $SPR_RELEASE_COMMIT\" > .build-callback"] }"#
+        #"{ "channels": { "next": {} }, "success-command": ["sh", "-c", "echo \"$SPR_TAG $SPR_RELEASE_COMMIT $SPR_CHANNEL$SPR_NEXT_VERSION\" > .build-callback"] }"#
     )
     defer { repository.remove() }
     try repository.write(".gitignore", ".build-callback\n")
     try repository.commit("Ignore the callback output")
     _ = try workflow(repository).run(bump: nil, date: date, dryRun: false, channel: "next")
-    #expect(try repository.read(".build-callback") == "1.3.0-next.1 \(repository.gitWork("rev-parse", "HEAD"))\n")
+    #expect(try repository.read(".build-callback") == "1.3.0-next.1 \(repository.gitWork("rev-parse", "HEAD")) next\n")
   }
 
   // MARK: Command line

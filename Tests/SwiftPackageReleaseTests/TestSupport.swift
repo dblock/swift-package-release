@@ -52,6 +52,30 @@ final class FakeHost: ReleaseHost, @unchecked Sendable {
     lock.unlock()
   }
 
+  func releaseFlags(tag: String) throws -> ReleaseFlags? {
+    guard let release = releases.last(where: { $0.tag == tag }) else { return nil }
+    return ReleaseFlags(latest: releases.last { $0.latest && !$0.prerelease }?.tag == tag, prerelease: release.prerelease)
+  }
+
+  func latestReleaseTag() throws -> String? { releases.last { $0.latest && !$0.prerelease }?.tag }
+
+  /// The tags whose flags were changed, in order.
+  var updated: [String] = []
+
+  func updateRelease(tag: String, latest: Bool, prerelease: Bool) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    updated.append(tag)
+    for index in storage.indices {
+      if storage[index].tag == tag {
+        storage[index].latest = latest
+        storage[index].prerelease = prerelease
+      } else if latest {
+        storage[index].latest = false
+      }
+    }
+  }
+
   /// The tags whose releases were deleted, in order.
   var deleted: [String] = []
   var failToDelete = false

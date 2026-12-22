@@ -83,8 +83,13 @@ public struct Configuration: Equatable, Sendable {
   public var changelogFormat = ChangelogFormat.automatic
   /// How the version and the notes of a release are chosen.
   public var workflow = Workflow.numeric
-  /// What follows a release, the next patch version by default.
-  public var nextVersion = NextVersion.patch
+  /// What follows a release: the next patch version by default, and nothing with the semantic workflow, which takes its versions
+  /// from the commits.
+  public var nextVersion: NextVersion {
+    get { chosenNextVersion ?? (workflow == .semantic ? .disabled : .patch) }
+    set { chosenNextVersion = newValue }
+  }
+  private var chosenNextVersion: NextVersion?
   /// The floating tags moved to each release. None by default.
   public var floatingTags: [FloatingTag] = []
   /// A prefix for tag names, such as `v`. Empty by default, which is what Swift Package Manager examples use.

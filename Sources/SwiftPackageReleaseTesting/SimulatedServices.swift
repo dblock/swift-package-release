@@ -39,6 +39,27 @@ public final class SimulatedReleaseHost: ReleaseHost, @unchecked Sendable {
 
   public func releaseExists(tag: String) throws -> Bool { releases.contains { $0.tag == tag } }
 
+  public func releaseFlags(tag: String) throws -> ReleaseFlags? {
+    let releases = releases
+    guard let release = releases.last(where: { $0.tag == tag }) else { return nil }
+    let latest = releases.last { $0.latest && !$0.prerelease }
+    return ReleaseFlags(latest: latest?.tag == tag, prerelease: release.prerelease)
+  }
+
+  public func latestReleaseTag() throws -> String? { releases.last { $0.latest && !$0.prerelease }?.tag }
+
+  public func updateRelease(tag: String, latest: Bool, prerelease: Bool) throws {
+    try lock.withLock {
+      if let failureStorage { throw ReleaseError(failureStorage) }
+      releaseStorage = releaseStorage.map { release in
+        let changed = release.tag == tag
+        return Release(
+          tag: release.tag, title: release.title, notes: release.notes,
+          latest: changed ? latest : release.latest && !latest, prerelease: changed ? prerelease : release.prerelease)
+      }
+    }
+  }
+
   public func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String] {
     try lock.withLock {
       if let failureStorage { throw ReleaseError(failureStorage) }

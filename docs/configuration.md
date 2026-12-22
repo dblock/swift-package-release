@@ -40,6 +40,8 @@ Patterns are JSON strings, so write a backslash twice. `^` and `$` anchor a line
 
 The commands run in order in the package directory, after the files are updated and before the commit. The first failure stops the release and restores the files.
 
+`validation`, `package-command`, and `artifact-check-command` run with `SOURCE_DATE_EPOCH` set to the committer time of the source commit, the one the release was made from, also on a rerun, so that builds can be reproducible.
+
 They must not change the checkout, including the files `spr` updated. Write build output to an ignored directory. Otherwise `spr` stops, restores its files, and lists the changes. For Swift Package Manager output, such as `.build/`, it also names the `.gitignore` lines, or suggests committing `Package.resolved`. The same applies to `package-command` and `artifact-check-command`.
 
 ## Destinations
@@ -198,7 +200,7 @@ The commits since the highest final release tag in the history of the checked ou
 
 Notes group commits under Breaking Changes, Features, Bug Fixes, Performance Improvements, and Other Changes, oldest first, with the scope in bold, Markdown characters escaped, and short hashes. With no commits left, a given version gets "No changes since `<tag>`.", or "No changes since the start of the history." They go to the GitHub Release and the tag message, or only the tag without the `github` destination.
 
-`changelog`, `changelog-format`, and `branches` are rejected. Version references still move to the next patch version unless `next-version` is `disabled`.
+`changelog`, `changelog-format`, and `branches` are rejected. No next development version is started unless `next-version` is `patch`, so version references keep the released version.
 
 ## Callbacks
 
@@ -218,12 +220,14 @@ Notes group commits under Breaking Changes, Features, Bug Fixes, Performance Imp
 | `SPR_RELEASE_VERSION` | The version, once the checks have passed. |
 | `SPR_TAG`     | The tag, once the checks have passed. It may not be pushed. |
 | `SPR_RELEASE_COMMIT`  | The release commit, once tagged. It may not be pushed. |
+| `SPR_NEXT_VERSION`    | The next development version, once the checks have passed. Empty for a channel build, and with `next-version` `disabled`. Set even when no file records it. |
+| `SPR_CHANNEL`         | The [prerelease channel](#prerelease-channels) of a channel build, empty otherwise. |
 | `SPR_ERROR`           | The error, for `failure-command`. |
 | `SPR_VERIFICATION`    | `verified` when the Swift Package Index shows the release or is not used, `not-visible` when it did not show it in time, `pending` when it was not checked. Empty after a failure. |
 
 A variable that is not known yet is set but empty. Other `SPR_` variables may be set, such as those of the reusable workflow.
 
-The callbacks do not run when the release fails before `spr release` has read `spr.json` and started, such as a workflow that cannot build `spr`, an invalid `spr.json`, or `github-release-notes` or `download` without a GitHub remote.
+The callbacks do not run when the release fails before `spr release` has read `spr.json` and started, such as a failed `spr preflight` step of the reusable workflow or the action, a workflow that cannot build `spr`, an invalid `spr.json`, or `github-release-notes` or `download` without a GitHub remote.
 
 ## Other Options
 
@@ -233,7 +237,7 @@ The callbacks do not run when the release fails before `spr release` has read `s
 | `changelog-format` | `automatic` | `automatic`, `intridea`, `keep-a-changelog`, or `github-release-notes`. See [Changelog](changelog.md). |
 | `tag-prefix` | empty | Put before the version to make the tag, such as `v`. |
 | `floating-tags` | none | `["major"]`, `["minor"]`, or both. See [Floating Tags](commands.md#floating-tags). |
-| `next-version` | `patch` | `patch` starts the next development version. `disabled` leaves the version as released and adds no changelog section, so add one, such as `## 1.3.1 (Next)` or `## [Unreleased]`, with the next entries. |
+| `next-version` | `patch`, or `disabled` with the [semantic workflow](#semantic-workflow) | `patch` starts the next development version. `disabled` leaves the version as released and adds no changelog section, so add one, such as `## 1.3.1 (Next)` or `## [Unreleased]`, with the next entries. |
 | `remote` | `origin` | The remote that is checked and pushed to. |
 | `default-branch` | the remote's default | The main release branch. |
 | `branches` | only `default-branch` | [Branches a release may be made from](#maintenance-branches). |
@@ -263,7 +267,7 @@ The callbacks do not run when the release fails before `spr release` has read `s
 
 - Names are exact, not patterns. The list replaces the default, so include the main release branch.
 - `spr` reads `spr.json` from the checkout, so the maintenance branch needs the list in its own file.
-- On a listed branch other than the main one, the commit, tag, and next version go to that branch, only tags in its history count (so `1.2.4` can follow `1.2.3` after `2.0.0`), and the GitHub Release is not marked latest.
+- On a listed branch other than the main one, the commit, tag, and next version go to that branch, as on any branch only tags in its history count (so `1.2.4` can follow `1.2.3` after `2.0.0`), and the GitHub Release is not marked latest.
 
 See [Releasing a Patch](../RELEASING.md#releasing-a-patch-from-a-maintenance-branch).
 

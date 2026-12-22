@@ -28,7 +28,7 @@ Swift Package Manager resolves versions from Git tags and has no registry, so th
 
 This is the Swift form of the [release order](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#release-order). The tag is the publication, so there is no registry upload and no preserved workflow artifact.
 
-1. **Plan.** Run every check without side effects, including push access and repository rules. Generated notes are asked for here, once. `spr preflight` is this step alone, plus a look for the version tag in each registry of the `container` destination.
+1. **Plan.** Run every check without side effects, including push access and repository rules. Generated notes are asked for here, once in each run. `spr preflight` is this step alone, plus a look for the version tag in each registry of the `container` destination.
 2. **Prepare and commit.** Date the changelog, set the references, run `validation`, and commit only the changed files. When nothing changed, the checked out commit is the release commit.
 3. **Assets.** Run `download`, then `package-command`, on the release commit. Copy the matching files with their inventory, check the copies, attest them when asked, and check the images against each registry. A failure here undoes the release commit.
 4. **Tag and push.** The assets are checked and attested before the tag exists. The branch and tag go in one atomic push. A push that sends nothing undoes both.
@@ -43,19 +43,19 @@ A [prerelease channel](docs/commands.md#prerelease-channels) build has no next v
 
 ## Where Swift Differs
 
-- **No version file.** The version comes from the argument or the changelog heading, and the latest release is the highest version tag, because tags are what Swift Package Manager resolves.
+- **No version file.** The version comes from the argument or the changelog heading, and the latest release is the highest version tag in the history of the branch, because tags are what Swift Package Manager resolves.
 - **No trusted publishing and no registry credential.** The [Swift Package Index](docs/configuration.md#swift-package-index) only lists repositories and discovers versions from their tags. The equivalent step is a one-time request to list the package, then a status report. Listing is a public issue on another project's repository, so it is opt-in.
-- **No state and no recovery artifacts.** A [rerun](docs/commands.md#safe-rerun) reads the tags, the GitHub Release, and the files, and rebuilds assets from the tagged commit. It creates a missing GitHub Release but does not change the flags of an existing one. Every run downloads `download` files again, into empty directories.
+- **No state and no recovery artifacts.** A [rerun](docs/commands.md#safe-rerun) reads the tags, the GitHub Release, and the files, and rebuilds assets from the tagged commit. It creates a missing GitHub Release, and corrects the prerelease and latest flags of an existing one. It never takes the latest mark from another package of the repository, and on a maintenance branch takes it away only for a later release. Every run downloads `download` files again, into empty directories.
 - **The tag always keeps the notes.** The annotated tag's message holds them for every release, not only generated ones, so a rerun on another runner publishes the same text.
 - **Queues.** A channel build after CI queues apart from releases, but a dispatched one shares the release queue. CI builds run on any release branch that `spr` accepts.
-- **Names.** There is no `prepare` or `verify` command and no `config` input. `spr` sets no `SOURCE_DATE_EPOCH`.
+- **Names.** There is no `prepare` or `verify` command and no `config` input.
 
 ## Choices
 
 - **References are regular expressions with one capture group**, not templates, so a podspec, a README snippet, and a Swift constant are handled the same way.
 - **Prereleases bump from the highest final release.** `major`, `minor`, and `patch` then lead to the version a prerelease was for, not past it.
 - **Channel builds need no version file.** Without version references the tag points at the tested commit itself. With them, a commit on no branch sets them, and the tag keeps it reachable. Releases ignore channel tags, so a build never becomes the version a release must exceed. A build of a commit older than the latest release is refused, since its version would claim to follow that release. `keep` is opt-in, because deleting a tag breaks a package pinned to it.
-- **Maintenance branches compare against their own history**, because a patch to 1.2 need not be greater than 2.0.
+- **A new version is compared with the history of its branch**, because a patch to 1.2 need not be greater than 2.0. A shallow clone, which lacks that history, is refused.
 - **Floating tags are lightweight**, and one on a commit that `spr` did not release stops the release instead of being moved. Swift Package Manager ignores `v1` but reads `v1.2` as version 1.2.0, so `v1.2` moves only once release 1.2.0 exists, which wins.
 - **Attestations come from a workflow step.** GitHub signs build provenance only for a step with an OIDC token. Instead of a second command that resumes a release, the workflow runs `spr` in the background, and `spr` waits for the step's outcome through files in a directory, then reads the attestations back with `gh attestation verify`. Only the assets and the inventory are attested, since Swift Package Manager builds from the tag and there is no package archive. A reusable workflow cannot ask for `id-token: write` and `attestations: write` only when they are used, so it declares none.
 - **Downloads need `assets`**, since there is no package archive for them to go into.

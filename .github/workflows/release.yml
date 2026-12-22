@@ -168,6 +168,15 @@ jobs:
         run: |
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
             "$RUNNER_TEMP/spr/.build/release/spr" containers "$SPR_VERSION" --root "$SPR_ROOT" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"}
+      # Stops before anything is prepared when the checkout, push access, repository rules, or a registry would stop the release.
+      - name: Preflight
+        if: inputs.publish-containers == ''
+        env:
+          SPR_CONTAINER_USERNAME: ${{ secrets.container-username }}
+          SPR_CONTAINER_TOKEN: ${{ secrets.container-token }}
+        run: |
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            "$RUNNER_TEMP/spr/.build/release/spr" preflight ${SPR_VERSION_INPUT:+"$SPR_VERSION_INPUT"} --root "$SPR_ROOT"
       - name: Release
         if: inputs.publish-containers == '' && (inputs.attestations == '' || inputs.dry-run)
         env:
