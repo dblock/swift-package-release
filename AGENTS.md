@@ -1,6 +1,6 @@
 # Working on swift-package-release
 
-Read [CONTRIBUTING](CONTRIBUTING.md) and [DESIGN](DESIGN.md) before changing anything.
+Read [CONTRIBUTING](CONTRIBUTING.md), [DESIGN](DESIGN.md), and the [common design](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md) before changing anything.
 
 ## Purpose and Non-goals
 
@@ -16,12 +16,12 @@ Read [CONTRIBUTING](CONTRIBUTING.md) and [DESIGN](DESIGN.md) before changing any
 
 ## Documentation
 
-README holds installation and the smallest working release. `docs/commands.md`, `docs/changelog.md`, and `docs/configuration.md` describe behavior users must predict, and must match the code. Change them with the behavior, and keep DESIGN to the design and its rationale.
+README holds installation and the smallest working release. The pages in `docs/` describe behavior users must predict, and must match the code. Change them with the behavior. Keep DESIGN to what differs from the common design and why.
 
 ## Invariants
 
-- Release side effects happen only after every check has passed, in the order DESIGN documents, and never from a dry run, which prepares the release in a temporary worktree that it removes. The `failure` command is the exception: it runs when a check fails too. The tool never moves a tag, except the floating tags that `floatingTags` lists, which only move forward and are pushed with a lease. It deletes one only for a channel's `keep`, which removes old builds of that prerelease channel, and for a tag of its own that no push sent to the remote. A rerun finishes a pushed release from what exists, and saves no state.
-- Public parameters take values that say what they mean, not true/false switches, as [DESIGN](DESIGN.md#shape) does for `destinations`. This covers workflow inputs, `spr.json` keys, `spr` flags, and documented outputs. For example, a release is a prerelease because its version is one (`1.2.0-rc.1`), a channel build is selected by `spr release next` or `bump: next`, and attestations are a list of kinds (`--attestations build-provenance`), not `"prerelease": true` or `"attest": true`. `dry-run` is the exception and stays a boolean. Booleans already released stay until a breaking release replaces them; don't add new ones.
+- Release side effects happen only after every check has passed, in the order [DESIGN](DESIGN.md#release-sequence) documents, and never from a dry run, which prepares the release in a temporary worktree that it removes. The `failure` command is the exception: it runs when a check fails too. The tool never moves a tag, except the floating tags that `floatingTags` lists, which only move forward and are pushed with a lease. It deletes one only for a channel's `keep`, which removes old builds of that prerelease channel, and for a tag of its own that no push sent to the remote. A rerun finishes a pushed release from what exists, and saves no state.
+- Follow the common [public parameter rules](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#public-parameters): no true/false switches in workflow inputs, `spr.json` keys, `spr` flags, or documented outputs, except `dry-run`.
 - Registry credentials go only to the registry and its HTTPS token service, and never into errors or output. A published version tag is never replaced, and `latest` and `major.minor` never move to an older version.
 - Keep Swift 6.0 compatibility. Do not use the value that `#expect(throws:)` returns in Swift 6.1 and later; use `thrownError` from the test support file.
 - Git and the GitHub CLI are called through the injectable command runner, never directly with `Process` elsewhere.
@@ -30,7 +30,7 @@ README holds installation and the smallest working release. `docs/commands.md`, 
 
 ## Releases
 
-`.github/workflows/release.yml` is the reusable release workflow and `self-release.yml` releases this package with it. The workflow releases the branch it was dispatched on, and `spr` allows only the default branch unless `branches` in `spr.json` lists others. This repository lists none, so its releases run on `master` and push to it directly. Do not dispatch, tag, or create a release without the maintainer's authorization. Do not store a personal access token for the Swift Package Index step. Swift has no trusted publishing, and `spr` prints a prefilled link for the one-time listing instead. See RELEASING. See [RELEASING](RELEASING.md).
+`.github/workflows/release.yml` is the reusable release workflow and `self-release.yml` releases this package with it. The workflow releases the branch it was dispatched on, and `spr` allows only the default branch unless `branches` in `spr.json` lists others. This repository lists none, so its releases run on `master` and push to it directly. Do not dispatch, tag, or create a release without the maintainer's authorization. Do not store a personal access token for the Swift Package Index step. Swift has no trusted publishing, and `spr` prints a prefilled link for the one-time listing instead. See [RELEASING](RELEASING.md).
 
 ## Benchmarks
 

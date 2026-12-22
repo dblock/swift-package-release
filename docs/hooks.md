@@ -1,6 +1,6 @@
 # Lifecycle Hooks
 
-To run Swift code around the steps of a release, make an executable that depends on the `SwiftPackageRelease` library and hands its hooks to `CLI.run`. It takes the same arguments as `spr`.
+To run Swift code around the [steps of a release](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#hooks-and-callbacks), make an executable that depends on the `SwiftPackageRelease` library and hands its hooks to `CLI.run`. It takes the same arguments as `spr`.
 
 ```swift
 import Foundation

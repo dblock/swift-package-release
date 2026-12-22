@@ -49,4 +49,4 @@ import Testing
 
 `runner` runs commands without your global and system Git configuration and without the `GIT_` variables that your shell or a Git hook sets, so nothing is signed, and it refuses `gh`. The `validate`, `packageCommand` and other commands of `spr.json` really run, so give a test project quick ones.
 
-This is not a sandbox. Your commands and hooks can still reach the network. Attestations, downloads and repository rules are not simulated, and a configuration with `downloads` fails.
+This is not a sandbox. Your commands and hooks can still reach the network. Attestations, downloads and repository rules are not simulated, and a configuration with `download` entries fails.
