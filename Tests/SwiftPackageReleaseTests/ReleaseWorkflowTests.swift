@@ -407,7 +407,7 @@ import Testing
   @Test func explainsAFailedPush() throws {
     let repository = try TestRepository()
     defer { repository.remove() }
-    let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "push"]) })
+    let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "push"]) && !$0.contains("--dry-run") })
     let error = thrownError { try repository.workflow(runner: runner).run(bump: nil, date: date, dryRun: false) }
     #expect(error?.message.hasSuffix("Nothing was pushed, so the tag and the release commit were undone.") == true)
     #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") == nil)

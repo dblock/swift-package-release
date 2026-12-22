@@ -12,7 +12,8 @@ import Testing
 
   private func run(
     _ arguments: [String], in directory: URL, runner: CommandRunner = ProcessRunner(),
-    environment: [String: String] = ProcessInfo.processInfo.environment
+    // Without GITHUB_ACTIONS, so that no test reads repository rules from GitHub when the suite runs there.
+    environment: [String: String] = ProcessInfo.processInfo.environment.filter { $0.key != "GITHUB_ACTIONS" }
   ) -> Result {
     let output = Capture()
     let error = Capture()

@@ -38,16 +38,18 @@ public struct ReleaseWorkflow: Sendable {
   public let attester: Attester?
   /// Publishes the container images, after the GitHub Release.
   public let containers: ContainerPublishing?
+  public let rules: RepositoryRulesChecking?
   public let report: Reporter
 
   public init(
     root: URL, configuration: Configuration, runner: CommandRunner, host: ReleaseHost?, index: PackageIndex? = nil,
     releaseNotes: ReleaseNotesProvider? = nil, fetcher: Fetcher? = nil, attester: Attester? = nil,
-    containers: ContainerPublishing? = nil, report: @escaping Reporter = { _ in }
+    containers: ContainerPublishing? = nil, rules: RepositoryRulesChecking? = nil, report: @escaping Reporter = { _ in }
   ) {
     self.fetcher = fetcher
     self.attester = attester
     self.containers = containers
+    self.rules = rules
     self.root = root
     self.configuration = configuration
     self.runner = runner
@@ -139,6 +141,49 @@ public struct ReleaseWorkflow: Sendable {
     return ReleasePlan(
       branch: branch, maintenance: maintenance, latest: latest, version: version, next: version.nextDevelopment, tag: tag, date: date,
       notes: notes)
+  }
+
+  /// Checks everything a release needs that can be checked before preparing it, without changing anything: what `plan` checks,
+  /// push access, and the repository rules.
+  @discardableResult
+  public func preflight(bump: Bump?, date: String, channel: String? = nil) throws -> ReleasePlan {
+    let plan = try plan(bump: bump, date: date, channel: channel)
+    try checkAccess(plan)
+    if plan.channel == nil, plan.unfinished == nil, configuration.publishes(to: .container), let containers {
+      try containers.preview(plan.version)
+    }
+    report("Preflight passed for \(plan.version) as tag \(plan.tag) from \(plan.branch). Nothing was changed.")
+    return plan
+  }
+
+  /// Asks the remote to accept the push of a release, which sends nothing, so that missing permissions fail before anything
+  /// changes. GitHub authorizes the connection itself, so a read-only token fails here.
+  private func checkAccess(_ plan: ReleasePlan) throws {
+    // A branch is pushed only with a release commit or a next version on it. A channel build pushes none.
+    let pushesBranch: Bool
+    if plan.channel != nil {
+      pushesBranch = false
+    } else if let commit = plan.unfinished {
+      pushesBranch = try missing((plan.version, plan.tag, commit), head: try git.head())?.nextVersion ?? false
+    } else {
+      pushesBranch = try nextSection() != nil || !releasedReferences(for: plan.version).isEmpty
+    }
+    let branch = pushesBranch ? plan.branch : nil
+    // A finished tag is not created again, and neither is the tag of an earlier build of the channel.
+    let tag = plan.unfinished == nil && plan.earlierBuild == nil ? plan.tag : nil
+    var refspecs = branch.map { ["HEAD:refs/heads/\($0)"] } ?? []
+    if branch == nil, let tag { refspecs.append("HEAD:refs/tags/\(tag)") }
+    if !refspecs.isEmpty {
+      do {
+        try git.run(["push", "--dry-run", "--no-verify", "--quiet", configuration.remote] + refspecs)
+      } catch {
+        let message = (error as? ReleaseError)?.message ?? error.localizedDescription
+        throw ReleaseError("Cannot push to \(configuration.remote). The release needs write access. \(message)")
+      }
+      report("Verified push access to \(branch ?? tag ?? plan.tag).")
+    }
+    if branch == nil, tag == nil { return }
+    for line in try rules?.check(branch: branch, tag: tag) ?? [] { report(line) }
   }
 
   // MARK: Finishing an earlier release
@@ -444,6 +489,7 @@ public struct ReleaseWorkflow: Sendable {
   private func perform(bump: Bump?, date: String, dryRun: Bool, channel: String?, progress: Progress) throws -> ReleasePlan {
     let plan = try plan(bump: bump, date: date, channel: channel)
     progress.plan = plan
+    try checkAccess(plan)
     if plan.channel != nil { return try performBuild(plan: plan, dryRun: dryRun, progress: progress) }
     if let commit = plan.unfinished { return try performFinish(plan: plan, commit: commit, dryRun: dryRun, progress: progress) }
     report("Releasing \(plan.version) as tag \(plan.tag) from \(plan.branch)" + (plan.latest.map { ", after \($0)." } ?? "."))

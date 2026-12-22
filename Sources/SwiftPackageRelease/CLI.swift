@@ -9,6 +9,8 @@ public enum CLI {
       release [major|minor|patch|X.Y.Z[-PRERELEASE]|CHANNEL]
                                          Release the package. Without an argument, release the version in the changelog heading.
                                          A channel in spr.json, such as next, releases its next prerelease build.
+      preflight [major|minor|patch|X.Y.Z[-PRERELEASE]|CHANNEL]
+                                         Check what a release needs, including push access, without changing anything.
       containers X.Y.Z                   Publish the container images of a released version to the registries that lack them.
       version                            Print the latest released version.
       index                              Show where the package stands on the Swift Package Index, and ask to list it if it is not.
@@ -180,8 +182,11 @@ public enum CLI {
           }
         }
         return 0
-      case "release":
-        guard rest.count <= 1 else { return usageError("release takes at most one argument.", errorOutput) }
+      case "release", "preflight":
+        guard rest.count <= 1 else { return usageError("\(command) takes at most one argument.", errorOutput) }
+        if command == "preflight", dryRun {
+          return usageError("preflight changes nothing, so it has no --dry-run.", errorOutput)
+        }
         var bump: Bump?
         var channel: String?
         if let argument = rest.first {
@@ -223,10 +228,22 @@ public enum CLI {
           attester = WorkflowAttester(
             directory: attestationDirectory, repository: repository, signerRepository: attestationSigner, runner: runner, root: directory)
         }
+        // Rules apply to the token of the workflow, so they are read there, for a GitHub remote.
+        var rules: RepositoryRulesChecking?
+        if environment["GITHUB_ACTIONS"] == "true", host != nil,
+          let repository = PackageRepository(remoteURL: try Git(runner: runner, root: directory).remoteURL(configuration.remote))
+        {
+          rules = GitHubRepositoryRules(runner: runner, root: directory, repository: "\(repository.owner)/\(repository.name)")
+        }
         let workflow = ReleaseWorkflow(
           root: directory, configuration: configuration, runner: runner, host: host, index: index, releaseNotes: releaseNotes,
-          fetcher: fetcher, attester: attester, containers: destinations.contains(.container) ? publisher() : nil, report: output)
-        try workflow.run(bump: bump, date: date ?? today(now), dryRun: dryRun, channel: channel)
+          fetcher: fetcher, attester: attester, containers: destinations.contains(.container) ? publisher() : nil, rules: rules,
+          report: output)
+        if command == "preflight" {
+          try workflow.preflight(bump: bump, date: date ?? today(now), channel: channel)
+        } else {
+          try workflow.run(bump: bump, date: date ?? today(now), dryRun: dryRun, channel: channel)
+        }
         return 0
       default:
         return usageError("Unknown command \(command).", errorOutput)

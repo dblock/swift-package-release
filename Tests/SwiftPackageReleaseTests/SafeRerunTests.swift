@@ -158,7 +158,7 @@ import Testing
   @Test func releasesAgainAfterAPushThatSentNothing() throws {
     let repository = try TestRepository()
     defer { repository.remove() }
-    let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "push"]) })
+    let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "push"]) && !$0.contains("--dry-run") })
     #expect(throws: ReleaseError.self) { try repository.workflow(runner: runner).run(bump: nil, date: date, dryRun: false) }
     #expect(try !repository.git.localTagExists("1.3.0"))
     #expect(try repository.git.head() == repository.gitRemote("rev-parse", "master"))

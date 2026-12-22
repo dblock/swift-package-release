@@ -1,0 +1,189 @@
+import Foundation
+import Testing
+
+@testable import SwiftPackageRelease
+
+/// Checking a release without making it.
+@Suite struct PreflightTests {
+  let date = "2026/12/15"
+
+  private func cli(_ repository: TestRepository, _ arguments: [String], runner: CommandRunner = ProcessRunner()) -> (Int32, String, String)
+  {
+    let output = Capture()
+    let errors = Capture()
+    let status = CLI.run(
+      arguments: arguments, directory: repository.work, runner: runner, environment: [:], output: output.reporter,
+      errorOutput: errors.reporter)
+    return (status, output.text, errors.text)
+  }
+
+  @Test func passesAndChangesNothing() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    let head = try repository.git.head()
+
+    let (status, output, errors) = cli(repository, ["preflight"])
+
+    #expect(status == 0, "\(errors)")
+    #expect(output.contains("Verified push access to master."))
+    #expect(output.contains("Preflight passed for 1.3.0 as tag 1.3.0 from master. Nothing was changed."))
+    #expect(try repository.git.head() == head)
+    #expect(try repository.git.isClean())
+    #expect(try !repository.git.localTagExists("1.3.0"))
+    #expect(try repository.gitRemote("rev-parse", "master") == head)
+  }
+
+  @Test(arguments: [["preflight"], ["release"], ["release", "--dry-run"]])
+  func failsWithoutPushAccessBeforeAnythingChanges(_ arguments: [String]) throws {
+    let repository = try TestRepository(configuration: #"{"destinations": []}"#)
+    defer { repository.remove() }
+    let head = try repository.git.head()
+    let runner = SelectiveRunner(failing: { $0.starts(with: ["git", "push", "--dry-run"]) })
+
+    let (status, _, errors) = cli(repository, arguments, runner: runner)
+
+    #expect(status == 1)
+    #expect(errors.hasPrefix("Cannot push to origin. The release needs write access. "))
+    #expect(try repository.git.head() == head)
+    #expect(try repository.git.isClean())
+  }
+
+  private final class RecordedRules: RepositoryRulesChecking, @unchecked Sendable {
+    var checked: [[String?]] = []
+
+    func check(branch: String?, tag: String?) throws -> [String] {
+      checked.append([branch, tag])
+      return []
+    }
+  }
+
+  @Test(arguments: [(#"{"destinations": []}"#, "master"), (#"{"destinations": [], "workflow": "semantic"}"#, nil as String?)])
+  func readsBranchRulesOnlyWhenACommitIsPushed(_ configuration: String, _ branch: String?) throws {
+    let repository = try TestRepository(configuration: configuration)
+    defer { repository.remove() }
+    try repository.write("feature.txt", "x")
+    try repository.gitWork("add", "--all")
+    try repository.gitWork("commit", "-m", "feat: add a thing.")
+    try repository.gitWork("push", "origin", "HEAD:master")
+    let rules = RecordedRules()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try Configuration.load(from: repository.work), runner: ProcessRunner(), host: nil, rules: rules,
+      report: { _ in })
+
+    try workflow.preflight(bump: .minor, date: date)
+
+    #expect(rules.checked == [[branch, "1.3.0"]])
+  }
+
+  @Test func reportsAReleaseThatCannotBeMade() throws {
+    let repository = try TestRepository(changelog: "## 1.3.0 (Next)\n\n- Your contribution here.\n")
+    defer { repository.remove() }
+
+    let (status, _, errors) = cli(repository, ["preflight"])
+
+    #expect(status == 1)
+    #expect(errors == "The next section of CHANGELOG.md has no entries.")
+  }
+
+  @Test func takesNoDryRun() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+
+    let (status, _, errors) = cli(repository, ["preflight", "--dry-run"])
+
+    #expect(status == 64)
+    #expect(errors.hasPrefix("preflight changes nothing, so it has no --dry-run."))
+  }
+}
+
+/// Reading the repository rules that would reject a release push.
+@Suite struct RepositoryRulesTests {
+  /// Answers `gh api` by endpoint.
+  private struct API: CommandRunner {
+    var answers: [String: String] = [:]
+    var failures: [String: String] = [:]
+    var signing = false
+
+    func run(_ executable: String, _ arguments: [String], in directory: URL) throws -> CommandResult {
+      if executable == "git" { return CommandResult(status: 0, output: signing ? "true\n" : "false\n", error: "") }
+      let endpoint = arguments.first { $0.hasPrefix("repos/") } ?? ""
+      let path = String(endpoint.dropFirst("repos/owner/name/".count).prefix { $0 != "?" })
+      if let error = failures[path] { return CommandResult(status: 1, output: "", error: error) }
+      return CommandResult(status: 0, output: answers[path] ?? "", error: "")
+    }
+  }
+
+  private func rules(_ api: API) -> GitHubRepositoryRules {
+    GitHubRepositoryRules(runner: api, root: URL(fileURLWithPath: "/"), repository: "owner/name")
+  }
+
+  private func ruleset(_ rule: String, bypass: String = "never", include: String = "~ALL", exclude: String = "") -> String {
+    """
+    {"name": "Protect", "enforcement": "active", "current_user_can_bypass": "\(bypass)", "rules": [{"type": "\(rule)"}],
+     "conditions": {"ref_name": {"include": ["\(include)"], "exclude": [\(exclude)]}}}
+    """
+  }
+
+  @Test func passesWithoutRules() throws {
+    let report = try rules(API(answers: ["branches/main": "false"])).check(branch: "main", tag: "1.0.0")
+
+    #expect(report == ["Verified that no GitHub rule blocks pushing main and tag 1.0.0."])
+  }
+
+  @Test func namesTheBranchAndTagRulesThatBlock() {
+    let api = API(answers: [
+      "rules/branches/main": "1 pull_request\n1 deletion\n", "rulesets/1": ruleset("pull_request"), "rulesets": "2\n",
+      "rulesets/2": ruleset("creation", include: "refs/tags/*"),
+    ])
+
+    let error = thrownError { try rules(api).check(branch: "main", tag: "1.0.0") }
+
+    #expect(
+      error?.message
+        == "GitHub rules would reject the release push: branch main: ruleset \"Protect\" requires pull_request; tag 1.0.0: ruleset \"Protect\" requires creation."
+    )
+  }
+
+  @Test(arguments: [
+    ("always", "~ALL", ""), ("never", "refs/tags/v*", ""), ("never", "~ALL", "\"refs/tags/1.*\""),
+  ])
+  func allowsATagRuleThatDoesNotApply(_ bypass: String, _ include: String, _ exclude: String) throws {
+    let api = API(answers: [
+      "rulesets": "2\n", "rulesets/2": ruleset("creation", bypass: bypass, include: include, exclude: exclude),
+    ])
+
+    #expect(try rules(api).check(branch: nil, tag: "1.0.0") == ["Verified that no GitHub rule blocks pushing tag 1.0.0."])
+  }
+
+  @Test(arguments: [true, false])
+  func allowsSignatureRulesWhenGitSigns(_ signing: Bool) {
+    let api = API(
+      answers: [
+        "rules/branches/main": "1 required_signatures\n", "rulesets/1": ruleset("required_signatures"), "rulesets": "1\n",
+      ], signing: signing)
+
+    let error = thrownError { try rules(api).check(branch: "main", tag: "1.0.0") }
+
+    #expect((error == nil) == signing)
+  }
+
+  @Test func warnsAboutClassicBranchProtection() throws {
+    let report = try rules(API(answers: ["branches/main": "true"])).check(branch: "main", tag: nil)
+
+    #expect(report.last?.hasPrefix("Warning: main has branch protection") == true)
+  }
+
+  @Test func takesARepositoryWithoutRulesetsAsUnruled() throws {
+    let api = API(failures: ["rulesets": "gh: Upgrade to GitHub Pro (HTTP 403)"])
+
+    #expect(try !rules(api).check(branch: nil, tag: "1.0.0").isEmpty)
+  }
+
+  @Test func failsWhenTheRulesCannotBeRead() {
+    let api = API(failures: ["rulesets": "gh: Bad credentials (HTTP 401)"])
+
+    let error = thrownError { try rules(api).check(branch: nil, tag: "1.0.0") }
+
+    #expect(error?.message == "Cannot read the GitHub rules of owner/name: gh: Bad credentials (HTTP 401)")
+  }
+}
