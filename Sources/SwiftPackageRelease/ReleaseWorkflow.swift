@@ -117,6 +117,8 @@ public struct ReleaseWorkflow: Sendable {
       _ = try References.updated(try read(reference.file), for: reference, version: version.nextDevelopment)
     }
     try checkPublishing(configuration.destinations)
+    // A floating tag that someone else set stops the release before anything changes.
+    _ = try floatingTagMoves(version, commit: nil)
 
     let notes: String
     if let section {
@@ -182,8 +184,71 @@ public struct ReleaseWorkflow: Sendable {
       }
       report("Verified push access to \(branch ?? tag ?? plan.tag).")
     }
+    if plan.channel == nil {
+      let floating = try floatingTagMoves(plan.version, commit: plan.unfinished).moves.map(\.name)
+      if !floating.isEmpty { for line in try rules?.check(floatingTags: floating) ?? [] { report(line) } }
+    }
     if branch == nil, tag == nil { return }
     for line in try rules?.check(branch: branch, tag: tag) ?? [] { report(line) }
+  }
+
+  // MARK: Floating tags
+
+  /// The floating tags that a release has to create or move, and why others are left alone. Without a commit, the release is
+  /// still to be made. A tag never moves backwards, past a later release of its line.
+  private func floatingTagMoves(
+    _ version: Version, commit: String?
+  ) throws -> (moves: [(name: String, expected: String)], skipped: [String]) {
+    guard !configuration.floatingTags.isEmpty, !version.isPrerelease else { return ([], []) }
+    let tags = try git.remoteTagRefs(remote: configuration.remote)
+    let releases: [(version: Version, commit: String)] = tags.compactMap { name, ref in
+      guard name.hasPrefix(configuration.tagPrefix), let release = Version(String(name.dropFirst(configuration.tagPrefix.count))),
+        !release.isPrerelease, !isChannelBuild(release)
+      else { return nil }
+      return (release, ref.commit)
+    }
+    var moves: [(name: String, expected: String)] = []
+    var skipped: [String] = []
+    for kind in configuration.floatingTags {
+      let name = kind == .major ? "v\(version.major)" : "v\(version.major).\(version.minor)"
+      let line = releases.filter {
+        $0.version.major == version.major && (kind == .major || $0.version.minor == version.minor)
+      }
+      if line.contains(where: { $0.version > version }) { continue }
+      // Swift Package Manager reads v1.2 as version 1.2.0 unless there is a release tag for 1.2.0, which wins.
+      if kind == .minor,
+        !["", "v"].contains(configuration.tagPrefix) || (version.patch != 0 && !line.contains { $0.version.patch == 0 })
+      {
+        skipped.append(
+          "Warning: \(name) is not moved, since Swift Package Manager would read it as \(version.major).\(version.minor).0, which has no release tag."
+        )
+        continue
+      }
+      let current = tags[name]
+      if let current {
+        if current.commit == commit { continue }
+        guard line.contains(where: { $0.commit == current.commit }) else {
+          throw ReleaseError(
+            "The tag \(name) points at a commit without a release tag of its line. Check it, and delete it to let spr move it.")
+        }
+      }
+      moves.append((name, current?.object ?? ""))
+    }
+    return (moves, skipped)
+  }
+
+  private func moveFloatingTags(_ version: Version, commit: String) throws {
+    let (moves, skipped) = try floatingTagMoves(version, commit: commit)
+    for line in skipped { report(line) }
+    guard !moves.isEmpty else { return }
+    try git.moveRemoteTags(remote: configuration.remote, commit: commit, tags: moves)
+    report("Moved \(moves.map(\.name).joined(separator: " and ")) to \(version).")
+  }
+
+  private func describeFloatingTags(_ version: Version, commit: String?) throws {
+    let (moves, skipped) = try floatingTagMoves(version, commit: commit)
+    for line in skipped { report(line) }
+    if !moves.isEmpty { report("\(moves.map(\.name).joined(separator: " and ")) would be moved to \(version).") }
   }
 
   // MARK: Finishing an earlier release
@@ -248,6 +313,7 @@ public struct ReleaseWorkflow: Sendable {
     var release = false
     var assets = false
     var nextVersion = false
+    var floatingTags = false
   }
 
   /// What the release at a tag lacks, or nil when it has everything that can be checked.
@@ -264,6 +330,7 @@ public struct ReleaseWorkflow: Sendable {
           AssetInventory.fileName(name: try assetInventoryName(), version: release.version.description))
     }
     missing.nextVersion = try lacksNextVersion(release.version, commit: release.commit, head: head)
+    missing.floatingTags = try !floatingTagMoves(release.version, commit: release.commit).moves.isEmpty
     return missing == Missing() ? nil : missing
   }
 
@@ -326,6 +393,7 @@ public struct ReleaseWorkflow: Sendable {
         }
         report("The assets would be built again from the tagged commit, and the missing ones attached.")
       }
+      if missing.floatingTags { try describeFloatingTags(plan.version, commit: commit) }
       if missing.nextVersion { report("\(plan.next) would be started.") }
       report("Dry run: nothing was changed.")
       report(plan.notes)
@@ -378,6 +446,7 @@ public struct ReleaseWorkflow: Sendable {
         let uploaded = try host.attachAssets(tag: plan.tag, assets: retained.all, from: retained.directory)
         report("Attached \(retained.all.count) assets to the GitHub Release \(plan.tag), \(uploaded.count) uploaded.")
       }
+      if missing.floatingTags { try moveFloatingTags(plan.version, commit: commit) }
       if missing.nextVersion { try startNextVersion(plan: plan, like: try releasedSection(commit: commit)) }
       try verify(plan: plan, releaseCommit: commit)
     } catch {
@@ -600,7 +669,7 @@ public struct ReleaseWorkflow: Sendable {
     }
     if dryRun {
       if let retained { try? FileManager.default.removeItem(at: retained.directory) }
-      describeRelease(plan, assets: retained?.all.map(\.name) ?? [])
+      try describeRelease(plan, assets: retained?.all.map(\.name) ?? [])
       return plan
     }
     // Only a tagged commit is reported, since a commit that failed before the tag is undone.
@@ -631,6 +700,7 @@ public struct ReleaseWorkflow: Sendable {
         let uploaded = try host.attachAssets(tag: plan.tag, assets: retained.all, from: retained.directory)
         report("Attached \(retained.all.count) assets to the GitHub Release \(plan.tag), \(uploaded.count) uploaded.")
       }
+      try moveFloatingTags(plan.version, commit: releaseCommit)
       try startNextVersion(plan: plan, like: section)
       try verify(plan: plan, releaseCommit: releaseCommit)
     } catch {
@@ -803,7 +873,8 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// What a release would still do, after a dry run has prepared and checked it.
-  private func describeRelease(_ plan: ReleasePlan, assets: [String]) {
+  private func describeRelease(_ plan: ReleasePlan, assets: [String]) throws {
+    try describeFloatingTags(plan.version, commit: nil)
     if !assets.isEmpty, configuration.publishes(to: .github) {
       report("\(assets.joined(separator: ", ")) would be attached to the GitHub Release \(plan.tag).")
     }

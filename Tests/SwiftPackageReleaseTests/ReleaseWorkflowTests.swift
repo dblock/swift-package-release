@@ -880,6 +880,72 @@ import Testing
     #expect(plan.notes == "No changes in CHANGELOG.md since 1.3.0.")
   }
 
+  private func floatingWorkflow(_ repository: TestRepository) throws -> ReleaseWorkflow {
+    ReleaseWorkflow(root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: nil)
+  }
+
+  private func commit(of tag: String, in repository: TestRepository) throws -> String {
+    try repository.gitWork("ls-remote", "origin", "refs/tags/\(tag)^{}", "refs/tags/\(tag)")
+      .split(separator: "\n").last.map { String($0.prefix(40)) } ?? ""
+  }
+
+  @Test func movesFloatingTagsToEachRelease() throws {
+    let repository = try TestRepository(configuration: #"{ "destinations": [], "floatingTags": ["major", "minor"] }"#)
+    defer { repository.remove() }
+    let workflow = try floatingWorkflow(repository)
+    // 1.3.0 starts both lines.
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    let first = try commit(of: "1.3.0", in: repository)
+    #expect(try repository.gitWork("ls-remote", "origin", "refs/tags/v1").hasPrefix(first))
+    #expect(try repository.gitWork("ls-remote", "origin", "refs/tags/v1.3").hasPrefix(first))
+    try repository.write(
+      "CHANGELOG.md",
+      try repository.read("CHANGELOG.md").replacingOccurrences(
+        of: "- Your contribution here.", with: "- A fix."))
+    try repository.gitWork("commit", "--quiet", "-am", "Fix")
+    try repository.gitWork("push", "--quiet")
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    let second = try commit(of: "1.3.1", in: repository)
+    #expect(try repository.gitWork("ls-remote", "origin", "refs/tags/v1").hasPrefix(second))
+    #expect(try repository.gitWork("ls-remote", "origin", "refs/tags/v1.3").hasPrefix(second))
+  }
+
+  @Test func movesNoMinorTagWithoutItsFirstRelease() throws {
+    let repository = try TestRepository(
+      configuration: #"{ "destinations": [], "floatingTags": ["major", "minor"] }"#, tags: ["1.2.0"])
+    defer { repository.remove() }
+    let capture = Capture()
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: nil,
+      report: capture.reporter)
+    try workflow.run(bump: .exact(Version(major: 2, minor: 1, patch: 3)), date: date, dryRun: false)
+    #expect(try !repository.gitWork("ls-remote", "origin", "refs/tags/v2").isEmpty)
+    #expect(try repository.gitWork("ls-remote", "origin", "refs/tags/v2.1").isEmpty)
+    #expect(capture.text.contains("v2.1 is not moved"))
+  }
+
+  @Test func leavesAFloatingTagThatItDidNotSet() throws {
+    let repository = try TestRepository(configuration: #"{ "destinations": [], "floatingTags": ["major"] }"#)
+    defer { repository.remove() }
+    let other = try repository.gitWork("commit-tree", "HEAD^{tree}", "-m", "Elsewhere")
+    try repository.gitWork("push", "--quiet", "origin", "\(other):refs/tags/v1")
+    let head = try repository.gitWork("rev-parse", "HEAD")
+    #expect(throws: ReleaseError.self) { try floatingWorkflow(repository).run(bump: nil, date: date, dryRun: false) }
+    #expect(try repository.gitWork("rev-parse", "HEAD") == head)
+    #expect(try repository.gitWork("ls-remote", "origin", "refs/tags/v1").hasPrefix(other))
+  }
+
+  @Test func finishesMovingFloatingTags() throws {
+    let repository = try TestRepository(configuration: #"{ "destinations": [], "floatingTags": ["major"] }"#)
+    defer { repository.remove() }
+    let workflow = try floatingWorkflow(repository)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    // As when the run stopped after pushing the release tag.
+    try repository.gitWork("push", "--quiet", "origin", ":refs/tags/v1")
+    try workflow.run(bump: .exact(Version(major: 1, minor: 3, patch: 0)), date: date, dryRun: false)
+    #expect(try repository.gitWork("ls-remote", "origin", "refs/tags/v1").hasPrefix(try commit(of: "1.3.0", in: repository)))
+  }
+
   @Test func neverFailsAPublishedRelease() throws {
     let repository = try repository()
     defer { repository.remove() }

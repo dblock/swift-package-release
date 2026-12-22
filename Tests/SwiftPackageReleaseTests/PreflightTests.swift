@@ -167,6 +167,15 @@ import Testing
     #expect((error == nil) == signing)
   }
 
+  @Test(arguments: ["creation", "update", "non_fast_forward", "required_signatures"])
+  func namesATagRuleThatBlocksAFloatingTag(_ rule: String) {
+    let api = API(answers: ["rulesets": "1\n", "rulesets/1": ruleset(rule)], signing: true)
+
+    let error = thrownError { try rules(api).check(floatingTags: ["v1"]) }
+
+    #expect(error?.message == "GitHub rules would reject moving the floating tags: tag v1: ruleset \"Protect\" requires \(rule).")
+  }
+
   @Test func warnsAboutClassicBranchProtection() throws {
     let report = try rules(API(answers: ["branches/main": "true"])).check(branch: "main", tag: nil)
 

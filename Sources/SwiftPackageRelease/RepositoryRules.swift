@@ -5,6 +5,13 @@ public protocol RepositoryRulesChecking: Sendable {
   /// Throws when a rule would reject pushing to `branch` or creating `tag`, and otherwise returns what to report. A nil branch or
   /// tag is not pushed, so its rules are not read.
   func check(branch: String?, tag: String?) throws -> [String]
+
+  /// Throws when a rule would reject creating or moving one of the floating tags, and otherwise returns what to report.
+  func check(floatingTags: [String]) throws -> [String]
+}
+
+extension RepositoryRulesChecking {
+  public func check(floatingTags: [String]) throws -> [String] { [] }
 }
 
 /// Reads the rulesets of a GitHub repository with the GitHub CLI. Rules that the token can always bypass are allowed. Classic
@@ -16,6 +23,9 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
   ]
   /// The tag rule types that reject creating an unsigned release tag.
   private static let tagBlockers: Set<String> = ["creation", "required_signatures"]
+
+  /// The tag rule types that reject creating or moving a floating tag.
+  private static let floatingTagBlockers: Set<String> = ["creation", "update", "non_fast_forward", "required_signatures"]
 
   private struct Ruleset: Decodable {
     struct Rule: Decodable { let type: String }
@@ -56,7 +66,7 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
   public func check(branch: String?, tag: String?) throws -> [String] {
     var failures: [String] = []
     if let branch { failures += try branchFailures(branch) }
-    if let tag { failures += try tagFailures(tag) }
+    if let tag { failures += try tagFailures(tag, blockers: Self.tagBlockers, signingKey: "tag.gpgsign") }
     guard failures.isEmpty else {
       throw ReleaseError("GitHub rules would reject the release push: \(failures.joined(separator: "; ")).")
     }
@@ -67,6 +77,16 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
         "Warning: \(branch) has branch protection, which needs admin access to read. Check that the release token may push to it.")
     }
     return report
+  }
+
+  public func check(floatingTags: [String]) throws -> [String] {
+    let failures = try floatingTags.flatMap {
+      try tagFailures($0, blockers: Self.floatingTagBlockers, signingKey: nil)
+    }
+    guard failures.isEmpty else {
+      throw ReleaseError("GitHub rules would reject moving the floating tags: \(failures.joined(separator: "; ")).")
+    }
+    return ["Verified that no GitHub rule blocks moving \(floatingTags.joined(separator: " and "))."]
   }
 
   private func branchFailures(_ branch: String) throws -> [String] {
@@ -84,7 +104,8 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
     }
   }
 
-  private func tagFailures(_ tag: String) throws -> [String] {
+  /// Signature rules pass when Git signs as `signingKey` says. A floating tag is lightweight, so nothing signs it.
+  private func tagFailures(_ tag: String, blockers: Set<String>, signingKey: String?) throws -> [String] {
     let reference = "refs/tags/\(tag)"
     return try list("rulesets?per_page=100&targets=tag&includes_parents=true", jq: ".[].id").compactMap { line in
       guard let id = Int(line) else { return nil }
@@ -92,8 +113,10 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
       guard ruleset.enforcement == "active", !ruleset.bypassed, try Self.matches(ruleset.conditions?.refName, reference) else {
         return nil
       }
-      var types = (ruleset.rules ?? []).map(\.type).filter(Self.tagBlockers.contains)
-      if types.contains("required_signatures"), try signs("tag.gpgsign") { types.removeAll { $0 == "required_signatures" } }
+      var types = (ruleset.rules ?? []).map(\.type).filter(blockers.contains)
+      if types.contains("required_signatures"), let signingKey, try signs(signingKey) {
+        types.removeAll { $0 == "required_signatures" }
+      }
       return types.isEmpty ? nil : "tag \(tag): \(Self.name(ruleset, id)) requires \(types.joined(separator: ", "))"
     }
   }

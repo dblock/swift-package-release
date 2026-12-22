@@ -23,6 +23,14 @@ public struct Configuration: Equatable, Sendable {
     case container
   }
 
+  /// A tag that moves to each release of its line.
+  public enum FloatingTag: String, CaseIterable, Sendable {
+    /// `v1`, moved by every release of major version 1.
+    case major
+    /// `v1.2`, moved by every release of version 1.2.
+    case minor
+  }
+
   /// What follows a release.
   public enum NextVersion: String, CaseIterable, Sendable {
     /// The next patch version, or the next prerelease after a prerelease, in a second commit.
@@ -77,6 +85,8 @@ public struct Configuration: Equatable, Sendable {
   public var workflow = Workflow.standard
   /// What follows a release, the next patch version by default.
   public var nextVersion = NextVersion.patch
+  /// The floating tags moved to each release. None by default.
+  public var floatingTags: [FloatingTag] = []
   /// A prefix for tag names, such as `v`. Empty by default, which is what Swift Package Manager examples use.
   public var tagPrefix = ""
   /// The remote that receives the release.
@@ -143,7 +153,7 @@ public struct Configuration: Equatable, Sendable {
       && lhs.workflow == rhs.workflow && lhs.channels == rhs.channels && lhs.containers == rhs.containers
       && lhs.verificationAttempts == rhs.verificationAttempts && lhs.verificationDelaySeconds == rhs.verificationDelaySeconds
       && lhs.timezone == rhs.timezone
-      && lhs.nextVersion == rhs.nextVersion
+      && lhs.nextVersion == rhs.nextVersion && lhs.floatingTags == rhs.floatingTags
   }
 
   /// Reads `spr.json` from the root, or returns the defaults when there is none.
@@ -182,7 +192,7 @@ extension Configuration: Decodable {
     "changelog", "changelogFormat", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate",
     "destinations", "assets", "packageCommand", "artifactCheckCommand", "download", "success", "failure", "workflow",
     "channels", "containers", "verificationAttempts", "verificationDelaySeconds", "timezone",
-    "nextVersion",
+    "nextVersion", "floatingTags",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -200,6 +210,12 @@ extension Configuration: Decodable {
         throw ReleaseError("Invalid \(Configuration.fileName): unknown nextVersion \"\(name)\". Use \(known).")
       }
       nextVersion = value
+    }
+    if let names = try container.decodeIfPresent([String].self, forKey: key("floatingTags")) {
+      floatingTags = names.compactMap(FloatingTag.init)
+      guard !names.isEmpty, floatingTags.count == names.count, Set(names).count == names.count else {
+        throw ReleaseError("Invalid \(Configuration.fileName): floatingTags must list \"major\", \"minor\", or both, once each.")
+      }
     }
     if let name = try container.decodeIfPresent(String.self, forKey: key("timezone")) {
       guard TimeZone(identifier: name) != nil else {
