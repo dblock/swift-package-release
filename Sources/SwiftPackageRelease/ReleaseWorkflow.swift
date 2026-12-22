@@ -148,16 +148,23 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// Checks everything a release needs that can be checked before preparing it, without changing anything: what `plan` checks,
-  /// push access, and the repository rules.
+  /// push access, and the repository rules. A failure runs the `onFailure` hooks and `failure-command` only when asked, as the preflight phase of a release does.
   @discardableResult
-  public func preflight(bump: Bump?, date: String, channel: String? = nil) throws -> ReleasePlan {
-    let plan = try plan(bump: bump, date: date, channel: channel)
-    try checkAccess(plan)
-    if plan.channel == nil, plan.unfinished == nil, configuration.publishes(to: .container), let containers {
-      try containers.preview(plan.version)
+  public func preflight(bump: Bump?, date: String, channel: String? = nil, runsFailureCommand: Bool = false) throws -> ReleasePlan {
+    let progress = Progress(channel: channel)
+    do {
+      let plan = try plan(bump: bump, date: date, channel: channel)
+      progress.plan = plan
+      try checkAccess(plan)
+      if plan.channel == nil, plan.unfinished == nil, configuration.publishes(to: .container), let containers {
+        try containers.preview(plan.version)
+      }
+      report("Preflight passed for \(plan.version) as tag \(plan.tag) from \(plan.branch). Nothing was changed.")
+      return plan
+    } catch {
+      if runsFailureCommand { announceFailure(error, progress: progress) }
+      throw error
     }
-    report("Preflight passed for \(plan.version) as tag \(plan.tag) from \(plan.branch). Nothing was changed.")
-    return plan
   }
 
   /// Asks the remote to accept the push of a release, which sends nothing, so that missing permissions fail before anything
@@ -613,22 +620,7 @@ public struct ReleaseWorkflow: Sendable {
     do {
       plan = try perform(bump: bump, date: date, dryRun: false, channel: channel, progress: progress)
     } catch {
-      for hook in hooks.failureHooks {
-        do {
-          try hook(error, progress.plan)
-        } catch {
-          report("Warning: a failure hook failed: \((error as? ReleaseError)?.message ?? error.localizedDescription)")
-        }
-      }
-      if let command = configuration.failureCommand {
-        do {
-          let message = (error as? ReleaseError)?.message ?? error.localizedDescription
-          try runCallback(command, status: "failure", progress: progress, error: message)
-        } catch {
-          // The release already failed, and its error is the one that matters.
-          report("Warning: the failure command failed: \((error as? ReleaseError)?.message ?? error.localizedDescription)")
-        }
-      }
+      announceFailure(error, progress: progress)
       throw error
     }
     do {
@@ -646,6 +638,26 @@ public struct ReleaseWorkflow: Sendable {
       }
     }
     return plan
+  }
+
+  /// Runs the failure hooks and `failure-command`. Their own failures are only reported.
+  private func announceFailure(_ error: Error, progress: Progress) {
+    for hook in hooks.failureHooks {
+      do {
+        try hook(error, progress.plan)
+      } catch {
+        report("Warning: a failure hook failed: \((error as? ReleaseError)?.message ?? error.localizedDescription)")
+      }
+    }
+    if let command = configuration.failureCommand {
+      do {
+        let message = (error as? ReleaseError)?.message ?? error.localizedDescription
+        try runCallback(command, status: "failure", progress: progress, error: message)
+      } catch {
+        // The release already failed, and its error is the one that matters.
+        report("Warning: the failure command failed: \((error as? ReleaseError)?.message ?? error.localizedDescription)")
+      }
+    }
   }
 
   /// Runs a callback in the root with the release status and what is known about the release as `SPR_` variables. Every variable

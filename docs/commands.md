@@ -103,9 +103,12 @@ Floating tags move to each release, for consumers that name a tag instead of a v
 
 ```sh
 spr preflight [major|minor|patch|X.Y.Z|CHANNEL] [--date YYYY/MM/DD] [--root PATH]
+spr release [major|minor|patch|X.Y.Z|CHANNEL] --phase preflight
 ```
 
 Preflight runs the [checks](#checks) of a release, then stops. It changes nothing, and runs no project command, Git `pre-push` hook, `success-command`, or `failure-command`. Use it before a release, or in CI. With the `container` destination, it also stops when a registry already has the version tag. A release compares the images it built, and stops before its tag when that tag holds another image.
+
+`spr release --phase preflight` runs the same checks as the first step of a release, and runs [`failure-command`](configuration.md#callbacks) when one fails, since that release has failed. With `--dry-run` it runs no callback. The reusable workflow and the action run it as a step before the release.
 
 ### Repository Rules
 

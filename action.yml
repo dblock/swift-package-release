@@ -105,9 +105,10 @@ runs:
         SPR_ROOT: ${{ inputs.root }}
         SPR_CONTAINER_USERNAME: ${{ inputs.container-username }}
         SPR_CONTAINER_TOKEN: ${{ inputs.container-token }}
+        SPR_DRY_RUN: ${{ inputs.dry-run == 'true' && '--dry-run' || '' }}
       run: |
         env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
-          "$RUNNER_TEMP/spr-build/release/spr" preflight ${SPR_VERSION_INPUT:+"$SPR_VERSION_INPUT"} --root "$SPR_ROOT"
+          "$RUNNER_TEMP/spr-build/release/spr" release ${SPR_VERSION_INPUT:+"$SPR_VERSION_INPUT"} --phase preflight --root "$SPR_ROOT" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"}
     - name: Release
       if: inputs.publish-containers == '' && (inputs.attestations == '' || inputs.dry-run == 'true')
       shell: bash

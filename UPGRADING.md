@@ -6,7 +6,7 @@
 
 - With the `semantic` workflow, no next development version is started after a release, so version references keep the released version. Set `"next-version": "patch"` in `spr.json` to keep starting it.
 - A new version must be higher than every release in the history of the checked out branch, no longer than every release in the repository. A shallow clone is refused, so check out all history.
-- The reusable workflow and the action run `spr preflight` before releasing. A release that preflight stops runs no `failure-command`. With `tool-ref`, build `spr` 0.3.0 or later.
+- The reusable workflow and the action run `spr release --phase preflight` before releasing. A release that preflight stops runs `failure-command`, except in a dry run. With `tool-ref`, build `spr` 0.3.0 or later.
 - Build and package commands run with `SOURCE_DATE_EPOCH` set to the committer time of the source commit, replacing any value of yours.
 
 ### Names
