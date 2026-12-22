@@ -44,6 +44,135 @@ import Testing
     #expect(capture.text.contains("Released 1.3.0."))
   }
 
+  /// Moves the checkout back to the commit that the release was made from, as a rerun of the same workflow run has it.
+  private func checkOutSource(_ repository: TestRepository) throws {
+    try repository.gitWork("reset", "--quiet", "--hard", "1.3.0^")
+    try repository.gitWork("tag", "--delete", "1.3.0")
+  }
+
+  private let notAtTip = ReleaseError("The checkout is not at the tip of origin/master. Push or pull first.")
+
+  @Test(arguments: [nil, Bump.minor, Bump.exact(Version(major: 1, minor: 3, patch: 0))], [false, true])
+  func finishesAReleaseFromItsSourceCommit(_ bump: Bump?, laterWork: Bool) throws {
+    let host = FakeHost()
+    let repository = try unfinished(host: host)
+    defer { repository.remove() }
+    if laterWork {
+      try repository.write("later.txt", "later")
+      try repository.commit("Later work")
+    }
+    try checkOutSource(repository)
+    let capture = Capture()
+
+    let plan = try repository.workflow(host: host, capture: capture).run(bump: bump, date: "2027/01/01", dryRun: false)
+
+    #expect(plan.version == Version(major: 1, minor: 3, patch: 0))
+    #expect(host.releases == [FakeHost.Release(tag: "1.3.0", title: "1.3.0", notes: "- Added a thing.")])
+    #expect(
+      try subjects(repository)
+        == (laterWork ? "Preparing next development iteration, 1.3.1.\nLater work\nRelease 1.3.0\nInitial commit" : finished))
+    #expect(try repository.git.head() == repository.gitRemote("rev-parse", "master"))
+    #expect(capture.text.contains("Released 1.3.0."))
+  }
+
+  /// A rerun of a finished release must not release what landed since.
+  @Test func releasesNothingElseFromTheSourceCommitOfAFinishedRelease() throws {
+    let host = FakeHost()
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false)
+    try addEntry(repository)
+    let remote = try repository.gitRemote("rev-parse", "master")
+    try checkOutSource(repository)
+    let capture = Capture()
+
+    let plan = try repository.workflow(host: host, capture: capture).run(bump: nil, date: date, dryRun: false)
+
+    #expect(plan.version == Version(major: 1, minor: 3, patch: 0))
+    #expect(host.releases.map(\.tag) == ["1.3.0"])
+    #expect(try repository.gitRemote("rev-parse", "master") == remote)
+    #expect(capture.text.contains("nothing of it is left to finish"))
+  }
+
+  @Test func changesNothingFromTheSourceCommitInAPreflightOrADryRun() throws {
+    let host = FakeHost()
+    let repository = try unfinished(host: host)
+    defer { repository.remove() }
+    try checkOutSource(repository)
+    let head = try repository.git.head()
+    let remote = try repository.gitRemote("rev-parse", "master")
+    let capture = Capture()
+    let workflow = try repository.workflow(host: host, capture: capture)
+
+    #expect(try workflow.preflight(bump: nil, date: date).tag == "1.3.0")
+    #expect(try workflow.run(bump: nil, date: date, dryRun: true).tag == "1.3.0")
+
+    #expect(try repository.git.head() == head)
+    #expect(try repository.gitRemote("rev-parse", "master") == remote)
+    #expect(host.releases.isEmpty)
+    #expect(capture.text.contains("The GitHub Release 1.3.0 would be created, with the notes of its tag."))
+    #expect(capture.text.contains("1.3.1 would be started."))
+    #expect(capture.text.contains("Dry run: nothing was changed."))
+    #expect(try repository.git.currentBranch() == "master")
+  }
+
+  /// A fast-forward would leave a submodule that later work moved or removed as it was.
+  @Test(arguments: ["moved", "removed", "ignored"])
+  func refusesToFastForwardOverAChangedSubmodule(change: String) throws {
+    let host = FakeHost()
+    let repository = try TestRepository()
+    let library = try TestRepository()
+    defer {
+      repository.remove()
+      library.remove()
+    }
+    try repository.gitWork("-c", "protocol.file.allow=always", "submodule", "add", "--quiet", library.remote.path, "library")
+    try repository.commit("Add a submodule")
+    host.failToCreate = true
+    #expect(thrownError { try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false) } != nil)
+    host.failToCreate = false
+    if change == "removed" {
+      try repository.gitWork("rm", "--quiet", "library")
+    } else {
+      try library.write("b.txt", "b")
+      try library.commit("Change")
+      try repository.git(in: repository.work.appendingPathComponent("library"), "pull", "--quiet", "origin", "master")
+    }
+    try repository.commit("Change the submodule")
+    try repository.gitWork("reset", "--quiet", "--hard", "1.3.0^")
+    try repository.gitWork("submodule", "update", "--quiet")
+    try repository.gitWork("tag", "--delete", "1.3.0")
+    // Git then leaves the submodule out of a diff, unless told otherwise.
+    if change == "ignored" { try repository.gitWork("config", "diff.ignoreSubmodules", "all") }
+    let head = try repository.git.head()
+
+    let message =
+      "This commit was already released as 1.3.0, but a submodule changed on master since. "
+      + "If the release lacks anything, check out master and run spr release 1.3.0."
+    #expect(thrownError { try repository.workflow(host: host).plan(bump: nil, date: date) }?.message == message)
+    #expect(try repository.git.head() == head)
+  }
+
+  @Test func refusesAnotherVersionFromTheSourceCommit() throws {
+    let repository = try unfinished(host: FakeHost())
+    defer { repository.remove() }
+    try checkOutSource(repository)
+
+    let other = Bump.exact(Version(major: 2, minor: 0, patch: 0))
+    #expect(throws: notAtTip) { try repository.workflow().plan(bump: other, date: date) }
+  }
+
+  /// A release tag on the checked out commit, or before it, does not show that a release was made from it.
+  @Test func refusesAStaleCheckoutAfterAnEarlierRelease() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    try repository.write("a.txt", "a")
+    try repository.commit("Merged since")
+    try repository.gitWork("reset", "--quiet", "--hard", "1.2.0")
+
+    #expect(throws: notAtTip) { try repository.workflow().plan(bump: nil, date: date) }
+  }
+
   private func addEntry(_ repository: TestRepository) throws {
     let changelog = try repository.read("CHANGELOG.md")
     try repository.write("CHANGELOG.md", changelog.replacingOccurrences(of: "- Your contribution", with: "- More.\n- Your contribution"))

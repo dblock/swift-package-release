@@ -32,12 +32,16 @@ extension CommandRunner {
   @discardableResult
   public func output(_ executable: String, _ arguments: [String], in directory: URL, environment: [String: String] = [:]) throws -> String {
     let result = try run(executable, arguments, in: directory, environment: environment)
-    guard result.status == 0 else {
-      let detail = result.error.trimmingCharacters(in: .whitespacesAndNewlines)
-      let command = ([executable] + arguments).joined(separator: " ")
-      throw ReleaseError("\(command) failed with status \(result.status)\(detail.isEmpty ? "." : ": \(detail)")")
-    }
+    guard result.status == 0 else { throw result.failure(of: [executable] + arguments) }
     return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+}
+
+extension CommandResult {
+  /// The error of a command that failed with this result.
+  func failure(of command: [String]) -> ReleaseError {
+    let detail = error.trimmingCharacters(in: .whitespacesAndNewlines)
+    return ReleaseError("\(command.joined(separator: " ")) failed with status \(status)\(detail.isEmpty ? "." : ": \(detail)")")
   }
 }
 

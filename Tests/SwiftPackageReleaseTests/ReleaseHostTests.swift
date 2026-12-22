@@ -20,6 +20,48 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: path))
   }
 
+  private static let unseenTag = RoutedRunner.failure("tag 1.2.3 doesn't exist in the repo o/r, aborting due to --verify-tag flag")
+
+  /// Creates a release with a `gh` that gives these answers in turn, then repeats the last, and counts the calls and the waits.
+  private func create(answers: [CommandResult]) -> (error: ReleaseError?, calls: Int, delays: [TimeInterval]) {
+    let count = Capture()
+    let delays = Capture()
+    let runner = RoutedRunner { _, _ in
+      count.reporter("call")
+      return answers[min(count.lines.count, answers.count) - 1]
+    }
+    let host = GitHubCLIHost(runner: runner, root: root, sleep: { delays.reporter(String($0)) })
+    let error = thrownError {
+      try host.createRelease(tag: "1.2.3", title: "1.2.3", notes: "x", latest: true, prerelease: false)
+    }
+    return (error, count.lines.count, delays.lines.compactMap { TimeInterval($0) })
+  }
+
+  @Test func createsTheReleaseAgainWhileGitHubDoesNotSeeTheTag() {
+    let result = create(answers: [Self.unseenTag, Self.unseenTag, RoutedRunner.ok("")])
+
+    #expect(result.error == nil)
+    #expect(result.calls == 3)
+    #expect(result.delays == [5, 5])
+  }
+
+  @Test func givesUpOnAnUnseenTagAfterSixAttempts() {
+    let result = create(answers: [Self.unseenTag])
+
+    #expect(result.error?.message.contains("aborting due to --verify-tag flag") == true)
+    #expect(result.error?.message.hasPrefix("gh release create 1.2.3 ") == true)
+    #expect(result.calls == 6)
+    #expect(result.delays == [5, 5, 5, 5, 5])
+  }
+
+  @Test func doesNotCreateTheReleaseAgainAfterAnotherFailure() {
+    let result = create(answers: [RoutedRunner.failure("gh: Bad Gateway (HTTP 502)")])
+
+    #expect(result.error?.message.hasSuffix("gh: Bad Gateway (HTTP 502)") == true)
+    #expect(result.calls == 1)
+    #expect(result.delays.isEmpty)
+  }
+
   @Test(arguments: [
     (RoutedRunner.ok("1.2.3\n"), true),
     (RoutedRunner.ok("1.3.0\n"), false),

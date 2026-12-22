@@ -21,6 +21,8 @@ public struct ReleasePlan: Equatable, Sendable {
   public var earlierBuild: String? = nil
   /// The release commit that an earlier run tagged and pushed without finishing the release, which this run finishes.
   public var unfinished: String? = nil
+  /// The tip of the remote branch, when the checkout is behind it, at the commit that the unfinished release was made from.
+  var behind: String? = nil
 }
 
 /// Releases a package: date the changelog, update references, validate, commit, tag, push, announce, start the next version, verify.
@@ -89,6 +91,7 @@ public struct ReleaseWorkflow: Sendable {
       throw ReleaseError("\(configuration.remote) has no branch \(branch).")
     }
     guard try git.head() == tip else {
+      if let rerun = try rerunFromSource(bump: bump, date: date, branch: branch, maintenance: maintenance) { return rerun }
       throw ReleaseError("The checkout is not at the tip of \(configuration.remote)/\(branch). Push or pull first.")
     }
 
@@ -174,6 +177,8 @@ public struct ReleaseWorkflow: Sendable {
     let pushesBranch: Bool
     if plan.channel != nil {
       pushesBranch = false
+    } else if let tip = plan.behind, let commit = plan.unfinished {
+      pushesBranch = try missingAtTip(plan, commit: commit, tip: tip)?.nextVersion ?? false
     } else if let commit = plan.unfinished {
       pushesBranch =
         try missing((plan.version, plan.tag, commit), head: try git.head(), maintenance: plan.maintenance)?.nextVersion ?? false
@@ -183,7 +188,8 @@ public struct ReleaseWorkflow: Sendable {
     let branch = pushesBranch ? plan.branch : nil
     // A finished tag is not created again, and neither is the tag of an earlier build of the channel.
     let tag = plan.unfinished == nil && plan.earlierBuild == nil ? plan.tag : nil
-    var refspecs = branch.map { ["HEAD:refs/heads/\($0)"] } ?? []
+    // A checkout that is behind has nothing to push from `HEAD`, so the branch's own tip is offered.
+    var refspecs = branch.map { ["\(plan.behind ?? "HEAD"):refs/heads/\($0)"] } ?? []
     if branch == nil, let tag { refspecs.append("HEAD:refs/tags/\(tag)") }
     if !refspecs.isEmpty {
       do {
@@ -318,6 +324,86 @@ public struct ReleaseWorkflow: Sendable {
     return ReleasePlan(
       branch: branch, maintenance: branch != main, latest: try latestVersion(mergedInto: "HEAD"), version: release.version,
       next: release.version.nextDevelopment, tag: release.tag, date: date, notes: candidate.notes, unfinished: release.commit)
+  }
+
+  /// The release of a rerun from the commit it was made from, once its release commit is pushed: the branch has a release that
+  /// `spr` tagged on a child of the checked out commit. Nil for a checkout that is behind for another reason, or a run that asks
+  /// for another release.
+  private func rerunFromSource(bump: Bump?, date: String, branch: String, maintenance: Bool) throws -> ReleasePlan? {
+    let head = try git.head()
+    let tip = try git.fetchCommit(remote: configuration.remote, ref: "refs/heads/\(branch)")
+    guard try git.isAncestor(head, of: tip) else { return nil }
+    var releases: [(version: Version, tag: String, commit: String)] = []
+    for (tag, commit) in try git.remoteTags(remote: configuration.remote) where tag.hasPrefix(configuration.tagPrefix) {
+      guard let version = Version(String(tag.dropFirst(configuration.tagPrefix.count))), !isChannelBuild(version),
+        try git.hasCommit(commit), try git.parent(of: commit) == head, try git.isAncestor(commit, of: tip),
+        try git.subject(of: commit) == "Release \(version)"
+      else { continue }
+      releases.append((version, tag, commit))
+    }
+    for release in releases.sorted(by: { $0.version > $1.version }) {
+      if case .exact(let version)? = bump, version != release.version { continue }
+      guard let notes = try releaseTagNotes(tag: release.tag, version: release.version) else { continue }
+      // A fast-forward leaves submodules where they are, so the release would be built with other contents than it was tagged with.
+      // Each line starts with the two modes, and 160000 is the mode of a submodule.
+      let diff = ["diff", "--raw", "--no-renames", "--ignore-submodules=none", head, tip]
+      let modes = try git.run(diff).split(separator: "\n").map { $0.prefix(15) }
+      guard !modes.contains(where: { $0.contains("160000") }) else {
+        // Assets are built at the release commit, which a checkout with other submodule contents cannot do.
+        let advice =
+          configuration.assets.isEmpty
+          ? "If the release lacks anything, check out \(branch) and run spr release \(release.version)."
+          : "spr cannot build its assets again, so make anything that the release lacks by hand."
+        throw ReleaseError(
+          "This commit was already released as \(release.tag), but a submodule changed on \(branch) since. " + advice)
+      }
+      try checkPublishing(configuration.destinations)
+      return ReleasePlan(
+        branch: branch, maintenance: maintenance, latest: try latestVersion(mergedInto: "HEAD"), version: release.version,
+        next: release.version.nextDevelopment, tag: release.tag, date: date, notes: notes, unfinished: release.commit, behind: tip)
+    }
+    return nil
+  }
+
+  /// What the release of a rerun from its source commit lacks, read at the tip of its branch in a temporary worktree, so that
+  /// the checkout stays as it is.
+  private func missingAtTip(_ plan: ReleasePlan, commit: String, tip: String) throws -> Missing? {
+    // Only files of the repository itself are read, so submodules are not fetched.
+    try inTemporaryWorktree(submodules: false) { copy in
+      try copy.git.detach(at: tip)
+      return try copy.missing((plan.version, plan.tag, commit), head: tip, maintenance: plan.maintenance)
+    }
+  }
+
+  /// Moves a checkout that is behind the release it was rerun for up to its branch, and finishes what the release lacks. Nothing
+  /// else is released, whatever landed since. A dry run is already in a temporary worktree, and only moves that.
+  private func catchUp(_ plan: ReleasePlan, commit: String, tip: String, dryRun: Bool, progress: Progress) throws -> ReleasePlan {
+    report("This commit was already released as \(plan.tag).")
+    guard try git.remoteBranchTip(remote: configuration.remote, branch: plan.branch) == tip else {
+      throw ReleaseError("\(configuration.remote)/\(plan.branch) moved during this run. Run it again.")
+    }
+    if dryRun {
+      try git.detach(at: tip)
+      report("\(plan.branch) would be fast-forwarded to \(tip.prefix(7)).")
+    } else {
+      try git.run(["-c", "core.hooksPath=/dev/null", "merge", "--ff-only", "--quiet", tip])
+      report("Fast-forwarded \(plan.branch) to \(tip.prefix(7)).")
+    }
+    let changes = try git.changes()
+    guard changes.isEmpty else {
+      throw ReleaseError(CleanCheckout.message("The checkout has uncommitted changes", changes: changes))
+    }
+    if try missing((plan.version, plan.tag, commit), head: tip, maintenance: plan.maintenance) != nil {
+      return try performFinish(plan: plan, commit: commit, dryRun: dryRun, progress: progress)
+    }
+    progress.releaseCommit = commit
+    if !dryRun { try step(.verify, plan: plan, dryRun: false) { try verify(plan: plan, releaseCommit: commit) } }
+    report("Released \(plan.version), and nothing of it is left to finish.")
+    if configuration.publishes(to: .container) {
+      report("Run spr containers \(plan.version) to publish any container image that a registry lacks.")
+    }
+    if dryRun { report("Dry run: nothing was changed.") }
+    return plan
   }
 
   /// What a tagged release still lacks.
@@ -693,7 +779,7 @@ public struct ReleaseWorkflow: Sendable {
 
   /// Runs a dry run in a temporary worktree of the checked out commit, so that nothing it writes, commits, or downloads touches
   /// the checkout or a later release.
-  private func inTemporaryWorktree<Result>(_ body: (ReleaseWorkflow) throws -> Result) throws -> Result {
+  private func inTemporaryWorktree<Result>(submodules: Bool = true, _ body: (ReleaseWorkflow) throws -> Result) throws -> Result {
     let prefix = try git.run(["rev-parse", "--show-prefix"])
     let top = URL(fileURLWithPath: try git.run(["rev-parse", "--show-toplevel"]))
     let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("spr-dry-run-\(UUID().uuidString)")
@@ -704,7 +790,7 @@ public struct ReleaseWorkflow: Sendable {
       try? FileManager.default.removeItem(at: temporary)
     }
     try git.run(["-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet", "--detach", worktree.path, "HEAD"])
-    if FileManager.default.fileExists(atPath: worktree.appendingPathComponent(".gitmodules").path) {
+    if submodules, FileManager.default.fileExists(atPath: worktree.appendingPathComponent(".gitmodules").path) {
       try Git(runner: runner, root: worktree).run(["submodule", "update", "--init", "--recursive", "--quiet"])
     }
     var copy = self
@@ -714,6 +800,9 @@ public struct ReleaseWorkflow: Sendable {
 
   private func carryOut(_ plan: ReleasePlan, dryRun: Bool, progress: Progress) throws -> ReleasePlan {
     if plan.channel != nil { return try performBuild(plan: plan, dryRun: dryRun, progress: progress) }
+    if let commit = plan.unfinished, let tip = plan.behind {
+      return try catchUp(plan, commit: commit, tip: tip, dryRun: dryRun, progress: progress)
+    }
     if let commit = plan.unfinished { return try performFinish(plan: plan, commit: commit, dryRun: dryRun, progress: progress) }
     report("Releasing \(plan.version) as tag \(plan.tag) from \(plan.branch)" + (plan.latest.map { ", after \($0)." } ?? "."))
     if plan.version.isPrerelease, configuration.publishes(to: .github) {

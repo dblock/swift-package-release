@@ -35,7 +35,7 @@ The exit status is 0 on success, 1 when a check or a step failed, and 64 for a u
 
 - The changelog has an unreleased section with at least one entry besides the placeholder. With GitHub Release Notes, the generated notes have at least one entry. With the semantic workflow, a commit since the last release calls for a release, or you give the version.
 - The checkout has no uncommitted or untracked files. `spr` lists them. For `.build/`, `.swiftpm/`, and `Package.resolved`, it also names the lines to add to the `.gitignore` at the root of the repository, such as `/.build/`.
-- The checkout is on the release branch, which is the remote's default branch unless `default-branch` says otherwise, or on a branch listed in `branches`, and at the tip of that branch on the remote.
+- The checkout is on the release branch, which is the remote's default branch unless `default-branch` says otherwise, or on a branch listed in `branches`, and at the tip of that branch on the remote. A [rerun](#safe-rerun) from the source commit of a release is the exception.
 - The new version is greater than every release in the history of the branch, and its tag does not exist locally or on the remote.
 - Every reference pattern in `spr.json` matches its file.
 - The remote accepts a push, checked with `git push --dry-run`, which sends nothing. A read-only token fails here.
@@ -73,12 +73,13 @@ with:
 
 ### Safe Rerun
 
-If a release stops after its tag is pushed, run it again. `spr` creates only what is missing: the GitHub Release with the notes of the tag, the assets rebuilt from the tagged commit, floating tags, and the next version. It also corrects a GitHub Release that is wrongly marked, or not marked, as a prerelease or as the latest release. It does not run `validation` again. With the `container` destination, rebuilt assets are published as images, and otherwise the output names `spr containers <version>`. A dry run names what is missing.
+If a release stops after its tag is pushed, run it again. `spr` creates only what is missing: the GitHub Release with the notes of the tag, tried up to six times, five seconds apart, while GitHub does not see the pushed tag yet, the assets rebuilt from the tagged commit, floating tags, and the next version. It also corrects a GitHub Release that is wrongly marked, or not marked, as a prerelease or as the latest release. It does not run `validation` again. With the `container` destination, rebuilt assets are published as images, and otherwise the output names `spr containers <version>`. A dry run names what is missing.
 
 Which release it finishes:
 
 - Without a version, or with `major`, `minor`, or `patch`: an unfinished release at the checked out commit, or just below it when the checkout is the next development commit.
 - With the version of the tag: that release, wherever it is in the history of the branch.
+- From the commit that the release was made from, once its release commit is pushed, without a version, with `major`, `minor`, or `patch`, or with the version of the tag: that release, and nothing else. `spr` fast-forwards the branch first. It refuses when a submodule changed on the branch since. Without assets, it names the command to run on the branch. With assets, make what the release lacks by hand. A preflight or dry run changes nothing. A release with nothing left is verified, and runs `success-command` again, so make that command safe to run twice. Container registries are not checked then, and the output names `spr containers <version>`.
 - With `major`, `minor`, `patch`, or a different version, wrong flags alone neither take over the run nor stop it.
 - With a different version: it stops until the unfinished release is done, unless other commits have landed since. Then it releases as usual and leaves the unfinished one as it is.
 

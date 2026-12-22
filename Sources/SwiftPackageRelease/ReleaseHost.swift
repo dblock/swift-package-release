@@ -76,10 +76,14 @@ extension ReleaseHost {
 public struct GitHubCLIHost: ReleaseHost {
   public let runner: CommandRunner
   public let root: URL
+  private let sleep: @Sendable (TimeInterval) -> Void
 
-  public init(runner: CommandRunner, root: URL) {
+  public init(
+    runner: CommandRunner, root: URL, sleep: @escaping @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+  ) {
     self.runner = runner
     self.root = root
+    self.sleep = sleep
   }
 
   public func createRelease(tag: String, title: String, notes: String, latest: Bool, prerelease: Bool) throws {
@@ -89,8 +93,21 @@ public struct GitHubCLIHost: ReleaseHost {
     defer { try? FileManager.default.removeItem(at: file) }
     // Without the option, GitHub decides by date and version, as it did before maintenance branches.
     let options = ["--verify-tag"] + (latest ? [] : ["--latest=false"]) + (prerelease ? ["--prerelease"] : [])
-    try runner.output("gh", ["release", "create", tag] + options + ["--title", title, "--notes-file", file.path], in: root)
+    let arguments = ["release", "create", tag] + options + ["--title", title, "--notes-file", file.path]
+    // GitHub can take a moment to see a tag that was just pushed, and `--verify-tag` then stops before creating anything, so only
+    // that failure is tried again.
+    var attempt = 1
+    var result = try runner.run("gh", arguments, in: root)
+    while result.status != 0, attempt < Self.createAttempts, result.error.contains("aborting due to --verify-tag flag") {
+      sleep(Self.createDelay)
+      attempt += 1
+      result = try runner.run("gh", arguments, in: root)
+    }
+    if result.status != 0 { throw result.failure(of: ["gh"] + arguments) }
   }
+
+  private static let createAttempts = 6
+  private static let createDelay: TimeInterval = 5
 
   public func releaseExists(tag: String) throws -> Bool {
     try runner.run("gh", ["release", "view", tag], in: root).status == 0
