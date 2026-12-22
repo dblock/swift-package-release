@@ -16,6 +16,7 @@
 - [#38](https://github.com/dblock/swift-package-release/pull/38): `floatingTags` in `spr.json` moves tags such as `v1` and `v1.2` to each release - [@dblock](https://github.com/dblock).
 - [#39](https://github.com/dblock/swift-package-release/pull/39): The repository is a composite action too, to release from a job of your own, with a `dry-run` input - [@dblock](https://github.com/dblock).
 - [#40](https://github.com/dblock/swift-package-release/pull/40): `ReleaseHooks` runs Swift code around the release steps, from an executable that calls `CLI.run` - [@dblock](https://github.com/dblock).
+- [#41](https://github.com/dblock/swift-package-release/pull/41): The `SwiftPackageReleaseTesting` library releases a throwaway project with simulated services, to test a release setup - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)
