@@ -23,7 +23,7 @@ import Testing
     #expect(configuration.publishes(to: .github))
     #expect(!configuration.publishes(to: .swiftPackageIndex))
     #expect(configuration.validate.isEmpty)
-    #expect(configuration.changelogFormat == .intridea)
+    #expect(configuration.changelogFormat == .automatic)
   }
 
   @Test func readsEveryKey() throws {
@@ -81,7 +81,10 @@ import Testing
     }
   }
 
-  @Test(arguments: [("intridea", Configuration.ChangelogFormat.intridea), ("github-release-notes", .githubReleaseNotes)])
+  @Test(arguments: [
+    ("automatic", Configuration.ChangelogFormat.automatic), ("intridea", .intridea), ("keep-a-changelog", .keepAChangelog),
+    ("github-release-notes", .githubReleaseNotes),
+  ])
   func readsTheChangelogFormat(_ name: String, _ expected: Configuration.ChangelogFormat) throws {
     let configuration = try Configuration.load(from: directory(with: #"{ "changelogFormat": "\#(name)" }"#))
     #expect(configuration.changelogFormat == expected)
@@ -89,8 +92,9 @@ import Testing
   }
 
   @Test func rejectsAnUnknownChangelogFormat() throws {
-    #expect(throws: ReleaseError("Invalid spr.json: unknown changelogFormat \"keep-a-changelog\". Use intridea, github-release-notes.")) {
-      try Configuration.load(from: directory(with: #"{ "changelogFormat": "keep-a-changelog" }"#))
+    let known = "automatic, intridea, keep-a-changelog, github-release-notes"
+    #expect(throws: ReleaseError("Invalid spr.json: unknown changelogFormat \"keepachangelog\". Use \(known).")) {
+      try Configuration.load(from: directory(with: #"{ "changelogFormat": "keepachangelog" }"#))
     }
   }
 

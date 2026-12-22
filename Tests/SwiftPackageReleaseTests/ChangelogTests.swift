@@ -159,4 +159,148 @@ import Testing
     let released = changelog.releasing(section, version: Version(major: 1, minor: 1, patch: 0), date: "2026/12/15")
     #expect(released.text == "# Changelog\r\n\r\n## 1.1.0 (2026/12/15)\r\n\r\n- One.\r\n\r\n## 1.0.0 (2026/01/01)\r\n\r\n- Old.\r\n")
   }
+
+  static let keep = """
+    # Changelog
+
+    ## [Unreleased]
+
+    ### Added
+
+    - Added a thing.
+
+    ### Fixed
+
+    - Your contribution here.
+
+    ## [1.2.0] - 2026-01-01
+
+    - Old thing.
+
+    [Unreleased]: https://github.com/o/r/compare/v1.2.0...main
+    [1.2.0]: https://github.com/o/r/releases/tag/v1.2.0
+
+    """
+
+  @Test func readsAnUnreleasedSection() throws {
+    let section = try Changelog(Self.keep).nextSection()
+    #expect(section.style == .unreleased)
+    #expect(section.version == nil)
+    #expect(section.entries == ["### Added", "", "- Added a thing.", "", "### Fixed"])
+  }
+
+  @Test func releasesAndRestartsAKeepAChangelog() throws {
+    let changelog = Changelog(Self.keep)
+    let section = try changelog.nextSection()
+    let version = Version(major: 1, minor: 3, patch: 0)
+    let released = changelog.releasing(section, version: version, date: "2026/12/15", tagPrefix: "v")
+    let next = released.addingNextSection(like: section, version: version.bumped(.patch))
+    #expect(
+      next.text == """
+        # Changelog
+
+        ## [Unreleased]
+
+        - Your contribution here.
+
+        ## [1.3.0] - 2026-12-15
+
+        ### Added
+
+        - Added a thing.
+
+        ## [1.2.0] - 2026-01-01
+
+        - Old thing.
+
+        [Unreleased]: https://github.com/o/r/compare/v1.3.0...main
+        [1.3.0]: https://github.com/o/r/compare/v1.2.0...v1.3.0
+        [1.2.0]: https://github.com/o/r/releases/tag/v1.2.0
+
+        """)
+    #expect(released.hasRelease(of: version))
+    #expect(try next.nextSection().entries.isEmpty)
+  }
+
+  @Test func releasesTheFirstKeepAChangelogSection() throws {
+    let changelog = Changelog("## [Unreleased]\n\n- One.\n\n[unreleased]: https://github.com/o/r/commits/main\n")
+    let section = try changelog.nextSection()
+    #expect(section.entries == ["- One."])
+    let released = changelog.releasing(section, version: Version(major: 1, minor: 0, patch: 0), date: "2026/12/15")
+    #expect(
+      released.text == """
+        ## [1.0.0] - 2026-12-15
+
+        - One.
+
+        [Unreleased]: https://github.com/o/r/compare/1.0.0...main
+        [1.0.0]: https://github.com/o/r/releases/tag/1.0.0
+
+        """)
+  }
+
+  @Test(arguments: ["## [Unreleased]\n", "## [Unreleased]\n\n### Added\n\n## [1.0.0] - 2026-01-01\n\n- Old.\n"])
+  func readsNoEntriesFromHeadingsAlone(_ text: String) throws {
+    #expect(try Changelog(text).nextSection().entries.isEmpty)
+  }
+
+  @Test(arguments: [
+    "## [1.0.0] - 2026-01-01\n",
+    "## [Unreleased]\n\n## [Unreleased]\n",
+    "## [Unreleased]\n\n[Unreleased]: https://github.com/o/r\n",
+    "## [Unreleased]\n\n[Unreleased]: https://github.com/o/r/compare/v1\n",
+    "## [Unreleased]\n\n[Unreleased]: https://x/compare/a...b\n[Unreleased]: https://x/compare/a...b\n",
+    "## [Unreleased]\n\n## 1.0.0 (2026/01/01)\n",
+    "```\n## [Unreleased]\n```\n",
+  ])
+  func rejectsUnusableKeepAChangelogs(_ text: String) {
+    #expect(throws: ReleaseError.self) { try Changelog(text).nextSection() }
+  }
+
+  @Test func usesTheConfiguredFormatForAMixedChangelog() throws {
+    let text = "## Next\n\n- One.\n\n## [1.0.0] - 2026-01-01\n\n- Old.\n"
+    #expect(throws: ReleaseError.self) { try Changelog(text).nextSection() }
+    #expect(try Changelog(text, format: .intridea).nextSection().entries == ["- One."])
+    #expect(throws: ReleaseError.self) { try Changelog(text, format: .keepAChangelog).nextSection() }
+  }
+
+  @Test func ignoresHeadingsInFencedCode() throws {
+    let section = try Changelog("## Next\n\n- One:\n\n```\n## [Unreleased]\n```\n").nextSection()
+    #expect(section.entries.count == 5)
+  }
+
+  @Test(arguments: [
+    "```spm``` is supported.",
+    "- ```swift\n  let a = 1\n  ```",
+    "- ```swift\n  let a = 1",
+    "```\n```swift\n```",
+    "    ```\n    code\n    ```",
+  ])
+  func endsTheSectionAtTheNextReleaseAfterCode(_ entry: String) throws {
+    let changelog = Changelog("## 2.0.0 (Next)\n\n\(entry)\n\n## 1.0.0 (2026/01/01)\n\n- Old.\n")
+
+    #expect(try changelog.nextSection().entries == entry.components(separatedBy: "\n"))
+  }
+
+  @Test func keepsFencedCodeWhenRemovingEmptyCategories() throws {
+    let code = "```sh\n### one\n### two\nls\n\n\nls\n```"
+    let changelog = Changelog("## [Unreleased]\n\n### Added\n\n\(code)\n\n### Fixed\n\n- Your contribution here.\n")
+
+    let released = changelog.releasing(try changelog.nextSection(), version: Version("1.0.0")!, date: "2026/12/15")
+
+    #expect(released.text == "## [1.0.0] - 2026-12-15\n\n### Added\n\n\(code)\n")
+  }
+
+  @Test(arguments: ["[#1]: https://github.com/o/r/pull/1", "[v1.0.0]: https://github.com/o/r/releases/tag/v1.0.0"])
+  func doesNotCountLinksAsEntries(_ link: String) throws {
+    let changelog = Changelog("## [Unreleased]\n\n[Unreleased]: https://github.com/o/r/commits/main\n\(link)\n")
+
+    #expect(try changelog.nextSection().entries.isEmpty)
+  }
+
+  @Test func detectsIntrideaBesideLinkedHeadings() throws {
+    let changelog = Changelog("## Next\n\n- One.\n\n## [1.0.0](https://github.com/o/r/compare/a...b) (2020-01-01)\n\n- Old.\n")
+
+    #expect(try changelog.nextSection().entries == ["- One."])
+  }
 }

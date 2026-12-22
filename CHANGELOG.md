@@ -4,6 +4,7 @@
 
 - [#26](https://github.com/dblock/swift-package-release/pull/26): Added the `container` destination and `containers`, to push images the build attached to the release to OCI registries, logging in with the GitHub token only to `ghcr.io`, and `spr containers` to publish what a registry lacks - [@dblock](https://github.com/dblock).
 - [#27](https://github.com/dblock/swift-package-release/pull/27): Give the README the same layout as the other Releases as Code libraries and link to them, and point agents to the conventions they share - [@dblock](https://github.com/dblock).
+- [#28](https://github.com/dblock/swift-package-release/pull/28): Added the Keep a Changelog format, and made `automatic`, which detects it or Intridea from the headings, the default `changelogFormat`. A changelog with headings of both formats now needs `changelogFormat`. - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)

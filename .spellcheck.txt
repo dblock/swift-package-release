@@ -7,3 +7,4 @@ SVG
 XCFramework
 OCI
 zstd
+Intridea

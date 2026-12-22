@@ -101,6 +101,9 @@ public struct ReleaseWorkflow: Sendable {
     if try git.localTagExists(tag) || git.remoteTag(remote: configuration.remote, tag: tag) != nil {
       throw ReleaseError("The tag \(tag) already exists.")
     }
+    if section?.style == .unreleased, try readChangelog().hasRelease(of: version) {
+      throw ReleaseError("\(configuration.changelog) already has a released \(version) section.")
+    }
     for reference in releasedReferences(for: version) {
       _ = try References.updated(try read(reference.file), for: reference, version: version)
     }
@@ -262,7 +265,10 @@ public struct ReleaseWorkflow: Sendable {
     // Prepare the release commit.
     do {
       if let section {
-        try write(readChangelog().releasing(section, version: plan.version, date: plan.date).text, to: configuration.changelog)
+        try write(
+          readChangelog().releasing(
+            section, version: plan.version, date: plan.date, tagPrefix: configuration.tagPrefix
+          ).text, to: configuration.changelog)
       }
       for reference in releasedReferences(for: plan.version) {
         try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
@@ -675,13 +681,13 @@ public struct ReleaseWorkflow: Sendable {
     // The semantic workflow writes its notes from the commits, and reads no changelog.
     guard configuration.workflow == .standard else { return nil }
     switch configuration.changelogFormat {
-    case .intridea: return try readChangelog().nextSection()
+    case .automatic, .intridea, .keepAChangelog: return try readChangelog().nextSection()
     case .githubReleaseNotes: return nil
     }
   }
 
   private func readChangelog() throws -> Changelog {
-    Changelog(try read(configuration.changelog))
+    Changelog(try read(configuration.changelog), format: configuration.changelogFormat)
   }
 
   private func read(_ path: String) throws -> String {
@@ -843,6 +849,10 @@ extension ReleaseWorkflow {
     // The next patch, or the release that the latest prerelease leads to.
     let candidates = [latestFinal?.bumped(.patch), latest?.isPrerelease == true ? latest?.final : nil].compactMap { $0 }
     guard let next = candidates.max() else {
+      if section?.style == .unreleased {
+        throw ReleaseError(
+          "There is no release yet, and a \"## [Unreleased]\" heading names no version. Release the first version, then build the channel.")
+      }
       throw ReleaseError(
         "There is no release yet, so name the version that the builds lead to in the changelog heading, such as ## 1.0.0 (Next).")
     }
