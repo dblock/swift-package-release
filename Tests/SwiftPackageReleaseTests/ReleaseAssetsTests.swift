@@ -198,7 +198,7 @@ import Testing
   static let configuration = """
     {
       "packageCommand": ["sh", "-c", "mkdir -p .build/out && printf 'zip %s' \\"$SPR_RELEASE_VERSION\\" > .build/out/App-{release-version}.zip && test {release-commit} = \\"$SPR_RELEASE_COMMIT\\""],
-      "artifactCheckCommand": ["sh", "-c", "printf '%s %s %s %s\\n' \\"$1\\" \\"$SPR_RELEASE_VERSION\\" \\"$SPR_RELEASE_COMMIT\\" \\"$SPR_ARTIFACT_DIRECTORY\\" > ../check.txt; ls \\"$1\\" >> ../check.txt", "sh", "{artifact-directory}"],
+      "artifactCheckCommand": ["sh", "-c", "printf '%s %s %s %s\\n' \\"$1\\" \\"$SPR_RELEASE_VERSION\\" \\"$SPR_RELEASE_COMMIT\\" \\"$SPR_ARTIFACT_DIRECTORY\\" > $(git rev-parse --git-common-dir)/../../check.txt; ls \\"$1\\" >> $(git rev-parse --git-common-dir)/../../check.txt", "sh", "{artifact-directory}"],
       "assets": [".build/out/*.zip"]
     }
     """
@@ -233,13 +233,22 @@ import Testing
     #expect(capture.text.contains("Released 1.3.0."))
   }
 
-  @Test func describesTheAssetsInADryRun() throws {
+  @Test func buildsAndChecksTheAssetsInADryRun() throws {
     let repository = try repository()
     defer { repository.remove() }
+    let host = FakeHost()
     let capture = Capture()
-    try repository.workflow(capture: capture).run(bump: nil, date: date, dryRun: true)
-    #expect(capture.text.contains("the files that .build/out/*.zip match would be checked and attached to the GitHub Release."))
+    let head = try repository.git.head()
+    try repository.workflow(host: host, capture: capture).run(bump: nil, date: date, dryRun: true)
+    #expect(capture.text.contains("App-1.3.0.zip, remote-1.3.0.assets.json would be attached to the GitHub Release 1.3.0."))
+    // The package command ran in a worktree that is gone, so a later release cannot pick up what it built.
     #expect(!FileManager.default.fileExists(atPath: repository.work.appendingPathComponent(".build").path))
+    #expect(try repository.gitWork("worktree", "list").split(separator: "\n").count == 1)
+    #expect(try repository.git.head() == head)
+    #expect(try repository.git.isClean())
+    #expect(try !repository.git.localTagExists("1.3.0"))
+    #expect(try repository.read("CHANGELOG.md") == TestRepository.changelog)
+    #expect(host.releases.isEmpty)
   }
 
   /// Runs a release that fails before the tag, and checks that nothing was published and the release commit was undone.

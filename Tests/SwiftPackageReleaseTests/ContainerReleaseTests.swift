@@ -8,7 +8,7 @@ struct ContainerReleaseTests {
     """
     {
       "destinations": ["github", "container"],
-      "packageCommand": ["sh", "-c", "mkdir -p .build/dist && cp ../image.tar .build/dist/image.tar"],
+      "packageCommand": ["sh", "-c", "mkdir -p .build/dist && cp $(git rev-parse --git-common-dir)/../../image.tar .build/dist/image.tar"],
       "artifactCheckCommand": ["true"],
       "assets": [".build/dist/*.tar"],
       "containers": [{ "registry": "ghcr.io", "repository": "me/tool", "images": ["*.tar"] }]\(extra)

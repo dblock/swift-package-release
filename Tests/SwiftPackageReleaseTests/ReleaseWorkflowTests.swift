@@ -148,6 +148,54 @@ import Testing
     #expect(capture.text.contains("Dry run: nothing was changed."))
   }
 
+  @Test(arguments: ["validate", "packageCommand"])
+  func aDryRunFailsAsTheReleaseWouldAndRestoresTheCheckout(_ step: String) throws {
+    let command = step == "validate" ? #"[["false"]]"# : #"["false"], "assets": ["a.zip"]"#
+    let repository = try TestRepository(configuration: #"{ "\#(step)": \#(command) }"#)
+    defer { repository.remove() }
+    let head = try repository.git.head()
+
+    #expect(throws: ReleaseError.self) { try repository.workflow(host: FakeHost()).run(bump: nil, date: date, dryRun: true) }
+
+    #expect(try repository.git.head() == head)
+    #expect(try repository.git.isClean())
+    #expect(try repository.read("CHANGELOG.md") == TestRepository.changelog)
+  }
+
+  @Test func aDryRunSignsNothing() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    try repository.gitWork("config", "commit.gpgsign", "true")
+    try repository.gitWork("config", "gpg.program", "false")
+    // A hook that publishes what it sees must not see the commit of a dry run.
+    let hook = repository.work.appendingPathComponent(".git/hooks/post-commit")
+    let marker = repository.directory.appendingPathComponent("hooked")
+    try "#!/bin/sh\ntouch '\(marker.path)'\n".write(to: hook, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+    let head = try repository.git.head()
+
+    try repository.workflow(host: FakeHost()).run(bump: nil, date: date, dryRun: true)
+
+    #expect(try repository.git.head() == head)
+    #expect(try repository.git.isClean())
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+  }
+
+  @Test func aDryRunFindsAPackageInASubdirectory() throws {
+    let repository = try TestRepository(files: ["pkg/CHANGELOG.md": TestRepository.changelog])
+    defer { repository.remove() }
+    let root = repository.work.appendingPathComponent("pkg", isDirectory: true)
+    let capture = Capture()
+    let workflow = ReleaseWorkflow(
+      root: root, configuration: try Configuration.load(from: root), runner: ProcessRunner(), host: FakeHost(), report: capture.reporter)
+
+    try workflow.run(bump: nil, date: date, dryRun: true)
+
+    #expect(capture.text.contains("Updated CHANGELOG.md."))
+    #expect(try repository.git.isClean())
+    #expect(try repository.gitWork("worktree", "list").split(separator: "\n").count == 1)
+  }
+
   // MARK: Checks
 
   @Test func requiresEntries() throws {

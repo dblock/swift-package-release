@@ -25,7 +25,7 @@ public struct ReleasePlan: Equatable, Sendable {
 
 /// Releases a package: date the changelog, update references, validate, commit, tag, push, announce, start the next version, verify.
 public struct ReleaseWorkflow: Sendable {
-  public let root: URL
+  public private(set) var root: URL
   public let configuration: Configuration
   public let runner: CommandRunner
   public let host: ReleaseHost?
@@ -316,7 +316,16 @@ public struct ReleaseWorkflow: Sendable {
       "An earlier run tagged \(plan.tag) at \(commit.prefix(7)) and did not finish its release, so this run finishes it.")
     if dryRun {
       if missing.release { report("The GitHub Release \(plan.tag) would be created, with the notes of its tag.") }
-      if missing.assets { report("The assets would be built again from the tagged commit, and the missing ones attached.") }
+      if missing.assets {
+        if commit != head { try git.detach(at: commit) }
+        if let retained = try buildAssets(plan: plan, releaseCommit: commit) {
+          defer { try? FileManager.default.removeItem(at: retained.directory) }
+          if configuration.publishes(to: .container), let containers {
+            try containers.check(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
+          }
+        }
+        report("The assets would be built again from the tagged commit, and the missing ones attached.")
+      }
       if missing.nextVersion { report("\(plan.next) would be started.") }
       report("Dry run: nothing was changed.")
       report(plan.notes)
@@ -490,40 +499,40 @@ public struct ReleaseWorkflow: Sendable {
     let plan = try plan(bump: bump, date: date, channel: channel)
     progress.plan = plan
     try checkAccess(plan)
+    if dryRun { return try inTemporaryWorktree { try $0.carryOut(plan, dryRun: true, progress: progress) } }
+    return try carryOut(plan, dryRun: false, progress: progress)
+  }
+
+  /// Runs a dry run in a temporary worktree of the checked out commit, so that nothing it writes, commits, or downloads touches
+  /// the checkout or a later release.
+  private func inTemporaryWorktree<Result>(_ body: (ReleaseWorkflow) throws -> Result) throws -> Result {
+    let prefix = try git.run(["rev-parse", "--show-prefix"])
+    let top = URL(fileURLWithPath: try git.run(["rev-parse", "--show-toplevel"]))
+    let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("spr-dry-run-\(UUID().uuidString)")
+    // The same directory name, since Swift Package Manager names a package that is a path dependency after its directory.
+    let worktree = temporary.appendingPathComponent(top.lastPathComponent)
+    defer {
+      _ = try? git.run(["worktree", "remove", "--force", worktree.path])
+      try? FileManager.default.removeItem(at: temporary)
+    }
+    try git.run(["-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet", "--detach", worktree.path, "HEAD"])
+    if FileManager.default.fileExists(atPath: worktree.appendingPathComponent(".gitmodules").path) {
+      try Git(runner: runner, root: worktree).run(["submodule", "update", "--init", "--recursive", "--quiet"])
+    }
+    var copy = self
+    copy.root = prefix.isEmpty ? worktree : worktree.appendingPathComponent(prefix, isDirectory: true)
+    return try body(copy)
+  }
+
+  private func carryOut(_ plan: ReleasePlan, dryRun: Bool, progress: Progress) throws -> ReleasePlan {
     if plan.channel != nil { return try performBuild(plan: plan, dryRun: dryRun, progress: progress) }
     if let commit = plan.unfinished { return try performFinish(plan: plan, commit: commit, dryRun: dryRun, progress: progress) }
     report("Releasing \(plan.version) as tag \(plan.tag) from \(plan.branch)" + (plan.latest.map { ", after \($0)." } ?? "."))
     if plan.version.isPrerelease, configuration.publishes(to: .github) {
       report("\(plan.version) is a prerelease, so its GitHub Release is marked as one, and not as the latest release.")
     }
-    if dryRun {
-      if !configuration.assets.isEmpty {
-        report(
-          "After the release commit, the package command would run, and the files that \(configuration.assets.joined(separator: ", ")) match would be checked and attached to the GitHub Release."
-        )
-      }
-      if attester != nil {
-        report("Before the tag, the assets and their inventory would be attested, and the attestations checked.")
-      }
-      if configuration.publishes(to: .container), let containers {
-        report(
-          "Before the tag, the images among the assets would be checked against each registry. After the GitHub Release, they would be published."
-        )
-        try containers.preview(plan.version)
-      }
-      if configuration.publishes(to: .swiftPackageIndex) {
-        report("After the release, the package would be checked on the Swift Package Index and submitted if it is not listed.")
-      }
-      if let command = configuration.success {
-        report("After the release, \(command.joined(separator: " ")) would run.")
-      }
-      report("Dry run: nothing was changed.")
-      report(plan.notes)
-      return plan
-    }
-
     let section = try nextSection()
-    if section == nil {
+    if section == nil, !dryRun {
       // Printed before anything changes, so a release that stops later can be finished with the same notes.
       report("Generated the release notes:")
       report(plan.notes)
@@ -552,12 +561,17 @@ public struct ReleaseWorkflow: Sendable {
 
     let start = try git.head()
     // Without a changelog or references, nothing changes, so the checked out commit is the release.
-    if !changed.isEmpty { try git.commit(paths: changed, message: "Release \(plan.version)") }
+    do {
+      if !changed.isEmpty { try commitRelease(changed, version: plan.version, dryRun: dryRun) }
+    } catch {
+      try? git.restore(changed)
+      throw error
+    }
     let releaseCommit = try git.head()
     var retained: RetainedAssets?
     do {
       retained = try buildAssets(plan: plan, releaseCommit: releaseCommit)
-      if let attester, let retained {
+      if let attester, let retained, !dryRun {
         try attester.attest(retained.all.map { retained.directory.appendingPathComponent($0.name) })
         try retained.verify()
         report("Attested \(retained.all.map(\.name).joined(separator: ", ")), and checked the attestations.")
@@ -567,18 +581,24 @@ public struct ReleaseWorkflow: Sendable {
         try containers.check(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
       }
       // The tag keeps the notes, so a release that stops after the push can be finished with the text it would have published.
-      try git.tag(plan.tag, message: Self.tagMessage(plan))
+      if !dryRun { try git.tag(plan.tag, message: Self.tagMessage(plan)) }
     } catch {
       if let retained { try? FileManager.default.removeItem(at: retained.directory) }
       // Nothing is tagged or pushed, so undo the release commit and the checkout can release again.
       let failure = error as? ReleaseError ?? ReleaseError(error.localizedDescription)
-      guard releaseCommit != start else { throw failure }
+      // The worktree of a dry run is removed with its commit.
+      guard releaseCommit != start, !dryRun else { throw failure }
       do {
         try git.undoCommits(to: start)
       } catch {
         throw ReleaseError("\(failure.message) The release commit \(releaseCommit.prefix(7)) is not pushed; reset to \(start.prefix(7)).")
       }
       throw ReleaseError("\(failure.message) Undid the release commit, which was not pushed.")
+    }
+    if dryRun {
+      if let retained { try? FileManager.default.removeItem(at: retained.directory) }
+      describeRelease(plan, assets: retained?.all.map(\.name) ?? [])
+      return plan
     }
     // Only a tagged commit is reported, since a commit that failed before the tag is undone.
     progress.releaseCommit = releaseCommit
@@ -768,6 +788,37 @@ public struct ReleaseWorkflow: Sendable {
     guard unexpected.isEmpty else {
       throw ReleaseError(CleanCheckout.message("The validate commands changed the checkout", changes: unexpected))
     }
+  }
+
+  /// The commit of a dry run is thrown away, so it is not signed, asks for no passphrase, and runs no hook.
+  private func commitRelease(_ paths: [String], version: Version, dryRun: Bool) throws {
+    if dryRun {
+      try git.commitUnsigned(paths: paths, message: "Release \(version)")
+    } else {
+      try git.commit(paths: paths, message: "Release \(version)")
+    }
+  }
+
+  /// What a release would still do, after a dry run has prepared and checked it.
+  private func describeRelease(_ plan: ReleasePlan, assets: [String]) {
+    if !assets.isEmpty, configuration.publishes(to: .github) {
+      report("\(assets.joined(separator: ", ")) would be attached to the GitHub Release \(plan.tag).")
+    }
+    if attester != nil {
+      report("Before the tag, the assets and their inventory would be attested, and the attestations checked.")
+    }
+    if configuration.publishes(to: .container), containers != nil {
+      report(
+        plan.version.isPrerelease
+          ? "\(plan.version) is a prerelease, so no container image would be published."
+          : "After the GitHub Release, the container images would be published.")
+    }
+    if configuration.publishes(to: .swiftPackageIndex) {
+      report("After the release, the package would be checked on the Swift Package Index and submitted if it is not listed.")
+    }
+    if let command = configuration.success { report("After the release, \(command.joined(separator: " ")) would run.") }
+    report("Dry run: nothing was changed.")
+    report(plan.notes)
   }
 
   /// Runs the package command on the release commit, retains the matching files with their inventory, and checks the copies.
@@ -1211,42 +1262,11 @@ extension ReleaseWorkflow {
     }
     let edits = plan.earlierBuild == nil && !configuration.versionReferences.isEmpty
     let referenceFiles = Set(configuration.versionReferences.map(\.file)).sorted()
-    if dryRun {
-      if plan.earlierBuild == nil {
-        report(
-          edits
-            ? "The version references would be set to \(plan.version) in a commit on no branch, which would get the tag."
-            : "The tag would point at \(source.prefix(7)).")
-      }
-      if !configuration.assets.isEmpty {
-        report(
-          "The package command would run, and the files that \(configuration.assets.joined(separator: ", ")) match would be checked and attached to the GitHub Release."
-        )
-      }
-      if attester != nil { report("Before the tag, the assets and their inventory would be attested, and the attestations checked.") }
-      report("Nothing would be pushed to a branch, and the changelog would not change.")
-      if let keep = configuration.channels[channel]?.keep, let host {
-        // Listing is read-only, so the dry run names what would go, as of now.
-        let old = try oldBuilds(of: channel, keep: keep, current: plan.tag, host: host)
-        report(
-          old.isEmpty
-            ? "No older build of \(channel) would be deleted, since \(keep) are kept with this one."
-            : "The GitHub Releases and tags of \(old.joined(separator: ", ")) would be deleted, to keep \(keep) builds of \(channel) with this one."
-        )
-      }
-      if destinations.contains(.swiftPackageIndex) {
-        report("After the build, the package would be checked on the Swift Package Index and submitted if it is not listed.")
-      }
-      if let command = configuration.success { report("After the build, \(command.joined(separator: " ")) would run.") }
-      report("Dry run: nothing was changed.")
-      report(plan.notes)
-      return plan
-    }
-
     // The build commit is on no branch, so checking out the branch again puts its files back as they were.
     var detached = false
     defer {
-      if detached {
+      // The worktree of a dry run is removed, and cannot check out the branch that the checkout has.
+      if detached, !dryRun {
         do {
           try git.checkout(plan.branch)
         } catch {
@@ -1272,21 +1292,51 @@ extension ReleaseWorkflow {
       }
       if plan.earlierBuild == nil {
         try runValidate(changed: edits ? referenceFiles : [])
-        if edits { try git.commit(paths: referenceFiles, message: "Release \(plan.version)") }
+        if edits { try commitRelease(referenceFiles, version: plan.version, dryRun: dryRun) }
       }
       buildCommit = try git.head()
       retained = try buildAssets(plan: plan, releaseCommit: buildCommit)
-      if let attester, let retained {
+      if let attester, let retained, !dryRun {
         try attester.attest(retained.all.map { retained.directory.appendingPathComponent($0.name) })
         try retained.verify()
         report("Attested \(retained.all.map(\.name).joined(separator: ", ")), and checked the attestations.")
       }
-      if plan.earlierBuild == nil { try git.tag(plan.tag, message: Self.tagMessage(plan)) }
+      if plan.earlierBuild == nil, !dryRun { try git.tag(plan.tag, message: Self.tagMessage(plan)) }
     } catch {
       if let retained { try? FileManager.default.removeItem(at: retained.directory) }
       // Edits that were not committed would follow the checkout back to the branch.
       if detached { try? git.restore(referenceFiles) }
       throw error
+    }
+    if dryRun {
+      if let retained { try? FileManager.default.removeItem(at: retained.directory) }
+      if plan.earlierBuild == nil {
+        report(
+          edits
+            ? "The version references would be set to \(plan.version) in a commit on no branch, which would get the tag."
+            : "The tag would point at \(source.prefix(7)).")
+      }
+      if let names = retained?.all.map(\.name), destinations.contains(.github) {
+        report("\(names.joined(separator: ", ")) would be attached to the GitHub Release \(plan.tag).")
+      }
+      if attester != nil { report("Before the tag, the assets and their inventory would be attested, and the attestations checked.") }
+      report("Nothing would be pushed to a branch, and the changelog would not change.")
+      if let keep = configuration.channels[channel]?.keep, let host {
+        // Listing is read-only, so the dry run names what would go, as of now.
+        let old = try oldBuilds(of: channel, keep: keep, current: plan.tag, host: host)
+        report(
+          old.isEmpty
+            ? "No older build of \(channel) would be deleted, since \(keep) are kept with this one."
+            : "The GitHub Releases and tags of \(old.joined(separator: ", ")) would be deleted, to keep \(keep) builds of \(channel) with this one."
+        )
+      }
+      if destinations.contains(.swiftPackageIndex) {
+        report("After the build, the package would be checked on the Swift Package Index and submitted if it is not listed.")
+      }
+      if let command = configuration.success { report("After the build, \(command.joined(separator: " ")) would run.") }
+      report("Dry run: nothing was changed.")
+      report(plan.notes)
+      return plan
     }
     progress.releaseCommit = buildCommit
 
