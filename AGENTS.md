@@ -51,3 +51,7 @@ Follow the branch, stacked PR, rebase-merge, force-with-lease, and changelog rul
 
 - No skipped or weakened tests to make CI pass, and no broad suppressions of lint or spelling.
 - No hand-edited release tags, and no real registry or release in tests.
+
+## Sibling Projects
+
+This is one of several [Releases as Code](https://code.dblock.org/2026/11/12/releases-as-code.html) libraries, whose features we keep uniform. Before you add, change or remove a feature, or fix a bug the others may share, read and follow <https://raw.githubusercontent.com/dblock/releases-as-code/master/CONVENTIONS.md>. If you cannot read it, tell the user.

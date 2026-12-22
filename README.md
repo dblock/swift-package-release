@@ -1,16 +1,23 @@
 <img src="assets/logo.svg" alt="A parcel with an arrow lifting off, the swift-package-release logo" width="160">
 
-# swift-package-release
+# Swift Package Release
 
 [![Test](https://github.com/dblock/swift-package-release/actions/workflows/test.yml/badge.svg)](https://github.com/dblock/swift-package-release/actions/workflows/test.yml) [![Lint](https://github.com/dblock/swift-package-release/actions/workflows/lint.yml/badge.svg)](https://github.com/dblock/swift-package-release/actions/workflows/lint.yml) [![Package](https://github.com/dblock/swift-package-release/actions/workflows/package.yml/badge.svg)](https://github.com/dblock/swift-package-release/actions/workflows/package.yml) [![Coverage Status](https://coveralls.io/repos/github/dblock/swift-package-release/badge.svg?branch=master)](https://coveralls.io/github/dblock/swift-package-release?branch=master)
 
-Release Swift packages from a GitHub workflow. `spr` dates the changelog, updates version references, commits, tags, pushes, creates the GitHub Release, and verifies the result, the same way [ruby-gem-release](https://github.com/dblock/ruby-gem-release) and [npm-package-release](https://github.com/dblock/npm-package-release) do for gems and npm packages.
+**Release your Swift package from GitHub Actions without maintaining custom release scripts.**
 
-Swift Package Manager has no registry, so a release is a Git tag. `spr` makes that tag from a clean, validated checkout and checks that consumers can resolve it.
+Implements [Releases as Code](https://code.dblock.org/2026/11/12/releases-as-code.html) for Swift packages. Swift Package Manager has no registry, so a release is a Git tag. From a clean, validated checkout, `spr`:
+
+- dates the changelog and updates version references,
+- commits, tags, and pushes,
+- creates the GitHub Release,
+- verifies the result, and checks that consumers can resolve the tag.
+
+See also [npm-package-release](https://github.com/dblock/npm-package-release), [ruby-gem-release](https://github.com/dblock/ruby-gem-release), [rust-crate-release](https://github.com/dblock/rust-crate-release), [nuget-package-release](https://github.com/dblock/nuget-package-release), and the [shared conventions and feature map](https://github.com/dblock/releases-as-code).
 
 ## Installation
 
-Not published yet. Build it from a checkout with `swift build -c release`, and run `.build/release/spr`. It needs Git, and the [GitHub CLI](https://cli.github.com) for GitHub Releases.
+There is no prebuilt binary yet. Build `spr` from a checkout with `swift build -c release`, and run `.build/release/spr`. It needs Git, and the [GitHub CLI](https://cli.github.com) for GitHub Releases.
 
 ## Usage
 
@@ -69,8 +76,8 @@ For a complete project that releases this way from GitHub Actions, see [ARTiledI
 
 ## Contributing
 
-See [CONTRIBUTING](CONTRIBUTING.md), [DESIGN](DESIGN.md), [RELEASING](RELEASING.md), [SECURITY](SECURITY.md), and the [CHANGELOG](CHANGELOG.md).
+See [Contributing](CONTRIBUTING.md), [Design](DESIGN.md), [Releasing](RELEASING.md), [Security](SECURITY.md), [Agent Instructions](AGENTS.md), and the [Changelog](CHANGELOG.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+Distributed under the [MIT License](LICENSE).
