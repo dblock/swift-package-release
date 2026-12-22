@@ -851,6 +851,35 @@ import Testing
     #expect(try String(contentsOf: record, encoding: .utf8) == "\(expected)\n")
   }
 
+  @Test func startsNoNextVersionWhenDisabled() throws {
+    let repository = try TestRepository(configuration: #"{ "destinations": [], "nextVersion": "disabled" }"#)
+    defer { repository.remove() }
+    let changelog = try repository.read("CHANGELOG.md")
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: nil)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    #expect(try repository.gitWork("log", "-1", "--format=%s") == "Release 1.3.0")
+    #expect(try repository.gitWork("rev-parse", "origin/master") == repository.gitWork("rev-parse", "1.3.0^{commit}"))
+    let released = try repository.read("CHANGELOG.md")
+    #expect(released != changelog)
+    #expect(!released.contains("(Next)"))
+    // Running again finds nothing to finish.
+    #expect(throws: ReleaseError.self) { try workflow.run(bump: nil, date: date, dryRun: false) }
+    #expect(try repository.gitWork("log", "-1", "--format=%s") == "Release 1.3.0")
+  }
+
+  @Test func buildsAChannelAfterAReleaseWithoutANextVersion() throws {
+    let repository = try TestRepository(
+      configuration: #"{ "destinations": [], "nextVersion": "disabled", "channels": { "next": { "destinations": [] } } }"#)
+    defer { repository.remove() }
+    let workflow = ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: nil)
+    try workflow.run(bump: nil, date: date, dryRun: false)
+    let plan = try workflow.run(bump: nil, date: date, dryRun: false, channel: "next")
+    #expect(plan.version.description == "1.3.1-next.1")
+    #expect(plan.notes == "No changes in CHANGELOG.md since 1.3.0.")
+  }
+
   @Test func neverFailsAPublishedRelease() throws {
     let repository = try repository()
     defer { repository.remove() }

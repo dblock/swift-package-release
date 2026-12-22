@@ -252,4 +252,10 @@ import Testing
       try JSONDecoder().decode(Configuration.self, from: Data(#"{ "timezone": "Mars/Olympus" }"#.utf8))
     }
   }
+
+  @Test func rejectsAnUnknownNextVersion() {
+    #expect(throws: ReleaseError.self) {
+      try JSONDecoder().decode(Configuration.self, from: Data(#"{ "nextVersion": "minor" }"#.utf8))
+    }
+  }
 }

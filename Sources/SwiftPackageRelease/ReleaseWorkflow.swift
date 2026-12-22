@@ -10,7 +10,7 @@ public struct ReleasePlan: Equatable, Sendable {
   /// The highest version tag that exists, if any. On a maintenance branch, the highest one in the history of the checkout.
   public let latest: Version?
   public let version: Version
-  /// The version the next development iteration starts, or for a build of a prerelease channel, the release it leads to.
+  /// The version the next development iteration starts, unless `nextVersion` is `disabled`, or for a build of a prerelease channel, the release it leads to.
   public let next: Version
   public let tag: String
   public let date: String
@@ -113,7 +113,7 @@ public struct ReleaseWorkflow: Sendable {
       _ = try References.updated(try read(reference.file), for: reference, version: version)
     }
     // The next version can have another shape, such as 1.3.0-beta.1 after 1.3.0-beta, and is written after the push.
-    for reference in configuration.versionReferences {
+    for reference in configuration.versionReferences where configuration.nextVersion != .disabled {
       _ = try References.updated(try read(reference.file), for: reference, version: version.nextDevelopment)
     }
     try checkPublishing(configuration.destinations)
@@ -271,7 +271,7 @@ public struct ReleaseWorkflow: Sendable {
   /// the commits that landed after it when nothing there has moved on from the release.
   private func lacksNextVersion(_ version: Version, commit: String, head: String) throws -> Bool {
     // Only a release that committed something is followed by a commit.
-    guard try git.subject(of: commit) == "Release \(version)" else { return false }
+    guard configuration.nextVersion != .disabled, try git.subject(of: commit) == "Release \(version)" else { return false }
     // Whether each reference has the released version, and whether any of them would change for the next one.
     var released = true
     var behind = false
@@ -991,6 +991,7 @@ public struct ReleaseWorkflow: Sendable {
   private static let nextIterationSubject = "Preparing next development iteration, "
 
   private func startNextVersion(plan: ReleasePlan, like section: Changelog.Section?) throws {
+    guard configuration.nextVersion != .disabled else { return }
     if let section {
       try write(readChangelog().addingNextSection(like: section, version: plan.next).text, to: configuration.changelog)
     }
@@ -1186,7 +1187,8 @@ extension ReleaseWorkflow {
       }
     }
     let latestFinal = latest?.isPrerelease == true ? try latestVersion(mergedInto: scope, includingPrereleases: false) : latest
-    let section = try nextSection()
+    // Without a next development version, the changelog has no unreleased section until someone adds one.
+    let section = configuration.nextVersion == .disabled ? try? nextSection() : try nextSection()
     let semantic = try semanticCommits(after: latestFinal, upTo: source)
     let release = try nextRelease(section: section, latest: latest, latestFinal: latestFinal, semantic: semantic)
     if let latest, release <= latest {
@@ -1235,6 +1237,9 @@ extension ReleaseWorkflow {
     } else if let semantic {
       let written = ConventionalCommits.notes(for: semantic.commits)
       notes = written.isEmpty ? "No changes since \(semantic.baseline ?? "the start of the history")." : written
+    } else if configuration.changelogFormat != .githubReleaseNotes {
+      let since = latest.map { configuration.tagPrefix + $0.description } ?? "the start of the history"
+      notes = "No changes in \(configuration.changelog) since \(since)."
     } else {
       guard let releaseNotes else {
         throw ReleaseError(

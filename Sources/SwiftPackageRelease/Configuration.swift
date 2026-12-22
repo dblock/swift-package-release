@@ -23,6 +23,14 @@ public struct Configuration: Equatable, Sendable {
     case container
   }
 
+  /// What follows a release.
+  public enum NextVersion: String, CaseIterable, Sendable {
+    /// The next patch version, or the next prerelease after a prerelease, in a second commit.
+    case patch
+    /// Nothing: the package stays at the released version, and the changelog gets no new section.
+    case disabled
+  }
+
   /// Where the notes of a release come from.
   public enum ChangelogFormat: String, CaseIterable, Sendable {
     /// Detects `intridea` or `keep-a-changelog` from the release headings of the changelog file.
@@ -67,6 +75,8 @@ public struct Configuration: Equatable, Sendable {
   public var changelogFormat = ChangelogFormat.automatic
   /// How the version and the notes of a release are chosen.
   public var workflow = Workflow.standard
+  /// What follows a release, the next patch version by default.
+  public var nextVersion = NextVersion.patch
   /// A prefix for tag names, such as `v`. Empty by default, which is what Swift Package Manager examples use.
   public var tagPrefix = ""
   /// The remote that receives the release.
@@ -133,6 +143,7 @@ public struct Configuration: Equatable, Sendable {
       && lhs.workflow == rhs.workflow && lhs.channels == rhs.channels && lhs.containers == rhs.containers
       && lhs.verificationAttempts == rhs.verificationAttempts && lhs.verificationDelaySeconds == rhs.verificationDelaySeconds
       && lhs.timezone == rhs.timezone
+      && lhs.nextVersion == rhs.nextVersion
   }
 
   /// Reads `spr.json` from the root, or returns the defaults when there is none.
@@ -171,6 +182,7 @@ extension Configuration: Decodable {
     "changelog", "changelogFormat", "tagPrefix", "remote", "branch", "branches", "versionReferences", "releaseReferences", "validate",
     "destinations", "assets", "packageCommand", "artifactCheckCommand", "download", "success", "failure", "workflow",
     "channels", "containers", "verificationAttempts", "verificationDelaySeconds", "timezone",
+    "nextVersion",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -182,6 +194,13 @@ extension Configuration: Decodable {
     }
     func key(_ name: String) -> AnyKey { AnyKey(stringValue: name)! }
     changelog = try container.decodeIfPresent(String.self, forKey: key("changelog")) ?? changelog
+    if let name = try container.decodeIfPresent(String.self, forKey: key("nextVersion")) {
+      guard let value = NextVersion(rawValue: name) else {
+        let known = NextVersion.allCases.map(\.rawValue).joined(separator: ", ")
+        throw ReleaseError("Invalid \(Configuration.fileName): unknown nextVersion \"\(name)\". Use \(known).")
+      }
+      nextVersion = value
+    }
     if let name = try container.decodeIfPresent(String.self, forKey: key("timezone")) {
       guard TimeZone(identifier: name) != nil else {
         throw ReleaseError("Invalid \(Configuration.fileName): unknown timezone \"\(name)\". Use a name such as America/New_York.")

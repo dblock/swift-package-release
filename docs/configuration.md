@@ -14,7 +14,7 @@
 
 A reference is a file and a regular expression with exactly one capture group. The capture group is replaced with the version, in every match. A pattern that matches nothing stops the release, so a renamed file or a reworded line cannot go unnoticed.
 
-- `versionReferences` hold the version of the package itself, such as a podspec or a Swift constant. They are set to the release version in the release commit, and to the next patch version, or the next prerelease after a prerelease, in the commit that starts the next version.
+- `versionReferences` hold the version of the package itself, such as a podspec or a Swift constant. They are set to the release version in the release commit, and to the next patch version, or the next prerelease after a prerelease, in the commit that starts the next version, unless [`nextVersion`](#other-options) is `disabled`.
 - `releaseReferences` point at the latest release, such as an installation snippet in a README. They are set to the release version only, and a prerelease leaves them alone, since it is not the latest release.
 
 To release [prereleases](commands.md#prereleases), the capture group must take the whole version, such as `"([^"]+)"`, not `(\\d+\\.\\d+\\.\\d+)`, which would leave the `-rc.1` behind. A prerelease, or the next prerelease after it, whose version a pattern does not capture in full stops the release before anything changes. Patterns are JSON strings, so a backslash is written twice. Use `^` and `$` to anchor a line, since each line is matched on its own.
@@ -178,7 +178,7 @@ The last release is the highest version tag in the history of the checked out co
 
 The notes group the commits under Breaking Changes, Features, Bug Fixes, Performance Improvements, and Other Changes, oldest first, with the scope in bold, Markdown characters escaped, and the short hash of each commit. When no commit is left, because there are none or reverts cancelled them all, a version given as an argument gets the note "No changes since `<tag>`.", or "No changes since the start of the history." without a tag. The notes become the GitHub Release notes and the message of the release tag, or only the tag message without the `github` destination. No changelog file is read or written.
 
-The workflow reads the history, so the checkout must not be shallow. The reusable workflow fetches all of it. `changelog` and `changelogFormat` are rejected, since the notes come from the commits. `branches` is rejected too, since a maintenance branch could choose a version that belongs to a newer line. Version references still move to the next patch version after the release.
+The workflow reads the history, so the checkout must not be shallow. The reusable workflow fetches all of it. `changelog` and `changelogFormat` are rejected, since the notes come from the commits. `branches` is rejected too, since a maintenance branch could choose a version that belongs to a newer line. Version references still move to the next patch version after the release, unless `nextVersion` is `disabled`.
 
 ## Callbacks
 
@@ -215,6 +215,7 @@ The callbacks run once `spr release` has read `spr.json` and found what it needs
 | `changelog`       | `CHANGELOG.md`       | The changelog path.                                                                                                                           |
 | `changelogFormat` | `automatic`          | Where release notes come from: `automatic`, `intridea`, `keep-a-changelog`, or `github-release-notes`. See [Changelog](changelog.md).        |
 | `tagPrefix`       | empty                | Prepended to the version to make the tag, such as `v`.                                                                                        |
+| `nextVersion` | `patch` | `patch` starts the next development version after a release. `disabled` leaves the version references at the released version and adds no changelog section, so add one, such as `## 1.3.1 (Next)` or `## [Unreleased]`, with the entries of the next release. |
 | `remote`          | `origin`             | The remote that is pushed to and checked.                                                                                                     |
 | `branch`          | the remote's default | The main release branch.                                                                                                                      |
 | `branches`        | only `branch`        | The exact names of the branches a release may be made from.                                                                                   |

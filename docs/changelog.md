@@ -30,6 +30,8 @@ The unreleased section becomes `## <version> (<date>)`, and its `- Your contribu
 
 After the release, a new section is added above it: `## <next> (Next)`, where the next version is the release's patch version plus one, or `## Next`, with a placeholder line. After a prerelease, the next version is the next prerelease, so `## 1.3.0-rc.1 (2026/12/15)` is followed by `## 1.3.0-rc.2 (Next)`. Rename it to `## 1.3.0 (Next)` for the final release. Its notes are the entries since the prerelease. A changelog that had no placeholder gets none. Bullets with `-` or `*` and Windows line endings are kept.
 
+With [`nextVersion`](configuration.md#other-options) set to `disabled`, no section is added, and there is no second commit.
+
 An unreleased section with no entries stops the release, since a release without notes is probably a mistake.
 
 ## Keep a Changelog

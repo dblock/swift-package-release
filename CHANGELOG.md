@@ -12,6 +12,7 @@
 - [#34](https://github.com/dblock/swift-package-release/pull/34): `MarkdownSection` edits one section of a Markdown file from Swift. - [@dblock](https://github.com/dblock).
 - [#35](https://github.com/dblock/swift-package-release/pull/35): The release date is today in UTC, no longer in the local time zone, and `timezone` in `spr.json` chooses another zone. - [@dblock](https://github.com/dblock).
 - [#36](https://github.com/dblock/swift-package-release/pull/36): The `git-user-name` and `git-user-email` inputs of the reusable workflow set who authors the release commits and tags. - [@dblock](https://github.com/dblock).
+- [#37](https://github.com/dblock/swift-package-release/pull/37): `"nextVersion": "disabled"` in `spr.json` leaves the package at the released version, without a next development commit. - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.2.0 (2026/12/19)
