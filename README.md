@@ -66,7 +66,7 @@ From a clean checkout of your default branch, at the tip of its remote, with a `
 
 The changelog now has a dated `## 1.3.0` section and an empty `## 1.3.1 (Next)` one, `1.3.0` is tagged and pushed, and a GitHub Release lists the entries.
 
-To publish GitHub's generated release notes, which list the merged pull requests, instead of keeping a changelog, set `"changelogFormat": "github-release-notes"` in `spr.json` and give the version, as in `spr release minor`. See [GitHub Release Notes](docs/changelog.md#github-release-notes).
+To publish GitHub's generated release notes instead of keeping a changelog, see [GitHub Release Notes](docs/changelog.md#github-release-notes).
 
 For a complete project that releases this way from GitHub Actions, see [ARTiledImageView](https://github.com/dblock/ARTiledImageView): its [release workflow](https://github.com/dblock/ARTiledImageView/blob/master/.github/workflows/release.yml), [`spr.json`](https://github.com/dblock/ARTiledImageView/blob/master/spr.json), and [RELEASING](https://github.com/dblock/ARTiledImageView/blob/master/RELEASING.md).
 
@@ -76,13 +76,13 @@ To run Swift code around the release steps, make an executable that hands [lifec
 
 ## Documentation
 
-- [Commands](docs/commands.md) covers `spr release`, `spr preflight`, `spr containers`, `spr version`, `spr index`, the version argument, and the checks that stop a release.
-- [Changelog](docs/changelog.md) covers the Intridea and Keep a Changelog formats, what `spr` rewrites, and GitHub's generated release notes.
-- [Configuration](docs/configuration.md) covers `spr.json`: version references, validation commands, release assets and downloads, maintenance branches, container images, the Swift Package Index step, and the other options.
-- [Lifecycle Hooks](docs/hooks.md) covers running code around the release steps.
-- [Testing Your Release Setup](docs/testing.md) covers releasing a throwaway project from your tests.
-- [RELEASING](RELEASING.md) covers releasing from GitHub Actions, with the reusable workflow or the composite action, and recovering a release that stopped part way.
-- [Updating Markdown Sections](docs/markdown.md) covers editing one section of a Markdown file from Swift.
+- [Commands](docs/commands.md): releasing, dry runs, reruns, prereleases, and the other `spr` commands.
+- [Configuration](docs/configuration.md): every `spr.json` key.
+- [Changelog](docs/changelog.md): the changelog formats and GitHub's generated notes.
+- [Releasing](RELEASING.md): releasing from GitHub Actions, and recovering a release that stopped.
+- [Lifecycle Hooks](docs/hooks.md): running code around the release steps.
+- [Testing Your Release Setup](docs/testing.md): releasing a throwaway project from your tests.
+- [Updating Markdown Sections](docs/markdown.md): editing one section of a Markdown file from Swift.
 
 ## Contributing
 

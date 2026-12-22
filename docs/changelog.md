@@ -1,20 +1,20 @@
 # Changelog
 
-`spr` reads and rewrites one changelog file, `CHANGELOG.md` by default, in the Intridea or [Keep a Changelog](#keep-a-changelog) format. To use [GitHub Release Notes](#github-release-notes) instead of a file, set `changelogFormat` in `spr.json`.
+`spr` releases one changelog file, `CHANGELOG.md` by default, in the Intridea or [Keep a Changelog](#keep-a-changelog) format. Or it uses [GitHub Release Notes](#github-release-notes). See [Changelogs](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#changelogs) for the rules shared with other libraries.
 
 ## Format Detection
 
-The default `changelogFormat`, `automatic`, detects the format from the release headings. `## Next`, `## 1.3.0 (Next)`, and `## 1.2.0 (2026/12/15)` mean Intridea. `## [Unreleased]` and `## [1.2.0] - 2026-12-15` mean Keep a Changelog. A file with both, or neither, stops the release. Set `changelogFormat` to `intridea` or `keep-a-changelog` to choose one. Headings in fenced code do not count.
+The default `changelogFormat`, `automatic`, reads the release headings. `## Next`, `## 1.3.0 (Next)`, and `## 1.2.0 (2026/12/15)` mean Intridea. `## [Unreleased]` and `## [1.2.0] - 2026-12-15` mean Keep a Changelog. A file with both, or neither, stops the release. Set `intridea` or `keep-a-changelog` to choose.
 
 ## Intridea Headings
 
-A heading that names the version, which records the intended release while contributors add entries.
+Name the version in the heading to record the intended release.
 
 ```markdown
 ## 1.3.0 (Next)
 ```
 
-A plain heading, where the version is given when releasing.
+Or leave it out, and give the version when releasing.
 
 ```markdown
 ## Next
@@ -30,9 +30,7 @@ The unreleased section becomes `## <version> (<date>)`, and its `- Your contribu
 
 After the release, a new section is added above it: `## <next> (Next)`, where the next version is the release's patch version plus one, or `## Next`, with a placeholder line. After a prerelease, the next version is the next prerelease, so `## 1.3.0-rc.1 (2026/12/15)` is followed by `## 1.3.0-rc.2 (Next)`. Rename it to `## 1.3.0 (Next)` for the final release. Its notes are the entries since the prerelease. A changelog that had no placeholder gets none. Bullets with `-` or `*` and Windows line endings are kept.
 
-With [`nextVersion`](configuration.md#other-options) set to `disabled`, no section is added, and there is no second commit.
-
-An unreleased section with no entries stops the release, since a release without notes is probably a mistake.
+With [`nextVersion`](configuration.md#other-options) set to `disabled`, no section is added, and there is no second commit. An unreleased section with no entries stops the release.
 
 ## Keep a Changelog
 
@@ -65,9 +63,9 @@ GitHub can [generate release notes](https://docs.github.com/en/repositories/rele
 With `github-release-notes`, `spr` never reads or writes a changelog file, and leaves an existing one untouched. A `changelog` path is rejected, since it would be ignored, and the format needs the `github` destination, since the notes go to the GitHub Release.
 
 - There is no heading to name the version, so give it: `major`, `minor`, `patch`, or an exact version.
-- After every other check has passed, and before anything changes, `spr` asks GitHub's generate-notes API once, with `gh api`, for the remote's repository. The request names the new tag, which does not exist yet, the checked out commit as the target, and the highest release tag in the history of that commit as the previous tag. Tags are read from the local checkout, so it needs the full history and tags, which the reusable workflow fetches. Without a previous tag, GitHub picks its own starting point.
-- A failed request, or notes with nothing but headings, comments, and GitHub's trailing `**Full Changelog**` link, stops the release before anything changes.
-- The release uses the text it got, without surrounding blank lines, as the GitHub Release notes. It prints the text before the release edits, and keeps it in the message of the release tag, so running a release again after it stops past the push publishes the same notes. See [Safe Rerun](commands.md#safe-rerun).
+- `spr` asks GitHub's generate-notes API once, before anything changes, for the changes from the highest release tag in the history of the checked out commit. Without one, GitHub picks the starting point. It reads tags from the checkout, so fetch the full history and tags, as the reusable workflow does.
+- A failed request, or notes with nothing but headings, comments, and GitHub's `**Full Changelog**` link, stops the release before anything changes.
+- The notes are printed before anything changes, and kept in the release tag, so a [rerun](commands.md#safe-rerun) publishes the same text.
 - `--dry-run` asks for the notes too and prints them, so it needs the GitHub CLI to be signed in.
 - The release commit changes only the files in `versionReferences` and `releaseReferences`. With none, there is no release commit, the checked out commit is tagged, and there is no next development commit.
 

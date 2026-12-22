@@ -40,6 +40,7 @@ The full run measures changelog rewriting, version tag scanning, reference updat
 - Update history on your own topic branches with `git push --force-with-lease=refs/heads/<branch>:<sha>`, never a plain force and never on `master`.
 - After merging, fetch with pruning, remove the merged branches and clean worktrees, and run `git worktree prune`.
 - Run `swift test` and `npm run lint` before pushing. Danger is not used here.
+- Follow the [common design](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md), and record in [DESIGN](DESIGN.md) only where `spr` differs and why.
 - Add a [CHANGELOG](CHANGELOG.md) entry for features, improvements, and fixes, linked to the PR and your GitHub account, above the final placeholder line.
 - Update README, DESIGN, and the pages in `docs/` when behavior changes.
 - `master` has a ruleset that forbids force pushes and deletion but has no pull request requirement, so release automation can push to it. Ordinary development still goes through PRs.
