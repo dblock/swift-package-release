@@ -1467,28 +1467,28 @@ extension ReleaseWorkflow {
 
     try requireHistory()
     let latest = try latestVersion(mergedInto: "HEAD")
-    // CI can finish for a commit after a release was made from a newer one on its branch, and a build of it would claim to follow
-    // that release. Releases from other branches, such as a maintenance patch, do not count.
-    if let newest = try latestVersion(mergedInto: tip) {
-      let newestTag = configuration.tagPrefix + newest.description
-      guard try git.isAncestor("refs/tags/\(newestTag)", of: source) else {
-        throw ReleaseError(
-          "The latest release, \(newestTag), is not in the history of this commit, which is older. Builds follow releases, so build a newer commit."
-        )
-      }
-    }
     let latestFinal = latest?.isPrerelease == true ? try latestVersion(mergedInto: "HEAD", includingPrereleases: false) : latest
     // Without a next development version, the changelog has no unreleased section until someone adds one.
     let section = configuration.nextVersion == .disabled ? try? nextSection() : try nextSection()
     let semantic = try semanticCommits(after: latestFinal, upTo: source)
     let release = try nextRelease(section: section, latest: latest, latestFinal: latestFinal, semantic: semantic)
-    if let latest, release <= latest {
-      throw ReleaseError("The next release, \(release), must be greater than the latest release, \(latest).")
+    // Only stable releases count, so that a manual prerelease does not block the builds, which sort beside or below it. CI can
+    // finish for a commit after a release was made from a newer one on its branch, so this looks at the whole branch. Releases from
+    // other branches, such as a maintenance patch, do not count.
+    let remoteTags = try git.remoteTags(remote: configuration.remote)
+    if let newest = try latestStableRelease(in: tip, remoteTags: remoteTags), release <= newest.version {
+      let newestTag = configuration.tagPrefix + newest.version.description
+      guard try git.isAncestor(newest.ref, of: source) else {
+        throw ReleaseError(
+          "The latest release, \(newestTag), is not in the history of this commit, which is older. Builds follow releases, so build a newer commit."
+        )
+      }
+      throw ReleaseError("The next release, \(release), must be greater than the latest release, \(newest.version).")
     }
 
     // The builds of this release on the remote, which numbers them.
     var builds: [(number: Int, tag: String, commit: String)] = []
-    for (name, commit) in try git.remoteTags(remote: configuration.remote) where name.hasPrefix(configuration.tagPrefix) {
+    for (name, commit) in remoteTags where name.hasPrefix(configuration.tagPrefix) {
       guard let version = Version(String(name.dropFirst(configuration.tagPrefix.count))), version.final == release,
         let number = PrereleaseChannel.build(of: version, channel: channel)
       else { continue }
@@ -1558,6 +1558,26 @@ extension ReleaseWorkflow {
     return ReleasePlan(
       branch: branch, maintenance: maintenance, latest: latest, version: version, next: release, tag: tag, date: date, notes: notes,
       channel: channel, earlierBuild: earlier?.commit)
+  }
+
+  /// The highest stable release tagged in the history of a commit, with the ref or commit of its tag. The remote tags count too,
+  /// since a release can be made after the checkout fetched its tags.
+  private func latestStableRelease(in tip: String, remoteTags: [String: String]) throws -> (version: Version, ref: String)? {
+    let local = try git.tags(mergedInto: tip).map { (name: $0, ref: "refs/tags/\($0)", merged: true) }
+    let remote = remoteTags.map { (name: $0.key, ref: $0.value, merged: false) }
+    let stable = (local + remote).compactMap { tag -> (version: Version, ref: String, merged: Bool)? in
+      guard tag.name.hasPrefix(configuration.tagPrefix), let version = Version(String(tag.name.dropFirst(configuration.tagPrefix.count))),
+        !version.isPrerelease, !isChannelBuild(version)
+      else { return nil }
+      return (version, tag.ref, tag.merged)
+    }
+    // From the highest, to check as few commits as needed. A commit that is not here is not in the fetched history of the tip.
+    for tag in stable.sorted(by: { $0.version > $1.version }) {
+      if tag.merged { return (tag.version, tag.ref) }
+      guard try git.hasCommit(tag.ref) else { continue }
+      if try git.isAncestor(tag.ref, of: tip) { return (tag.version, tag.ref) }
+    }
+    return nil
   }
 
   /// The release that a build of a channel leads to: the version the next release would have.
