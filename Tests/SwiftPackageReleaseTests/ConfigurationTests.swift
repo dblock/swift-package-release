@@ -258,4 +258,11 @@ import Testing
       try JSONDecoder().decode(Configuration.self, from: Data(#"{ "nextVersion": "minor" }"#.utf8))
     }
   }
+
+  @Test(arguments: ["[]", #"["patch"]"#, #"["major", "major"]"#])
+  func rejectsInvalidFloatingTags(_ value: String) {
+    #expect(throws: ReleaseError.self) {
+      try JSONDecoder().decode(Configuration.self, from: Data(#"{ "floatingTags": \#(value) }"#.utf8))
+    }
+  }
 }

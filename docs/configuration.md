@@ -215,6 +215,7 @@ The callbacks run once `spr release` has read `spr.json` and found what it needs
 | `changelog`       | `CHANGELOG.md`       | The changelog path.                                                                                                                           |
 | `changelogFormat` | `automatic`          | Where release notes come from: `automatic`, `intridea`, `keep-a-changelog`, or `github-release-notes`. See [Changelog](changelog.md).        |
 | `tagPrefix`       | empty                | Prepended to the version to make the tag, such as `v`.                                                                                        |
+| `floatingTags` | none | `["major"]`, `["minor"]`, or both, to move [floating tags](commands.md#floating-tags) to each release. |
 | `nextVersion` | `patch` | `patch` starts the next development version after a release. `disabled` leaves the version references at the released version and adds no changelog section, so add one, such as `## 1.3.1 (Next)` or `## [Unreleased]`, with the entries of the next release. |
 | `remote`          | `origin`             | The remote that is pushed to and checked.                                                                                                     |
 | `branch`          | the remote's default | The main release branch.                                                                                                                      |

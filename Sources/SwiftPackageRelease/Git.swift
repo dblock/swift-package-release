@@ -85,15 +85,23 @@ public struct Git: Sendable {
 
   /// The tags on the remote and the commits they point at, dereferencing annotated tags.
   public func remoteTags(remote: String) throws -> [String: String] {
-    var tags: [String: String] = [:]
+    try remoteTagRefs(remote: remote).mapValues(\.commit)
+  }
+
+  /// The tags on the remote, each with the object of its ref, which an annotated tag is, and the commit it points at.
+  func remoteTagRefs(remote: String) throws -> [String: (object: String, commit: String)] {
+    var tags: [String: (object: String, commit: String)] = [:]
     for line in try run(["ls-remote", "--tags", remote]).split(separator: "\n") {
       let fields = line.split(separator: "\t").map(String.init)
       guard fields.count == 2, fields[1].hasPrefix("refs/tags/") else { continue }
       var name = String(fields[1].dropFirst("refs/tags/".count))
-      let peeled = name.hasSuffix("^{}")
-      if peeled { name.removeLast(3) }
-      // The peeled line, when present, is the commit.
-      if peeled || tags[name] == nil { tags[name] = fields[0] }
+      // The peeled line, when present, is the commit of an annotated tag.
+      if name.hasSuffix("^{}") {
+        name.removeLast(3)
+        tags[name] = (tags[name]?.object ?? fields[0], fields[0])
+      } else {
+        tags[name] = (fields[0], tags[name]?.commit ?? fields[0])
+      }
     }
     return tags
   }
@@ -224,6 +232,14 @@ public struct Git: Sendable {
       throw ReleaseError("Cannot write the message of the tag \(name): \(error.localizedDescription)")
     }
     try run(["tag", "--annotate", "--cleanup=verbatim", "--file", file.path, name, "HEAD"])
+  }
+
+  /// Points tags of the remote at a commit, creating the missing ones, all of them or none. `expected` is the object each ref
+  /// must still have, or nothing when it must not exist, so that a concurrent change is not overwritten.
+  func moveRemoteTags(remote: String, commit: String, tags: [(name: String, expected: String)]) throws {
+    try run(
+      ["push", "--atomic", "--quiet"] + tags.map { "--force-with-lease=refs/tags/\($0.name):\($0.expected)" } + [remote]
+        + tags.map { "\(commit):refs/tags/\($0.name)" })
   }
 
   /// Pushes the refs together, so that the remote gets all of them or none.

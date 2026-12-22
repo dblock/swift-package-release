@@ -43,6 +43,18 @@ A release that stops after its tag is pushed is finished by running it again. `s
 
 Without a version, or with `major`, `minor`, or `patch`, `spr` picks up an unfinished release only at the checked out commit, or below it when the checkout is the next development commit. With the version of the tag, it finishes that release wherever it is in the history of the branch. Naming a different version there stops until the unfinished release is done. After other commits, a different version releases as usual and leaves the unfinished one as it is. The next version is also started on top of later commits when nothing there has moved on from the release. Only an annotated tag made by `spr` counts. A dry run names what is missing and changes nothing.
 
+## Floating Tags
+
+`floatingTags` in `spr.json` lists tags that move to each release, for consumers that name a tag rather than a version range, such as users of a GitHub Action or a `.revision("v1")` dependency. `major` moves `v1` and `minor` moves `v1.2`, whatever `tagPrefix` is. A release creates a missing tag and moves an existing one after it creates the GitHub Release.
+
+```json
+{ "floatingTags": ["major", "minor"] }
+```
+
+The tags only move forward: a patch to an older line moves its `v1.2`, and leaves `v1` at the later release. Prereleases and channel builds never move them. The push names the object each tag had, so a concurrent change fails it rather than being overwritten. `spr` stops before releasing when a floating tag points at a commit without a release tag of its line. No tag ruleset may restrict creating or updating these tags or require them to be signed, which `spr` checks on GitHub Actions. Changing to only `major` leaves the `v1.2` tags where they are.
+
+Swift Package Manager ignores a tag such as `v1`, but reads `v1.2` as version 1.2.0. A release tag `1.2.0` or `v1.2.0` wins over it, so `spr` moves `v1.2` only when release 1.2.0 exists and `tagPrefix` is empty or `v`, and warns otherwise.
+
 ## Preflight
 
 `spr preflight [major|minor|patch|X.Y.Z|CHANNEL] [--date YYYY/MM/DD] [--directory PATH]` runs the checks that `spr release` makes before it prepares anything, and stops. It also reads the container registries for an existing version tag. It changes nothing, runs no project command or Git `pre-push` hook, and runs neither the `success` nor the `failure` command. Run it before a release, or in CI to learn that a release is ready.
