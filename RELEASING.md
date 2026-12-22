@@ -78,6 +78,8 @@ jobs:
 
 The reusable workflow has no permissions block of its own, so the release job has exactly what the caller grants, and grant nothing else. Grant `contents: write`, to push and create the GitHub Release, and `actions: read`, for [artifact downloads](docs/configuration.md#downloads). With [container images](#publishing-container-images), grant `packages: write` too. With [attestations](#attesting-release-assets), grant `id-token: write` and `attestations: write` too. Pin both the workflow and `spr-ref` to a release tag of this repository once one exists. The job checks out the branch it was dispatched on, and `spr` refuses to release from a branch other than the default branch unless `branches` in `spr.json` lists it.
 
+The release commits and tags are authored by `github-actions[bot]`. Set the `git-user-name` and `git-user-email` inputs to use another identity, such as a team's. They do not change who pushes, which is the token of the job, and the commits are not signed.
+
 ### Publishing Container Images
 
 With the `container` [destination](docs/configuration.md#container-images), grant `packages: write`. The workflow gives `spr` the workflow token for `ghcr.io`. For another registry, set `"auth": "variables"`, `"usernameVariable": "SPR_CONTAINER_USERNAME"`, and `"tokenVariable": "SPR_CONTAINER_TOKEN"` in the entry, and pass the login as secrets.
