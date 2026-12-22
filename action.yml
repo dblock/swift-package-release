@@ -1,0 +1,171 @@
+name: Swift Package Release
+description: Release a Swift package from its changelog, as a changelog edit, a commit, a tag, a push, and a GitHub Release.
+author: dblock
+branding:
+  icon: package
+  color: orange
+inputs:
+  bump:
+    description: major, minor, patch, an exact version such as 1.3.0 or 1.3.0-rc.1, or a prerelease channel in spr.json such as next, which releases its next build. Empty uses the version in the changelog heading, or the commits with the semantic workflow.
+    default: ''
+  directory:
+    description: Directory of the package, checked out with all its history.
+    default: .
+  attestations:
+    description: Kinds of attestation of the release assets and their inventory, made before the tag is pushed. build-provenance is the only kind. Separate kinds with commas or spaces. Needs assets in spr.json, and `id-token write` and `attestations write` permissions.
+    default: ''
+  publish-containers:
+    description: A released version, such as 1.3.0, whose container images go to the registries that lack them, from the assets of its GitHub Release. Releases nothing.
+    default: ''
+  dry-run:
+    description: Validate and build the release, or check the container images, without tagging, pushing, attesting, or publishing.
+    default: 'false'
+  git-user-name:
+    description: Author and tagger name of the release commits and tags.
+    default: github-actions[bot]
+  git-user-email:
+    description: Author and tagger email of the release commits and tags.
+    default: 41898282+github-actions[bot]@users.noreply.github.com
+  github-token:
+    description: Token for the GitHub Release.
+    default: ${{ github.token }}
+  container-username:
+    description: A registry user name, which spr sees as SPR_CONTAINER_USERNAME, for a containers entry with variables auth.
+    default: ''
+  container-token:
+    description: A registry token, which spr sees as SPR_CONTAINER_TOKEN, for a containers entry with variables auth.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Check Inputs
+      shell: bash
+      env:
+        SPR_BUMP: ${{ inputs.bump }}
+        SPR_DRY_RUN: ${{ inputs.dry-run }}
+        SPR_CI_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        SPR_CI_EVENT: ${{ github.event.workflow_run.event }}
+        SPR_CI_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+      run: |
+        if [[ "$SPR_DRY_RUN" != true && "$SPR_DRY_RUN" != false ]]; then
+          echo "dry-run must be true or false." >&2
+          exit 1
+        fi
+        # After CI, only a channel build runs, never a release, and only of a push to this repository that passed. Anything else,
+        # such as the run of a fork's pull request, must not reach the commands in its spr.json with this job's token.
+        if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+          if [[ "$SPR_CI_CONCLUSION" != success || "$SPR_CI_EVENT" != push || "$SPR_CI_REPOSITORY" != "$GITHUB_REPOSITORY" ]]; then
+            echo "After CI, only the successful run of a push to $GITHUB_REPOSITORY is released." >&2
+            exit 1
+          fi
+          case "$SPR_BUMP" in
+            '' | major | minor | patch | [0-9]*)
+              echo "After CI, bump must name a prerelease channel in spr.json, such as next." >&2
+              exit 1
+              ;;
+          esac
+        fi
+    - name: Build spr
+      shell: bash
+      # Outside the workspace, so the checkout being released stays clean.
+      run: swift build -c release --product spr --package-path "$GITHUB_ACTION_PATH" --scratch-path "$RUNNER_TEMP/spr-build"
+    - name: Configure Git Identity
+      shell: bash
+      env:
+        SPR_DIRECTORY: ${{ inputs.directory }}
+        SPR_GIT_USER_NAME: ${{ inputs.git-user-name }}
+        SPR_GIT_USER_EMAIL: ${{ inputs.git-user-email }}
+      run: |
+        # In a container, the workspace belongs to the runner's user and steps run as the image's, so Git refuses it otherwise.
+        if ! git -C "$SPR_DIRECTORY" rev-parse --git-dir > /dev/null 2>&1; then
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        fi
+        git -C "$SPR_DIRECTORY" config --local user.name "${SPR_GIT_USER_NAME:-github-actions[bot]}"
+        git -C "$SPR_DIRECTORY" config --local user.email "${SPR_GIT_USER_EMAIL:-41898282+github-actions[bot]@users.noreply.github.com}"
+    - name: Publish Container Images
+      if: inputs.publish-containers != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        SPR_VERSION: ${{ inputs.publish-containers }}
+        SPR_DIRECTORY: ${{ inputs.directory }}
+        SPR_DRY_RUN: ${{ inputs.dry-run == 'true' && '--dry-run' || '' }}
+        SPR_CONTAINER_USERNAME: ${{ inputs.container-username }}
+        SPR_CONTAINER_TOKEN: ${{ inputs.container-token }}
+      run: |
+        env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+          "$RUNNER_TEMP/spr-build/release/spr" containers "$SPR_VERSION" --directory "$SPR_DIRECTORY" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"}
+    - name: Release
+      if: inputs.publish-containers == '' && (inputs.attestations == '' || inputs.dry-run == 'true')
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        SPR_BUMP: ${{ inputs.bump }}
+        SPR_DIRECTORY: ${{ inputs.directory }}
+        SPR_DRY_RUN: ${{ inputs.dry-run == 'true' && '--dry-run' || '' }}
+        SPR_ATTESTATIONS: ${{ inputs.attestations }}
+        SPR_CONTAINER_USERNAME: ${{ inputs.container-username }}
+        SPR_CONTAINER_TOKEN: ${{ inputs.container-token }}
+      run: |
+        # A dry run with attestations checks what they need, and attests nothing.
+        attestations=()
+        if [ -n "$SPR_ATTESTATIONS" ]; then
+          attestations=(--attestations "$SPR_ATTESTATIONS" --attestation-directory "$(mktemp -d)")
+        fi
+        # spr and the project's commands never need an OIDC token, even when the job grants `id-token: write`.
+        env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+          "$RUNNER_TEMP/spr-build/release/spr" release ${SPR_BUMP:+"$SPR_BUMP"} --directory "$SPR_DIRECTORY" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"} ${attestations[@]+"${attestations[@]}"}
+    # GitHub creates attestations only from a step, so spr runs in the background, and waits after checking the assets and before
+    # the tag for the next steps to attest them.
+    - name: Release Until Attestation
+      id: start
+      if: inputs.publish-containers == '' && inputs.attestations != '' && inputs.dry-run != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        SPR_BUMP: ${{ inputs.bump }}
+        SPR_DIRECTORY: ${{ inputs.directory }}
+        SPR_ATTESTATIONS: ${{ inputs.attestations }}
+        SPR_CONTAINER_USERNAME: ${{ inputs.container-username }}
+        SPR_CONTAINER_TOKEN: ${{ inputs.container-token }}
+      run: |
+        # A directory of its own, for a job that releases more than once.
+        handoff="$(mktemp -d "$RUNNER_TEMP/spr-attest.XXXXXX")"
+        echo "handoff=$handoff" >> "$GITHUB_OUTPUT"
+        spr="$RUNNER_TEMP/spr-build/release/spr"
+        # Only the attestation step needs an OIDC token, so spr and the project's commands cannot request one.
+        (
+          status=0
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            "$spr" release ${SPR_BUMP:+"$SPR_BUMP"} --directory "$SPR_DIRECTORY" --attestations "$SPR_ATTESTATIONS" \
+            --attestation-directory "$handoff" || status=$?
+          echo "$status" > "$handoff/status"
+        ) < /dev/null >> "$handoff/log" 2>&1 &
+        echo "$!" > "$handoff/pid"
+        while [ ! -e "$handoff/ready" ] && [ ! -e "$handoff/status" ]; do sleep 1; done
+        # The size first, so that what spr writes meanwhile is printed by the last step.
+        printed=$(wc -c < "$handoff/log")
+        echo "$printed" > "$handoff/printed"
+        head -c "$printed" "$handoff/log"
+        if [ ! -e "$handoff/ready" ]; then exit "$(cat "$handoff/status")"; fi
+        { echo 'subjects<<SPR_SUBJECTS'; cat "$handoff/subjects"; echo 'SPR_SUBJECTS'; echo 'ready=true'; } >> "$GITHUB_OUTPUT"
+    - name: Attest Release Assets
+      id: attest
+      if: steps.start.outputs.ready == 'true'
+      uses: actions/attest-build-provenance@v4
+      with:
+        subject-path: ${{ steps.start.outputs.subjects }}
+    - name: Finish Release
+      if: ${{ always() && steps.start.outputs.ready == 'true' }}
+      shell: bash
+      env:
+        SPR_ATTESTATION: ${{ steps.attest.outcome }}
+        SPR_HANDOFF: ${{ steps.start.outputs.handoff }}
+      run: |
+        handoff="$SPR_HANDOFF"
+        # spr tags and pushes only after `attested`. After `failed`, or a cancelled run, it undoes the release commit.
+        if [ "$SPR_ATTESTATION" = success ]; then touch "$handoff/attested"; else touch "$handoff/failed"; fi
+        while [ ! -e "$handoff/status" ] && kill -0 "$(cat "$handoff/pid")" 2> /dev/null; do sleep 1; done
+        tail -c "+$(($(cat "$handoff/printed") + 1))" "$handoff/log"
+        if [ ! -e "$handoff/status" ]; then echo 'spr stopped without an exit status.' >&2; exit 1; fi
+        exit "$(cat "$handoff/status")"

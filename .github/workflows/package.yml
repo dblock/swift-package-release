@@ -9,6 +9,31 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  action:
+    name: Composite Action
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create a Package to Release
+        run: |
+          git init --quiet --bare --initial-branch=master "$RUNNER_TEMP/remote.git"
+          git clone --quiet "$RUNNER_TEMP/remote.git" "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP/package"
+          git config user.name "Package Validation"
+          git config user.email "validation@example.com"
+          printf '# Changelog\n\n## 1.0.0 (Next)\n\n- First release.\n- Your contribution here.\n' > CHANGELOG.md
+          printf '{ "destinations": [] }\n' > spr.json
+          git add --all
+          git commit --quiet -m "Initial commit"
+          git push --quiet origin HEAD:master
+          git branch --quiet --set-upstream-to=origin/master
+          git remote set-head origin master
+      - name: Release With the Action
+        uses: ./
+        with:
+          directory: ${{ runner.temp }}/package
+      - name: Check the Release
+        run: git --git-dir="$RUNNER_TEMP/remote.git" rev-parse --verify refs/tags/1.0.0
   package:
     name: Package (${{ matrix.entry.name }})
     runs-on: ${{ matrix.entry.os }}

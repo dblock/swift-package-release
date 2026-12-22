@@ -75,7 +75,7 @@ For a complete project that releases this way from GitHub Actions, see [ARTiledI
 - [Commands](docs/commands.md) covers `spr release`, `spr preflight`, `spr containers`, `spr version`, `spr index`, the version argument, and the checks that stop a release.
 - [Changelog](docs/changelog.md) covers the Intridea and Keep a Changelog formats, what `spr` rewrites, and GitHub's generated release notes.
 - [Configuration](docs/configuration.md) covers `spr.json`: version references, validation commands, release assets and downloads, maintenance branches, container images, the Swift Package Index step, and the other options.
-- [RELEASING](RELEASING.md) covers releasing from GitHub Actions, and recovering a release that stopped part way.
+- [RELEASING](RELEASING.md) covers releasing from GitHub Actions, with the reusable workflow or the composite action, and recovering a release that stopped part way.
 - [Updating Markdown Sections](docs/markdown.md) covers editing one section of a Markdown file from Swift.
 
 ## Contributing
