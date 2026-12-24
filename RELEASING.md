@@ -176,14 +176,14 @@ gh attestation verify oci://ghcr.io/<owner>/<image>:1.3.0 --repo <owner>/<name> 
 
 #### Attesting an SBOM
 
-Set [`sbom` in `spr.json`](docs/configuration.md#sbom) to the SBOM that your project builds, and add the kind.
+Set [`sbom` in `spr.json`](docs/configuration.md#sbom) to the path of the SBOM that your project builds, or to `{ "generate": "cyclonedx" }` for one that lists the Swift packages, and add the kind.
 
 ```yaml
 attestations: build-provenance sbom
 ```
 
 - `sbom` alone signs only the SBOM, without build provenance.
-- One SBOM is signed for every file and image of the release, and the inventory. It should describe all of them, including the operating system packages of the images. `spr` cannot tell that they are missing.
+- One SBOM is signed for every file and image of the release, and the inventory. It should describe all of them, including the operating system packages of the images. `spr` cannot tell that they are missing. A [generated SBOM](docs/configuration.md#generated-sbom) lists only Swift packages, so it cannot be used with images. It needs Swift 6.4 or later, which the default `macos-26` runner does not have.
 - Without `sbom` in `spr.json`, the release stops before it changes anything.
 - With `publish-containers`, the inventory and each image need an attestation of every kind in `attestations`. `spr` uses the `sbom` of `spr.json` at the released tag, so you can rename or remove it later.
 

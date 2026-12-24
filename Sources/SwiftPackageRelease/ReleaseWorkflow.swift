@@ -664,7 +664,10 @@ public struct ReleaseWorkflow: Sendable {
     if destinations.contains(.github) && host == nil {
       throw ReleaseError("The github destination is configured but there is no host to create the release.")
     }
-    if !configuration.assets.isEmpty { _ = try assetInventoryName() }
+    if !configuration.assets.isEmpty {
+      _ = try assetInventoryName()
+      if case .generate = configuration.sbom { try SBOMGenerator(runner: runner, root: root).check() }
+    }
     if let attester {
       guard !configuration.assets.isEmpty else {
         throw ReleaseError(
@@ -998,7 +1001,7 @@ public struct ReleaseWorkflow: Sendable {
     let released = try releasedConfiguration(commit)
     try checkImagePatterns(of: released, tag: tag)
     // The release attached the SBOM that its own configuration names, which can have changed since.
-    let sbomName = attestations?.kinds.contains(.sbom) == true ? released.sbom.map { ($0 as NSString).lastPathComponent } : nil
+    let sbomName = attestations?.kinds.contains(.sbom) == true ? released.sbom?.fileName : nil
     guard sbomName != nil || attestations?.kinds.contains(.sbom) != true else {
       throw ReleaseError("\(Configuration.fileName) at the tag \(tag) has no sbom, so \(version) has no SBOM attestation to check.")
     }
@@ -1040,7 +1043,7 @@ public struct ReleaseWorkflow: Sendable {
   private func checkSBOM(_ kinds: [Attestation]) throws {
     guard !kinds.contains(.sbom) || configuration.sbom != nil else {
       throw ReleaseError(
-        "The sbom attestation needs the sbom key in \(Configuration.fileName), with the path of the SBOM that the project builds.")
+        "The sbom attestation needs the sbom key in \(Configuration.fileName), which names or generates the SBOM of the release.")
     }
   }
 
@@ -1249,9 +1252,10 @@ public struct ReleaseWorkflow: Sendable {
       try runAssetCommand(command, placeholders: identity, adding: date, name: "package-command")
     }
     let paths = try ReleaseAssets.select(patterns: configuration.assets, in: root)
-    let sbom = try configuration.sbom.map(SBOM.path)
-    if let sbom { try SBOM.check(sbom, in: root) }
     let name = try assetInventoryName()
+    let generated = FileManager.default.temporaryDirectory.appendingPathComponent("spr-generated-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: generated) }
+    let sbom = try prepareSBOM(name: name, version: plan.version, date: date, into: generated)
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spr-assets-\(UUID().uuidString)")
     do {
       let retained = try ReleaseAssets.retain(
@@ -1267,6 +1271,33 @@ public struct ReleaseWorkflow: Sendable {
     } catch {
       try? FileManager.default.removeItem(at: directory)
       throw error
+    }
+  }
+
+  /// Finds the SBOM that the project built, or generates one into the directory.
+  private func prepareSBOM(
+    name: String, version: Version, date: [String: String], into directory: URL
+  ) throws -> (path: String, file: URL)? {
+    switch configuration.sbom {
+    case nil: return nil
+    case .path(let configured):
+      let path = try SBOM.path(configured)
+      try SBOM.check(path, in: root)
+      return (path, root.appendingPathComponent(path))
+    case .generate:
+      let subject = SBOMGenerator.Subject(
+        name: name, version: version.description, remoteURL: try git.remoteURL(configuration.remote),
+        date: date[Self.sourceDateVariable].flatMap(Int.init) ?? 0)
+      let data = try SBOMGenerator(runner: runner, root: root).generate(subject)
+      let changes = try git.changes()
+      guard changes.isEmpty else {
+        throw ReleaseError(CleanCheckout.message("Generating the SBOM changed the checkout", changes: changes))
+      }
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      let file = directory.appendingPathComponent(Configuration.SBOMSource.generatedName)
+      try data.write(to: file)
+      report("Generated \(file.lastPathComponent).")
+      return (file.lastPathComponent, file)
     }
   }
 

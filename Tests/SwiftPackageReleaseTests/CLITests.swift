@@ -302,7 +302,7 @@ import Testing
       ["release", "--dry-run", "--attestations", kinds, "--attestation-directory", "../handoff"], in: repository.work)
     #expect(result.status == 1)
     #expect(
-      result.error == "The sbom attestation needs the sbom key in spr.json, with the path of the SBOM that the project builds.")
+      result.error == "The sbom attestation needs the sbom key in spr.json, which names or generates the SBOM of the release.")
   }
 
   // MARK: Failures

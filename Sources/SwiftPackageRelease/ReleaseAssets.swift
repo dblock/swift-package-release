@@ -132,9 +132,11 @@ enum ReleaseAssets {
     return found
   }
 
-  /// Copies the selected files and the SBOM unchanged into a new directory and writes their inventory next to them.
+  /// Copies the selected files and the SBOM, a file with the path to name in errors, unchanged into a new directory, and writes their
+  /// inventory next to them.
   static func retain(
-    paths: [String], sbom: String? = nil, from root: URL, into directory: URL, name: String, version: String, commit: String
+    paths: [String], sbom: (path: String, file: URL)? = nil, from root: URL, into directory: URL, name: String, version: String,
+    commit: String
   ) throws -> RetainedAssets {
     let inventoryName = AssetInventory.fileName(name: name, version: version)
     // GitHub compares asset names without case, and macOS file systems do too.
@@ -145,7 +147,9 @@ enum ReleaseAssets {
     } catch {
       throw ReleaseError("Cannot create \(directory.path): \(error.localizedDescription)")
     }
-    for path in paths + [sbom].compactMap({ $0 }).filter({ !paths.contains($0) }) {
+    var files = paths.map { (path: $0, file: root.appendingPathComponent($0)) }
+    if let sbom, !files.contains(where: { $0.file.path == sbom.file.path }) { files.append(sbom) }
+    for (path, source) in files {
       let fileName = String(path.split(separator: "/").last ?? "")
       guard isAssetName(fileName) else {
         throw ReleaseError(
@@ -157,7 +161,6 @@ enum ReleaseAssets {
       guard names.insert(fileName.lowercased()).inserted else {
         throw ReleaseError("Two assets are named \(fileName). Each attached file needs a distinct name.")
       }
-      let source = root.appendingPathComponent(path)
       let destination = directory.appendingPathComponent(fileName)
       guard try isRegularFile(source) else { throw ReleaseError("The asset \(path) is not a regular file.") }
       do {
@@ -168,7 +171,7 @@ enum ReleaseAssets {
       let (sha256, size) = try SHA256.file(destination)
       assets.append(ReleaseAsset(name: fileName, size: size, sha256: sha256))
     }
-    let document = try sbom.map { try SBOM(contentsOf: directory.appendingPathComponent(($0 as NSString).lastPathComponent)) }
+    let document = try sbom.map { try SBOM(contentsOf: directory.appendingPathComponent($0.file.lastPathComponent)) }
     let inventory = AssetInventory(name: name, version: version, commit: commit, assets: assets)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

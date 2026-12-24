@@ -4,6 +4,7 @@
 
 - [#51](https://github.com/dblock/swift-package-release/pull/51): Attestations also cover each container image, by its index digest, before the tag and before anything is pushed. `spr containers` takes `--attestations`, to publish only images that have them, from an inventory that has them - [@dblock](https://github.com/dblock).
 - [#52](https://github.com/dblock/swift-package-release/pull/52): `sbom` in `spr.json` attaches the SBOM that the project builds to the release, and the `sbom` kind of `--attestations` attests it for every release asset and container image - [@dblock](https://github.com/dblock).
+- [#54](https://github.com/dblock/swift-package-release/pull/54): `"sbom": { "generate": "cyclonedx" }` in `spr.json` attaches a generated SBOM of the Swift packages that a release depends on. It needs `assets` and Swift 6.4 or later - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)
