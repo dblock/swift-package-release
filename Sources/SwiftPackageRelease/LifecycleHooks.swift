@@ -32,6 +32,8 @@ public struct ReleaseHookContext: Sendable {
   public let root: URL
   public let runner: CommandRunner
   public let dryRun: Bool
+  /// The `SOURCE_DATE_EPOCH` of the build and package commands, the same in a rerun. Nil after the `build` step.
+  public let sourceDateEpoch: String?
   public let report: Reporter
 }
 

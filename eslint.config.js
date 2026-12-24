@@ -32,7 +32,7 @@ export default [
       "markdown-preferences/table-pipe-alignment": "off",
       "markdown-preferences/heading-casing": ["error", {
         style: "Title Case",
-        preserveWords: [...resources.defaultPreserveWords, "CI", "PR", "PRs", "README", "macOS", "CocoaPods", "GitHub", "swift-package-release"],
+        preserveWords: [...resources.defaultPreserveWords, "CI", "PR", "PRs", "README", "SBOM", "macOS", "CocoaPods", "GitHub", "swift-package-release"],
       }],
       // Its fix turns relative links such as [DESIGN](DESIGN.md) into <DESIGN.md>, which GitHub does not link.
       "markdown-preferences/prefer-autolinks": "off",

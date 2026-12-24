@@ -196,6 +196,90 @@ import Testing
     #expect(containers.contains(#"${SPR_ATTESTATIONS:+--attestations "$SPR_ATTESTATIONS""#))
   }
 
+  /// An SBOM step with an empty path would sign build provenance, and a skipped step must not count as an attestation.
+  @Test(arguments: [".github/workflows/release.yml", "action.yml"])
+  func signsTheSBOMInAStepOfItsOwn(_ path: String) throws {
+    let step = try step("Attest SBOM", of: path)
+    #expect(step.contains("id: attest-sbom"))
+    #expect(step.contains("if: steps.start.outputs.sbom != ''"))
+    #expect(step.contains("uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2"))
+    #expect(step.contains("subject-checksums: ${{ steps.start.outputs.subjects }}"))
+    #expect(step.contains("sbom-path: ${{ steps.start.outputs.sbom }}"))
+    #expect(try self.step("Attest Release Assets and Images", of: path).contains("if: steps.start.outputs.build-provenance == 'true'"))
+    let finish = try self.step("Finish Release", of: path)
+    #expect(finish.contains("SPR_BUILD_PROVENANCE: ${{ steps.attest.outcome }}"))
+    #expect(finish.contains("SPR_SBOM: ${{ steps.attest-sbom.outcome }}"))
+  }
+
+  @Test(arguments: [".github/workflows/release.yml", "action.yml"])
+  func startsAStepForEachKind(_ path: String) throws {
+    let start = try script(of: "Release Until Attestation", in: path)
+    let block = try #require(start.range(of: "{\n  echo \"subjects=").map { String(start[$0.lowerBound...]) })
+    for (kinds, sbom, expected) in [
+      ("build-provenance\n", nil, ["build-provenance=true"]),
+      ("sbom\n", "/tmp/a b/x.json\n", ["sbom=/tmp/a b/x.json"]),
+      ("build-provenance\nsbom\n", "/tmp/x.json\n", ["build-provenance=true", "sbom=/tmp/x.json"]),
+      ("sbom\n", "", []), ("sbom\n", nil, []),
+    ] as [(String, String?, [String])] {
+      let handoff = try self.handoff(kinds: kinds, sbom: sbom)
+      defer { try? FileManager.default.removeItem(at: handoff.deletingLastPathComponent()) }
+      let output = handoff.appendingPathComponent("output")
+      try ProcessRunner().output(
+        "bash", ["-eo", "pipefail", "-c", block], in: handoff, environment: ["handoff": handoff.path, "GITHUB_OUTPUT": output.path])
+      let lines = try String(contentsOf: output, encoding: .utf8).split(separator: "\n").map(String.init)
+      #expect(lines == ["subjects=\(handoff.path)/subjects"] + expected + ["ready=true"])
+    }
+  }
+
+  @Test(arguments: [".github/workflows/release.yml", "action.yml"])
+  func finishesOnlyWhenEveryKindIsAttested(_ path: String) throws {
+    let finish = try script(of: "Finish Release", in: path)
+    for (kinds, provenance, sbom, expected) in [
+      ("build-provenance\n", "success", "skipped", "attested"), ("sbom\n", "skipped", "success", "attested"),
+      ("build-provenance\nsbom\n", "success", "success", "attested"), ("build-provenance\nsbom\n", "success", "skipped", "failed"),
+      ("build-provenance\nsbom\n", "success", "failure", "failed"), ("build-provenance\nsbom\n", "failure", "skipped", "failed"),
+      ("sbom\n", "success", "skipped", "failed"), ("build-provenance\n", "cancelled", "skipped", "failed"),
+      ("", "success", "success", "failed"),
+    ] {
+      let handoff = try self.handoff(kinds: kinds, sbom: nil)
+      defer { try? FileManager.default.removeItem(at: handoff.deletingLastPathComponent()) }
+      for (name, text) in [("status", "0\n"), ("printed", "0\n"), ("log", ""), ("pid", "0\n")] {
+        try text.write(to: handoff.appendingPathComponent(name), atomically: true, encoding: .utf8)
+      }
+      try ProcessRunner().output(
+        "bash", ["-eo", "pipefail", "-c", finish], in: handoff,
+        environment: [
+          "SPR_HANDOFF": handoff.path, "RUNNER_TEMP": handoff.deletingLastPathComponent().path, "SPR_BUILD_PROVENANCE": provenance,
+          "SPR_SBOM": sbom,
+        ])
+      let outcomes = ["attested", "failed"].filter { FileManager.default.fileExists(atPath: handoff.appendingPathComponent($0).path) }
+      #expect(outcomes == [expected], "\(kinds) \(provenance) \(sbom)")
+    }
+  }
+
+  private func step(_ name: String, of path: String) throws -> String {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
+    let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    return try #require(text.components(separatedBy: "- name: ").first { $0.hasPrefix(name + "\n") }, "\(name) in \(path)")
+  }
+
+  /// The script of a step, without its indentation.
+  private func script(of name: String, in path: String) throws -> String {
+    let lines = try #require(try step(name, of: path).components(separatedBy: "run: |\n").dropFirst().first).components(separatedBy: "\n")
+    let indent = try #require(lines.first).prefix { $0 == " " }.count
+    return lines.prefix { $0.isEmpty || $0.prefix(indent).allSatisfy { $0 == " " } }.map { String($0.dropFirst(indent)) }
+      .joined(separator: "\n")
+  }
+
+  private func handoff(kinds: String, sbom: String?) throws -> URL {
+    let handoff = FileManager.default.temporaryDirectory.appendingPathComponent("spr-handoff-test-\(UUID().uuidString)")
+      .appendingPathComponent("spr-attest")
+    try FileManager.default.createDirectory(at: handoff, withIntermediateDirectories: true)
+    try kinds.write(to: handoff.appendingPathComponent("kinds"), atomically: true, encoding: .utf8)
+    try sbom?.write(to: handoff.appendingPathComponent("sbom"), atomically: true, encoding: .utf8)
+    return handoff
+  }
+
   @Test func takesNoDryRun() throws {
     let repository = try TestRepository()
     defer { repository.remove() }

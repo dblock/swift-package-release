@@ -22,8 +22,8 @@ public enum CLI {
       --phase preflight  With release, stop after the preflight checks, and run failure-command when one fails. The release
                          workflow and the action run this as their own step before the release.
       --attestations KINDS
-                         Attest the release assets and the container images before the tag, with build-provenance, the only
-                         kind. With containers, publish only images that have the attestation.
+                         Attest the release assets and the container images before the tag, with build-provenance, sbom,
+                         or both, separated by commas. With containers, publish only images that have the attestations.
       --attestation-directory PATH
                          The handoff directory with the attestation step. A release with --attestations needs it.
       --attestation-signer OWNER/NAME
@@ -54,7 +54,7 @@ public enum CLI {
     let workingDirectory = directory
     var directory = directory
     var attestationDirectory: URL?
-    var attestations: [String]?
+    var attestations: [Attestation]?
     var attestationSigner: String?
     var positional: [String] = []
 
@@ -91,11 +91,11 @@ public enum CLI {
           attestationSigner = value
         } else if argument == "--attestations" {
           let kinds = value.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
-          guard !kinds.isEmpty, kinds.allSatisfy({ $0 == "build-provenance" }) else {
-            errorOutput("--attestations takes build-provenance, the only kind of attestation, and \"\(value)\" is not that.")
+          guard !kinds.isEmpty, kinds.allSatisfy({ Attestation(rawValue: $0) != nil }) else {
+            errorOutput("--attestations takes build-provenance and sbom, separated by commas or spaces, and not \"\(value)\".")
             return 64
           }
-          attestations = kinds
+          attestations = Attestation.allCases.filter { kinds.contains($0.rawValue) }
         } else {
           // A relative --attestation-directory is relative to the working directory, wherever --root points.
           let base = argument == "--attestation-directory" ? workingDirectory : directory
@@ -129,7 +129,7 @@ public enum CLI {
       return usageError("--attestation-directory is an option of release.", errorOutput)
     }
     if attestations == nil, attestationDirectory != nil || attestationSigner != nil {
-      return usageError("--attestation-directory and --attestation-signer need --attestations build-provenance.", errorOutput)
+      return usageError("--attestation-directory and --attestation-signer need --attestations.", errorOutput)
     }
     if attestations != nil, attestationDirectory == nil, command == "release" {
       return usageError("--attestations needs --attestation-directory, through which a workflow step attests.", errorOutput)
@@ -150,7 +150,8 @@ public enum CLI {
         guard let repository else {
           throw ReleaseError("Attestations need a GitHub repository, and \(configuration.remote) is not one.")
         }
-        return AttestationVerifier(repository: repository, signerRepository: attestationSigner, runner: runner, root: directory)
+        return AttestationVerifier(
+          repository: repository, signerRepository: attestationSigner, kinds: attestations ?? [], runner: runner, root: directory)
       }
       // Downloads and the recovery of images both read release assets.
       let githubFetcher = { (purpose: String) throws -> Fetcher in

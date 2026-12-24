@@ -23,6 +23,8 @@ final class ReadingRunner: CommandRunner, @unchecked Sendable {
 final class FakeAttester: Attester, @unchecked Sendable {
   private let lock = NSLock()
   private var storage: [[String]] = []
+  private var documents: [Data?] = []
+  var kinds: [Attestation] = [.buildProvenance]
   var failure: String?
   var prepareFailure: String?
   /// Runs while attesting, such as to look at the release state or change a file.
@@ -34,13 +36,21 @@ final class FakeAttester: Attester, @unchecked Sendable {
     return storage
   }
 
+  /// The bytes of the SBOM of each call.
+  var sboms: [Data?] {
+    lock.lock()
+    defer { lock.unlock() }
+    return documents
+  }
+
   func prepare() throws {
     if let prepareFailure { throw ReleaseError(prepareFailure) }
   }
 
-  func attest(_ subjects: [AttestationSubject]) throws {
+  func attest(_ subjects: [AttestationSubject], sbom: SBOM?) throws {
     lock.lock()
     storage.append(subjects.map(\.name))
+    documents.append(sbom.flatMap { try? Data(contentsOf: $0.file) })
     lock.unlock()
     try during(subjects)
     if let failure { throw ReleaseError(failure) }
@@ -92,7 +102,7 @@ extension AttestationSubject {
     let subjects = Capture()
     answer(in: directory, with: WorkflowAttester.attested, subjects: subjects)
     let (one, two) = (String(repeating: "1", count: 64), String(repeating: "2", count: 64))
-    try attester.attest([.file("App.zip", sha256: one), .file("widget-1.3.0.assets.json", sha256: two)])
+    try attester.attest([.file("App.zip", sha256: one), .file("widget-1.3.0.assets.json", sha256: two)], sbom: nil)
     #expect(subjects.text == "\(one)  App.zip\n\(two)  widget-1.3.0.assets.json\n")
     #expect(
       runner.calls.map(\.arguments) == [
@@ -108,7 +118,7 @@ extension AttestationSubject {
     let runner = ScriptedRunner()
     let attester = attester(directory, runner: runner, signer: "dblock/swift-package-release")
     answer(in: directory, with: WorkflowAttester.attested, subjects: Capture())
-    try attester.attest([.file("App.zip")])
+    try attester.attest([.file("App.zip")], sbom: nil)
     #expect(
       runner.calls.map(\.arguments) == [
         ["attestation", "verify", "/tmp/a/App.zip", "--repo", "example/widget", "--signer-repo", "dblock/swift-package-release"]
@@ -121,7 +131,7 @@ extension AttestationSubject {
     let runner = ScriptedRunner()
     let attester = attester(directory, runner: runner)
     answer(in: directory, with: WorkflowAttester.failed, subjects: Capture())
-    #expect(thrownError { try attester.attest([.file("App.zip")]) }?.message == "The attestation step failed.")
+    #expect(thrownError { try attester.attest([.file("App.zip")], sbom: nil) }?.message == "The attestation step failed.")
     #expect(runner.calls.isEmpty)
   }
 
@@ -130,7 +140,7 @@ extension AttestationSubject {
     defer { try? FileManager.default.removeItem(at: directory) }
     let attester = attester(directory, timeout: 1)
     #expect(
-      thrownError { try attester.attest([.file("App.zip")]) }?.message
+      thrownError { try attester.attest([.file("App.zip")], sbom: nil) }?.message
         == "The attestation step did not finish within 1 seconds.")
   }
 
@@ -142,7 +152,7 @@ extension AttestationSubject {
     let attester = attester(directory, runner: runner)
     answer(in: directory, with: WorkflowAttester.attested, subjects: Capture())
     #expect(
-      thrownError { try attester.attest([.file("App.zip")]) }?.message
+      thrownError { try attester.attest([.file("App.zip")], sbom: nil) }?.message
         == "App.zip has no valid build provenance attestation from example/widget. gh attestation verify /tmp/a/App.zip --repo example/widget failed with status 1: boom"
     )
   }
@@ -155,9 +165,10 @@ extension AttestationSubject {
     let runner = ReadingRunner()
     let subjects = Capture()
     answer(in: directory, with: WorkflowAttester.attested, subjects: subjects)
-    try attester(directory, runner: runner, signer: "o/n").attest([
-      .file("App.zip"), AttestationSubject(image: "ghcr.io/me/tool", index: index),
-    ])
+    try attester(directory, runner: runner, signer: "o/n").attest(
+      [
+        .file("App.zip"), AttestationSubject(image: "ghcr.io/me/tool", index: index),
+      ], sbom: nil)
     #expect(subjects.text.split(separator: "\n").last.map(String.init) == "\(SHA256.hex(index))  ghcr.io/me/tool")
     #expect(runner.read.last == index)
     let call = try #require(runner.arguments.last)
@@ -178,7 +189,7 @@ extension AttestationSubject {
     defer { try? FileManager.default.removeItem(at: directory) }
     let subjects = (0...1024).map { AttestationSubject.file("\($0).zip") }
     #expect(
-      thrownError { try attester(directory).attest(subjects) }?.message
+      thrownError { try attester(directory).attest(subjects, sbom: nil) }?.message
         == "The release has 1025 files and images, and GitHub attests at most 1024 at once.")
     #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
   }
@@ -189,7 +200,10 @@ extension AttestationSubject {
     #expect(thrownError { try attester.prepare() }?.message == "The attestation directory \(directory.path) does not exist.")
   }
 
-  @Test(arguments: [WorkflowAttester.subjects, WorkflowAttester.ready, WorkflowAttester.attested, WorkflowAttester.failed])
+  @Test(arguments: [
+    WorkflowAttester.subjects, WorkflowAttester.kinds, WorkflowAttester.sbom, WorkflowAttester.ready, WorkflowAttester.attested,
+    WorkflowAttester.failed,
+  ])
   func needsAFreshDirectory(_ name: String) throws {
     let directory = try temporary()
     defer { try? FileManager.default.removeItem(at: directory) }

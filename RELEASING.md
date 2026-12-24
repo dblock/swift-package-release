@@ -63,7 +63,7 @@ Pin both the workflow and `tool-ref` to a release tag of this repository. The jo
 | `version` | empty | `major`, `minor`, `patch`, a version, or a [channel](#prerelease-channels). Empty uses the changelog heading, or the commits with the semantic workflow. |
 | `root` | `.` | The directory that holds the package. |
 | `dry-run` | `false` | [Rehearse](docs/commands.md#dry-run) the release. |
-| `attestations` | empty | [Attest the assets and images](#attesting-release-assets-and-images). |
+| `attestations` | empty | [Attest the assets and images](#attesting-release-assets-and-images), with `build-provenance`, `sbom`, or both. |
 | `publish-containers` | empty | Publish the [images](#publishing-container-images) of a released version instead of releasing. |
 | `git-user-name`, `git-user-email` | `github-actions[bot]` | Author of release commits and tags. The job's token still pushes, and commits are not signed. |
 | `runs-on` | `macos-26` | The runner. |
@@ -158,7 +158,7 @@ jobs:
 ```
 
 - The workflow passes `--attestations` to `spr`, runs `actions/attest`, and `spr` checks each file and image before it tags. See [Attestations](docs/commands.md#attestations).
-- Only the attestation step can request an OIDC token. `spr` and your commands never can.
+- Only the attestation steps can request an OIDC token. `spr` and your commands never can.
 - The workflow checks with `--signer-repo` set to `tool-repository`, so keep that the repository of the reusable workflow.
 - It needs `assets` in `spr.json`. Swift Package Manager builds from the tag, so the source is not attested.
 - Attestations need a public repository, or GitHub Enterprise Cloud for a private one.
@@ -172,6 +172,26 @@ Check an asset or an image with the GitHub CLI. For a private image, log in to i
 ```sh
 gh attestation verify <file> --repo <owner>/<name> --signer-repo dblock/swift-package-release
 gh attestation verify oci://ghcr.io/<owner>/<image>:1.3.0 --repo <owner>/<name> --signer-repo dblock/swift-package-release
+```
+
+#### Attesting an SBOM
+
+Set [`sbom` in `spr.json`](docs/configuration.md#sbom) to the SBOM that your project builds, and add the kind.
+
+```yaml
+attestations: build-provenance sbom
+```
+
+- `sbom` alone signs only the SBOM, without build provenance.
+- One SBOM is signed for every file and image of the release, and the inventory. It should describe all of them, including the operating system packages of the images. `spr` cannot tell that they are missing.
+- Without `sbom` in `spr.json`, the release stops before it changes anything.
+- With `publish-containers`, the inventory and each image need an attestation of every kind in `attestations`. `spr` uses the `sbom` of `spr.json` at the released tag, so you can rename or remove it later.
+
+`gh attestation verify` checks build provenance by default, so name the type of the SBOM: `https://spdx.dev/Document/v2.3` for SPDX 2.3, or `https://cyclonedx.org/bom` for CycloneDX.
+
+```sh
+gh attestation verify <file> --repo <owner>/<name> --signer-repo dblock/swift-package-release --predicate-type https://spdx.dev/Document/v2.3
+gh attestation verify oci://ghcr.io/<owner>/<image>:1.3.0 --repo <owner>/<name> --signer-repo dblock/swift-package-release --predicate-type https://spdx.dev/Document/v2.3
 ```
 
 ## Releasing Files Built by Other Jobs

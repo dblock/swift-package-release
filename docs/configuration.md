@@ -16,6 +16,7 @@
 | [Test before releasing](#validation) | `validation` |
 | [Choose where to publish](#destinations) | `destinations` |
 | [Attach built files](#release-assets) | `package-command`, `assets`, `artifact-check-command`, `download` |
+| [Attach an SBOM](#sbom) | `sbom` |
 | [Push container images](#container-images) | `containers` |
 | [Release from commit messages](#semantic-workflow) | `workflow` |
 | [Notify](#callbacks) | `success-command`, `failure-command` |
@@ -110,6 +111,7 @@ Attach files that the project builds, such as an XCFramework archive for a `bina
 | `package-command` | Builds the files, on the release commit, before the tag. Optional with [`download`](#downloads). |
 | `assets` | Globs for the files to attach, relative to the package root. |
 | `artifact-check-command` | Checks copies of the files, such as by unpacking one and comparing its checksum. |
+| `sbom` | Path of an [SBOM](#sbom) to attach too. Optional. |
 
 `assets` and `artifact-check-command` go together with `package-command` or `download`, and need the `github` destination. Both commands run in the package root and must not change the checkout.
 
@@ -132,6 +134,27 @@ The GitHub Release also gets an inventory, `<name>-<version>.assets.json`, with 
 - A failed build or check undoes the release commit, and nothing is published.
 - If attaching fails, the copies are kept and their directory is printed. Run the release again to [finish it](commands.md#safe-rerun). Make `package-command` give the same bytes each time, or see [Recovery](../RELEASING.md#recovery).
 - To attest the files, see [Attesting Release Assets and Images](../RELEASING.md#attesting-release-assets-and-images).
+
+## SBOM
+
+Attach a software bill of materials (SBOM) that the project builds. `spr` does not make one.
+
+```json
+{
+  "package-command": ["scripts/build-release", "{release-version}"],
+  "artifact-check-command": ["scripts/check-release", "{artifact-directory}"],
+  "assets": [".build/dist/*.tar.gz"],
+  "sbom": ".build/dist/tool.spdx.json"
+}
+```
+
+- `sbom` is the path of one file, not a glob, relative to the package root. It needs `assets`, and the file comes from `package-command` or `download`.
+- The file is SPDX 2 JSON, or CycloneDX JSON with a `serialNumber` and a `specVersion`, and at most 16 MiB. It cannot be a symbolic link, or in a linked directory.
+- A missing, larger, or other file stops the release before anything is published, and a dry run too.
+- It is a release asset, also without attestations: the inventory lists it, and it is never replaced. It is attached once when a glob in `assets` matches it too.
+- To sign it for every asset and image, use the `sbom` kind of [attestation](../RELEASING.md#attesting-an-sbom).
+- Many tools write the time and a random identifier into an SBOM. Take the time from `SOURCE_DATE_EPOCH`, and derive the SPDX `documentNamespace` or the CycloneDX `serialNumber` from the version, so that a [rerun](commands.md#safe-rerun) builds the same bytes.
+- For container images, include the packages of the operating system in the image. `spr` does not compare the SBOM with the files, so it cannot tell that they are missing.
 
 ## Downloads
 

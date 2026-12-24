@@ -1,5 +1,21 @@
 import Foundation
 
+/// A kind of attestation, which `--attestations` names.
+public enum Attestation: String, CaseIterable, Sendable {
+  /// Which workflow run published a file or an image.
+  case buildProvenance = "build-provenance"
+  /// Which SBOM describes a file or an image.
+  case sbom
+
+  /// How messages name an attestation of this kind.
+  var title: String {
+    switch self {
+    case .buildProvenance: return "build provenance"
+    case .sbom: return "SBOM"
+    }
+  }
+}
+
 /// A file or a container image that a release publishes, and that an attestation covers.
 public struct AttestationSubject: Equatable, Sendable {
   /// What `gh attestation verify` reads to find the attestation, which GitHub looks up by SHA-256.
@@ -40,18 +56,32 @@ public struct AttestationVerifier: Sendable {
   public let repository: String
   /// The repository of the reusable workflow that signs the attestations, when it is not `repository`.
   public let signerRepository: String?
+  /// The kinds that every subject needs.
+  public let kinds: [Attestation]
   public let runner: CommandRunner
   public let root: URL
 
-  public init(repository: String, signerRepository: String? = nil, runner: CommandRunner, root: URL) {
+  public init(
+    repository: String, signerRepository: String? = nil, kinds: [Attestation] = [.buildProvenance], runner: CommandRunner, root: URL
+  ) {
     self.repository = repository
     self.signerRepository = signerRepository
+    self.kinds = kinds
     self.runner = runner
     self.root = root
   }
 
-  /// Throws at the first subject without a valid attestation.
-  public func verify(_ subjects: [AttestationSubject]) throws {
+  /// Throws at the first subject without a valid attestation of each kind. The `sbom` kind needs the SBOM, for its format. What the
+  /// attestation says is not compared with it.
+  public func verify(_ subjects: [AttestationSubject], sbom: SBOM? = nil) throws {
+    let predicates = try kinds.map { kind -> (kind: Attestation, options: [String]) in
+      switch kind {
+      case .buildProvenance: return (kind, [])
+      case .sbom:
+        guard let sbom else { throw ReleaseError("There is no SBOM to check the attestations with.") }
+        return (kind, ["--predicate-type", sbom.predicateType])
+      }
+    }
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spr-attested-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -65,10 +95,12 @@ public struct AttestationVerifier: Sendable {
         try index.write(to: file, options: .withoutOverwriting)
       }
       let signer = signerRepository.map { ["--signer-repo", $0] } ?? []
-      do {
-        try runner.output("gh", ["attestation", "verify", file.path, "--repo", repository] + signer, in: root)
-      } catch let error as ReleaseError {
-        throw ReleaseError("\(subject.name) has no valid build provenance attestation from \(repository). \(error.message)")
+      for (kind, options) in predicates {
+        do {
+          try runner.output("gh", ["attestation", "verify", file.path, "--repo", repository] + signer + options, in: root)
+        } catch let error as ReleaseError {
+          throw ReleaseError("\(subject.name) has no valid \(kind.title) attestation from \(repository). \(error.message)")
+        }
       }
     }
   }
@@ -76,21 +108,30 @@ public struct AttestationVerifier: Sendable {
 
 /// Attests the files a release attaches and the images it publishes, before anything is tagged or pushed.
 public protocol Attester: Sendable {
+  /// The kinds of attestation to make. `sbom` needs a configured SBOM.
+  var kinds: [Attestation] { get }
   /// Checks that attesting can work, before the release changes anything.
   func prepare() throws
-  /// Attests the subjects and checks the attestations. Throws when either fails, so that the release stops before the tag.
-  func attest(_ subjects: [AttestationSubject]) throws
+  /// Attests the subjects and checks the attestations. Throws when either fails, so that the release stops before the tag. The SBOM is
+  /// the retained copy, when the release has one.
+  func attest(_ subjects: [AttestationSubject], sbom: SBOM?) throws
 }
 
 extension Attester {
+  public var kinds: [Attestation] { [.buildProvenance] }
   public func prepare() throws {}
 }
 
 /// Hands the subjects to an attestation step of the workflow through a directory, waits for its outcome, then checks each subject
 /// with `gh attestation verify`. GitHub creates attestations only from a workflow step, such as `actions/attest`, so `spr` writes
-/// the checksums to `subjects`, creates `ready`, and waits until the step's job creates `attested` or `failed`.
+/// the checksums to `subjects`, the kinds to `kinds`, and the path of the SBOM to `sbom`, creates `ready`, and waits until the step's
+/// job creates `attested` or `failed`.
 public struct WorkflowAttester: Attester {
   public static let subjects = "subjects"
+  /// The kinds to sign, one on each line.
+  public static let kinds = "kinds"
+  /// The path of the SBOM, only for the `sbom` kind.
+  public static let sbom = "sbom"
   public static let ready = "ready"
   public static let attested = "attested"
   public static let failed = "failed"
@@ -101,6 +142,7 @@ public struct WorkflowAttester: Attester {
   public let verifier: AttestationVerifier
   public let timeout: TimeInterval
   public let interval: TimeInterval
+  public var kinds: [Attestation] { verifier.kinds }
 
   public init(
     directory: URL, verifier: AttestationVerifier, timeout: TimeInterval = 30 * 60, interval: TimeInterval = 1
@@ -116,21 +158,28 @@ public struct WorkflowAttester: Attester {
     guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
       throw ReleaseError("The attestation directory \(directory.path) does not exist.")
     }
-    for name in [Self.subjects, Self.ready, Self.attested, Self.failed] {
+    for name in [Self.subjects, Self.kinds, Self.sbom, Self.ready, Self.attested, Self.failed] {
       guard !FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) else {
         throw ReleaseError("The attestation directory \(directory.path) already has \(name). Use an empty directory for each release.")
       }
     }
   }
 
-  public func attest(_ subjects: [AttestationSubject]) throws {
+  public func attest(_ subjects: [AttestationSubject], sbom: SBOM?) throws {
     try prepare()
+    // Without an SBOM, `actions/attest` would sign build provenance instead.
+    if kinds.contains(.sbom), sbom == nil { throw ReleaseError("The release has no SBOM to attest.") }
     guard subjects.count <= Self.limit else {
       throw ReleaseError("The release has \(subjects.count) files and images, and GitHub attests at most \(Self.limit) at once.")
     }
     do {
       try Data(AttestationSubject.checksums(subjects).utf8).write(
         to: directory.appendingPathComponent(Self.subjects), options: .withoutOverwriting)
+      try Data(kinds.map { $0.rawValue + "\n" }.joined().utf8).write(
+        to: directory.appendingPathComponent(Self.kinds), options: .withoutOverwriting)
+      if kinds.contains(.sbom), let sbom {
+        try Data((sbom.file.path + "\n").utf8).write(to: directory.appendingPathComponent(Self.sbom), options: .withoutOverwriting)
+      }
       // Created after the list is complete, so that the step never reads a partial list.
       try Data().write(to: directory.appendingPathComponent(Self.ready), options: .withoutOverwriting)
     } catch {
@@ -147,6 +196,6 @@ public struct WorkflowAttester: Attester {
       }
       Thread.sleep(forTimeInterval: interval)
     }
-    try verifier.verify(subjects)
+    try verifier.verify(subjects, sbom: sbom)
   }
 }

@@ -10,7 +10,7 @@ spr release next            # the next build of a prerelease channel
 spr release --dry-run       # rehearse, and publish nothing
 ```
 
-`spr release [major|minor|patch|X.Y.Z|CHANNEL] [--dry-run] [--date YYYY/MM/DD] [--root PATH] [--attestations build-provenance --attestation-directory PATH [--attestation-signer OWNER/NAME]]`
+`spr release [major|minor|patch|X.Y.Z|CHANNEL] [--dry-run] [--date YYYY/MM/DD] [--root PATH] [--attestations KINDS --attestation-directory PATH [--attestation-signer OWNER/NAME]]`
 
 | Option | Meaning |
 | ------ | ------- |
@@ -43,15 +43,24 @@ The exit status is 0 on success, 1 when a check or a step failed, and 64 for a u
 
 ### Attestations
 
-`--attestations build-provenance` needs a workflow step that signs the attestations, so use the `attestations` input of the [reusable workflow or action](../RELEASING.md#attesting-release-assets-and-images). `build-provenance` is the only kind. It needs `assets` in `spr.json`. It covers the assets, their inventory, and each [container image](configuration.md#container-images) that the release publishes.
+`--attestations` needs a workflow step that signs the attestations, so use the `attestations` input of the [reusable workflow or action](../RELEASING.md#attesting-release-assets-and-images). It needs `assets` in `spr.json`. It covers the assets, their inventory, and each [container image](configuration.md#container-images) that the release publishes.
+
+| Kind | What It Says |
+| --- | --- |
+| `build-provenance` | Which workflow run published the file or image. |
+| `sbom` | Which [SBOM](configuration.md#sbom) describes the file or image. Needs `sbom` in `spr.json`. |
+
+Separate kinds with commas or spaces. `sbom` alone signs only the SBOM, and `build-provenance,sbom` signs both.
 
 To write such a step yourself, also pass `--attestation-directory PATH`, an existing directory without the files below, relative to the current directory.
 
-1. After checking the assets and the registries, `spr` writes the subjects to `subjects`, creates `ready`, and waits up to 30 minutes for `attested` or `failed`.
-2. After `attested`, it checks each file and image with `gh attestation verify <file> --repo <owner/name>`, using `GITHUB_REPOSITORY` or the remote, then tags. `--attestation-signer OWNER/NAME` adds `--signer-repo`, for attestations that a reusable workflow in another repository signs.
+1. After checking the assets and the registries, `spr` writes the subjects to `subjects` and the kinds to `kinds`, creates `ready`, and waits up to 30 minutes for `attested` or `failed`.
+2. After `attested`, it checks each kind for each file and image with `gh attestation verify <file> --repo <owner/name>`, and `--predicate-type` for an SBOM, using `GITHUB_REPOSITORY` or the remote, then tags. `--attestation-signer OWNER/NAME` adds `--signer-repo`, for attestations that a reusable workflow in another repository signs.
 3. After `failed`, a failed check, or the wait, it undoes the release commit and publishes nothing.
 
 `subjects` has one `<sha256>  <name>` line for each file and image, as `actions/attest` takes in `subject-checksums`, and at most 1024 of them. An image is named `<registry>/<repository>`, and its checksum is the digest of its index, which is the digest that the registry reports. `spr` computes it from the assets it keeps, before it pushes anything.
+
+`kinds` has one kind on each line. Create `attested` only after signing all of them. For the `sbom` kind, `sbom` has the path of the copy that `spr` attaches, for `sbom-path` of `actions/attest`, which signs one kind in a step. With an empty `sbom-path` it signs build provenance instead, so do not run the step then.
 
 ### Dry Run
 
@@ -200,7 +209,7 @@ spr containers 1.3.0 --attestations build-provenance    # publish only images th
 
 This publishes the [container images](configuration.md#container-images) of a released version to the registries that lack them, such as after a registry failed. It reads the assets from the GitHub Release, and publishes only files that match its inventory, which must name the commit of the version's tag. It changes nothing in the checkout. It needs the GitHub CLI and `GH_TOKEN` or a `gh` login.
 
-With `--attestations build-provenance`, it checks the attestation of the release's inventory, and of each image by its digest, before it pushes any, and signs nothing. An inventory or image without one stops the command, such as one of an entry added to `containers` since the release, or of a release made without attestations. `--attestation-signer OWNER/NAME` is as for [`spr release`](#attestations).
+With `--attestations`, it checks the attestations of the release's inventory, and of each image by its digest, before it pushes any, and signs nothing. For the `sbom` kind, it downloads the SBOM that `spr.json` names at the tag, which the inventory must list. It does not matter if `sbom` changed since. An inventory or image without an attestation stops the command, such as one of an entry added to `containers` since the release, or of a release made without attestations. `--attestation-signer OWNER/NAME` is as for [`spr release`](#attestations).
 
 ## Index
 

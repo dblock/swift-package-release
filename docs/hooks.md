@@ -49,6 +49,8 @@ A hook gets a `ReleaseHookContext` with the `step`, the `plan` of the release, `
 
 A build of a [prerelease channel](commands.md#prerelease-channels) runs `prepare` when there are version references or `prepare` hooks, and no `next` or `publish`. A rerun that [finishes a release](commands.md#safe-rerun) runs the hooks of the steps it still performs.
 
+`context.sourceDateEpoch` is the value of `SOURCE_DATE_EPOCH` that the build and package commands get, for a hook that builds a file such as an [SBOM](configuration.md#sbom). It is the same in a rerun. It is set for the steps up to `build`, and nil for later ones.
+
 ## Edits and Failures
 
 Files that hooks around `prepare` change go into the release commit, and files that hooks before `next` change go into the development commit. Other hooks must leave files unchanged. A hook may only change files in the directory of the package.
