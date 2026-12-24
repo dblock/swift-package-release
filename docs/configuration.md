@@ -90,6 +90,7 @@ Build each image as a `docker save` or OCI layout archive, one per file, such as
 - A version tag that holds another image stops the release before its tag. See [Container Images](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#container-images) for the tag and credential rules.
 - Images are limited to 2 GiB unpacked. gzip layers are pushed as they are, and zstd is refused.
 - If a registry fails after the release, run [`spr containers <version>`](commands.md#containers). Keep an entry's `images` as they were at the release tag, or it refuses. It accepts assets of up to 1 GiB.
+- To attest the images, see [Attesting Release Assets and Images](../RELEASING.md#attesting-release-assets-and-images).
 - `ghcr.io` creates a package on the first push. Link it to the repository and set its visibility in the package settings. If it answers 401 or 403 when `spr` lists the tags of a package that does not exist yet, `spr` stops, so push the first image by hand or check the token's permissions.
 
 ## Release Assets
@@ -130,7 +131,7 @@ The GitHub Release also gets an inventory, `<name>-<version>.assets.json`, with 
 
 - A failed build or check undoes the release commit, and nothing is published.
 - If attaching fails, the copies are kept and their directory is printed. Run the release again to [finish it](commands.md#safe-rerun). Make `package-command` give the same bytes each time, or see [Recovery](../RELEASING.md#recovery).
-- To attest the files, see [Attesting Release Assets](../RELEASING.md#attesting-release-assets).
+- To attest the files, see [Attesting Release Assets and Images](../RELEASING.md#attesting-release-assets-and-images).
 
 ## Downloads
 

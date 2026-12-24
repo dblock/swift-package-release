@@ -63,6 +63,9 @@ public protocol ContainerPublishing: Sendable {
   func preview(_ version: Version) throws
   /// Before the tag: checks that the images can be read, and that publishing them would not replace a version.
   func check(_ version: Version, directory: URL, assets: [String]) throws
+  /// The images that `publish` pushes for these assets, by the digest that each has in its registry. Contacts no registry. Empty for
+  /// a prerelease, which publishes none.
+  func attestationSubjects(_ version: Version, directory: URL, assets: [String]) throws -> [AttestationSubject]
   /// After the GitHub Release: pushes the images and their tags, and reads the tags back.
   func publish(_ version: Version, directory: URL, assets: [String]) throws
 }
@@ -115,6 +118,13 @@ public struct ContainerPublisher: ContainerPublishing {
       let (images, index) = try read(target, directory: directory, assets: assets)
       if !version.isPrerelease { _ = try plan(version, index: index, in: registry(target), name: target.name) }
       report("Checked the container images for \(target.name), \(images.map(\.platform).sorted().joined(separator: ", ")).")
+    }
+  }
+
+  public func attestationSubjects(_ version: Version, directory: URL, assets: [String]) throws -> [AttestationSubject] {
+    guard !version.isPrerelease else { return [] }
+    return try targets.map { target in
+      AttestationSubject(image: target.name, index: try read(target, directory: directory, assets: assets).1.data)
     }
   }
 

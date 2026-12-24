@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.3.1 (Next)
+## 0.4.0 (Next)
 
+- [#51](https://github.com/dblock/swift-package-release/pull/51): Attestations also cover each container image, by its index digest, before the tag and before anything is pushed. `spr containers` takes `--attestations`, to publish only images that have them, from an inventory that has them - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

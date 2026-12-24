@@ -35,7 +35,7 @@ Keep the executable in a package of its own, so that the released package gains 
 | `prepare` | Dating the changelog and setting the version references. | Runs |
 | `validate` | The `validation` commands. | Runs |
 | `commit` | The release commit, when there is something to commit. | Runs |
-| `build` | Building, attesting and checking the assets, when `spr.json` has `assets`. | Runs |
+| `build` | Building, checking and attesting the assets, and attesting the container images, when `spr.json` has `assets`. | Runs |
 | `tag` | Tagging the release. | Skips |
 | `push` | Pushing the release commit and the tag. | Skips |
 | `host` | The GitHub Release and its assets. | Skips |

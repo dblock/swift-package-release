@@ -32,7 +32,7 @@ on:
         type: string
         default: .
       attestations:
-        description: 'Kinds of attestation of the release assets and their inventory, made before the tag is pushed. build-provenance is the only kind. Separate kinds with commas or spaces. Empty attests nothing. Needs assets in spr.json, and `id-token: write` and `attestations: write` in the calling workflow.'
+        description: 'Kinds of attestation of the release assets, their inventory, and the container images, made before the tag is pushed. build-provenance is the only kind. Separate kinds with commas or spaces. With publish-containers, only images that have the attestation are published. Empty attests nothing. Needs assets in spr.json, and `id-token: write` and `attestations: write` in the calling workflow.'
         type: string
         default: ''
       publish-containers:
@@ -163,11 +163,14 @@ jobs:
         if: inputs.publish-containers != ''
         env:
           SPR_VERSION: ${{ inputs.publish-containers }}
+          SPR_REPOSITORY: ${{ inputs.tool-repository }}
+          SPR_ATTESTATIONS: ${{ inputs.attestations }}
           SPR_CONTAINER_USERNAME: ${{ secrets.container-username }}
           SPR_CONTAINER_TOKEN: ${{ secrets.container-token }}
         run: |
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
-            "$RUNNER_TEMP/spr/.build/release/spr" containers "$SPR_VERSION" --root "$SPR_ROOT" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"}
+            "$RUNNER_TEMP/spr/.build/release/spr" containers "$SPR_VERSION" --root "$SPR_ROOT" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"} \
+            ${SPR_ATTESTATIONS:+--attestations "$SPR_ATTESTATIONS" --attestation-signer "$SPR_REPOSITORY"}
       # Stops before anything is prepared when the checkout, push access, repository rules, or a registry would stop the release.
       # A release that stops here runs `failure-command`; the steps after it are skipped, so it runs once.
       - name: Preflight
@@ -196,7 +199,7 @@ jobs:
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
             "$spr" release ${SPR_VERSION_INPUT:+"$SPR_VERSION_INPUT"} --root "$SPR_ROOT" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"} ${attestations[@]+"${attestations[@]}"}
       # GitHub creates attestations only from a step, so spr runs in the background, and waits after checking the assets and before
-      # the tag for the next steps to attest them. See "Attesting Release Assets" in RELEASING.
+      # the tag for the next steps to attest them. See "Attesting Release Assets and Images" in RELEASING.
       - name: Release Until Attestation
         id: start
         if: inputs.publish-containers == '' && inputs.attestations != '' && !inputs.dry-run
@@ -225,13 +228,13 @@ jobs:
           echo "$printed" > "$handoff/printed"
           head -c "$printed" "$handoff/log"
           if [ ! -e "$handoff/ready" ]; then exit "$(cat "$handoff/status")"; fi
-          { echo 'subjects<<SPR_SUBJECTS'; cat "$handoff/subjects"; echo 'SPR_SUBJECTS'; echo 'ready=true'; } >> "$GITHUB_OUTPUT"
-      - name: Attest Release Assets
+          { echo "subjects=$handoff/subjects"; echo 'ready=true'; } >> "$GITHUB_OUTPUT"
+      - name: Attest Release Assets and Images
         id: attest
         if: steps.start.outputs.ready == 'true'
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: ${{ steps.start.outputs.subjects }}
+          subject-checksums: ${{ steps.start.outputs.subjects }}
       - name: Finish Release
         if: ${{ always() && steps.start.outputs.ready == 'true' }}
         env:

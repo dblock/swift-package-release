@@ -25,11 +25,13 @@ struct ContainerReleaseTests {
   }
 
   private func workflow(
-    _ repository: TestRepository, registry: FakeRegistry, host: FakeHost = FakeHost(), fetcher: Fetcher? = nil, capture: Capture = Capture()
+    _ repository: TestRepository, registry: FakeRegistry, host: FakeHost = FakeHost(), fetcher: Fetcher? = nil, attester: Attester? = nil,
+    capture: Capture = Capture()
   ) throws -> ReleaseWorkflow {
     let configuration = try Configuration.load(from: repository.work)
     return ReleaseWorkflow(
       root: repository.work, configuration: configuration, runner: ProcessRunner(), host: host, fetcher: fetcher,
+      attester: attester,
       containers: ContainerPublisher(
         targets: configuration.containers, runner: ProcessRunner(), registry: { _ in registry }, report: capture.reporter),
       report: capture.reporter)
@@ -89,6 +91,109 @@ struct ContainerReleaseTests {
     #expect(try position("Checked the container images for ghcr.io/me/tool, linux/amd64.") < position("Committed "))
     #expect(try position("Created the GitHub Release") < position("Published ghcr.io/me/tool"))
     #expect(try position("Published ghcr.io/me/tool") < position("Released 1.3.0."))
+  }
+
+  /// The digest of the index of `ImageArchive.saved()`. It changes only when the bytes that `spr` pushes change, and then the
+  /// attestations of released images no longer match what `spr containers` pushes.
+  static let digest = "sha256:409f08ff023f5523796a855c2a05e8a7a6ab6bf97bcbd7d9b30fb9fe92e21255"
+
+  @Test func attestsTheImagesByTheirDigestInTheRegistryBeforeTheTag() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let registry = FakeRegistry()
+    let attester = FakeAttester()
+    let digests = Capture()
+    let work = repository.work
+    attester.during = { subjects in
+      #expect(registry.writes.isEmpty)
+      let tags = try ProcessRunner().output("git", ["tag", "--list", "1.3.0"], in: work)
+      #expect(tags.isEmpty)
+      for subject in subjects where subject.file == nil { digests.reporter("sha256:" + subject.sha256) }
+    }
+    let capture = Capture()
+    _ = try workflow(repository, registry: registry, attester: attester, capture: capture).run(
+      bump: nil, date: "2026/12/15", dryRun: false)
+    #expect(attester.attested == [["image.tar", "remote-1.3.0.assets.json", "ghcr.io/me/tool"]])
+    #expect(digests.lines == [Self.digest])
+    #expect(registry.digest("1.3.0") == Self.digest)
+    #expect(capture.text.contains("Attested image.tar, remote-1.3.0.assets.json, ghcr.io/me/tool, and checked the attestations."))
+  }
+
+  @Test func publishesNothingWhenAttestingAnImageFails() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let registry = FakeRegistry()
+    let host = FakeHost()
+    let attester = FakeAttester()
+    attester.failure = "The attestation step failed."
+    let error = thrownError {
+      _ = try workflow(repository, registry: registry, host: host, attester: attester).run(bump: nil, date: "2026/12/15", dryRun: false)
+    }
+    #expect(error?.message == "The attestation step failed. Undid the release commit, which was not pushed.")
+    #expect(registry.writes.isEmpty)
+    #expect(host.releases.isEmpty)
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") == nil)
+  }
+
+  @Test func signsNothingForAnImageThatARegistryRefuses() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let registry = FakeRegistry()
+    registry.seed("1.3.0")
+    let attester = FakeAttester()
+    #expect(
+      thrownError { _ = try workflow(repository, registry: registry, attester: attester).run(bump: nil, date: "2026/12/15", dryRun: false) }
+        != nil)
+    #expect(attester.attested.isEmpty)
+  }
+
+  @Test func attestsNoImageOfAPrerelease() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let attester = FakeAttester()
+    _ = try workflow(repository, registry: FakeRegistry(), attester: attester).run(
+      bump: .exact(#require(Version("1.3.0-beta.1"))), date: "2026/12/15", dryRun: false)
+    #expect(attester.attested == [["image.tar", "remote-1.3.0-beta.1.assets.json"]])
+  }
+
+  /// The rerun builds the assets again from the tagged commit, also after the branch advanced, and attests what it publishes.
+  @Test func attestsTheImagesAgainWhenARerunFinishesARelease() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let registry = FakeRegistry()
+    let host = FakeHost()
+    host.failToCreate = true
+    let attester = FakeAttester()
+    let digests = Capture()
+    attester.during = { subjects in
+      for subject in subjects where subject.file == nil { digests.reporter(subject.sha256) }
+    }
+    let error = thrownError {
+      _ = try workflow(repository, registry: registry, host: host, attester: attester).run(bump: nil, date: "2026/12/15", dryRun: false)
+    }
+    #expect(error != nil)
+    #expect(registry.writes.isEmpty)
+    host.failToCreate = false
+    try repository.write("later.txt", "later")
+    try repository.commit("Add a file")
+    _ = try workflow(repository, registry: registry, host: host, attester: attester).run(
+      bump: .exact(#require(Version("1.3.0"))), date: "2026/12/15", dryRun: false)
+    #expect(attester.attested == Array(repeating: ["image.tar", "remote-1.3.0.assets.json", "ghcr.io/me/tool"], count: 2))
+    #expect(Set(digests.lines.map { "sha256:" + $0 }) == [Self.digest])
+    #expect(registry.digest("1.3.0") == Self.digest)
+  }
+
+  @Test func aDryRunSaysItWouldAttestTheImages() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let attester = FakeAttester()
+    let capture = Capture()
+    _ = try workflow(repository, registry: FakeRegistry(), attester: attester, capture: capture).run(
+      bump: nil, date: "2026/12/15", dryRun: true)
+    #expect(
+      capture.text.contains(
+        "Before the tag, the assets, their inventory, and the container images would be attested, and the attestations checked."))
+    #expect(attester.attested.isEmpty)
   }
 
   @Test func undoesTheReleaseCommitWhenARegistryHoldsAnotherImage() throws {
@@ -186,8 +291,36 @@ struct ContainerReleaseTests {
     let good = try fetcher(image, commit: commit)
     try workflow(repository, registry: registry, fetcher: good).publishContainers(version: version, dryRun: true)
     #expect(registry.writes.isEmpty)
-    try workflow(repository, registry: registry, fetcher: good).publishContainers(version: version, dryRun: false)
-    #expect(registry.digest("latest") != nil)
+
+    // With attestations asked for, an image is only pushed when it and the inventory have one.
+    let inventoryName = "remote-1.3.0.assets.json"
+    let released = try #require(good.releaseFiles.first { $0.name == inventoryName }).data
+    func publish(_ fetcher: FakeFetcher, gh: ReadingRunner) throws {
+      try workflow(repository, registry: registry, fetcher: fetcher).publishContainers(
+        version: version, dryRun: false,
+        attestations: AttestationVerifier(repository: "example/widget", runner: gh, root: repository.work))
+    }
+    let index = try #require(Self.digest.split(separator: ":").last).description
+    for (refused, name) in [(SHA256.hex(released), inventoryName), (index, "ghcr.io/me/tool")] {
+      let message = thrownError { try publish(good, gh: ReadingRunner(refusing: refused)) }?.message
+      #expect(message?.hasPrefix("\(name) has no valid build provenance attestation from example/widget. ") == true, "\(message ?? "")")
+    }
+    #expect(registry.writes.isEmpty)
+
+    // The bytes of the release are checked, before they are read and when no image matches.
+    for text in ["not an inventory", #"{"name":"remote","version":"1.3.0","commit":"\#(commit)","assets":[]}"#] {
+      let replaced = FakeFetcher()
+      replaced.releaseFiles = [FetchedFile(name: inventoryName, data: Data(text.utf8))]
+      let gh = ReadingRunner(refusing: SHA256.hex(Data(text.utf8)))
+      #expect(thrownError { try publish(replaced, gh: gh) }?.message.hasPrefix("\(inventoryName) has no valid") == true)
+      #expect(gh.read == [Data(text.utf8)])
+    }
+    #expect(registry.writes.isEmpty)
+
+    let gh = ReadingRunner()
+    try publish(good, gh: gh)
+    #expect(gh.read.map { $0.map { SHA256.hex($0) } } == [SHA256.hex(released), index])
+    #expect(registry.digest("latest") == Self.digest)
     #expect(
       thrownError {
         try workflow(repository, registry: registry, fetcher: good).publishContainers(version: Version("9.0.0")!, dryRun: false)
@@ -285,5 +418,9 @@ struct ContainerReleaseTests {
     _ = try workflow.run(bump: nil, date: "2026/12/15", dryRun: true, channel: "next")
     #expect(registry.writes.isEmpty)
     #expect(!capture.text.contains("container"))
+    let attester = FakeAttester()
+    _ = try self.workflow(repository, registry: registry, attester: attester).run(
+      bump: nil, date: "2026/12/15", dryRun: false, channel: "next")
+    #expect(attester.attested == [["image.tar", "remote-1.3.0-next.1.assets.json"]])
   }
 }
