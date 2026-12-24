@@ -1,7 +1,6 @@
 import Foundation
 
-/// The software bill of materials that a project builds and a release publishes: SPDX 2 JSON or CycloneDX JSON, the documents that
-/// `actions/attest` signs.
+/// The software bill of materials that a release publishes: SPDX 2 JSON or CycloneDX JSON, the documents that `actions/attest` signs.
 public struct SBOM: Equatable, Sendable {
   /// The largest document that `actions/attest` accepts.
   static let limit = 16 * 1024 * 1024

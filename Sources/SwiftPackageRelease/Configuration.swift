@@ -23,6 +23,30 @@ public struct Configuration: Equatable, Sendable {
     case container
   }
 
+  /// Where the software bill of materials (SBOM) of a release comes from.
+  public enum SBOMSource: Equatable, Sendable {
+    /// The path, relative to the root, of the SBOM that the project builds.
+    case path(String)
+    /// An SBOM that `spr` generates, which lists the Swift packages that the release depends on.
+    case generate(SBOMFormat)
+
+    static let generatedName = "sbom.cdx.json"
+
+    /// The name of the asset.
+    var fileName: String {
+      switch self {
+      case .path(let path): return (path as NSString).lastPathComponent
+      case .generate(.cyclonedx): return Self.generatedName
+      }
+    }
+  }
+
+  /// A format of a generated SBOM.
+  public enum SBOMFormat: String, CaseIterable, Sendable {
+    /// CycloneDX JSON.
+    case cyclonedx
+  }
+
   /// A tag that moves to each release of its line.
   public enum FloatingTag: String, CaseIterable, Sendable {
     /// `v1`, moved by every release of major version 1.
@@ -110,8 +134,8 @@ public struct Configuration: Equatable, Sendable {
   public var destinations: [Destination] = [.github]
   /// Globs, relative to the root, of the files the package command builds, which are attached to the GitHub Release.
   public var assets: [String] = []
-  /// The path, relative to the root, of the SBOM that the project builds, which is attached to the GitHub Release as an asset.
-  public var sbom: String?
+  /// The SBOM that is attached to the GitHub Release as an asset. None by default.
+  public var sbom: SBOMSource?
   /// The command that builds the assets, run in the root on the release commit before it is tagged.
   public var packageCommand: [String]?
   /// The command that checks the retained copies of the assets before the release commit is tagged.
@@ -355,6 +379,11 @@ extension Configuration: Decodable {
     }
     guard publishes(to: .github) else { throw invalid("the container destination needs the github destination.") }
     guard !assets.isEmpty else { throw invalid("the container destination needs assets, which hold the images.") }
+    if case .generate = sbom {
+      throw invalid(
+        "sbom with generate lists only Swift packages, so a release of container images needs the path of an SBOM that the project builds."
+      )
+    }
     guard container.contains(key("containers")) else { throw invalid("the container destination needs containers.") }
     var list = try container.nestedUnkeyedContainer(forKey: key("containers"))
     var seen: Set<String> = []
@@ -452,6 +481,18 @@ extension Configuration: Decodable {
     return command
   }
 
+  private static func sbom(_ container: KeyedDecodingContainer<AnyKey>, _ key: AnyKey) throws -> SBOMSource? {
+    guard container.contains(key), try !container.decodeNil(forKey: key) else { return nil }
+    if let path = try? container.decode(String.self, forKey: key) { return .path(try SBOM.path(path)) }
+    if let object = try? container.nestedContainer(keyedBy: AnyKey.self, forKey: key), object.allKeys.map(\.stringValue) == ["generate"],
+      let format = (try? object.decode(String.self, forKey: AnyKey(stringValue: "generate")!)).flatMap(SBOMFormat.init)
+    {
+      return .generate(format)
+    }
+    throw ReleaseError(
+      "Invalid \(fileName): sbom must be a path, such as .build/release.spdx.json, or { \"generate\": \"cyclonedx\" }.")
+  }
+
   private mutating func decodeAssets(_ container: KeyedDecodingContainer<AnyKey>, _ key: (String) -> AnyKey) throws {
     packageCommand = try Self.command("package-command", container, key)
     artifactCheckCommand = try Self.command("artifact-check-command", container, key)
@@ -461,7 +502,7 @@ extension Configuration: Decodable {
       for pattern in assets { try ReleaseAssets.validate(pattern: pattern) }
       self.assets = assets
     }
-    sbom = try container.decodeIfPresent(String.self, forKey: key("sbom")).map(SBOM.path)
+    sbom = try Self.sbom(container, key("sbom"))
     guard !assets.isEmpty else {
       // Without assets, the commands would run for nothing, and Swift has no package that downloads could go into.
       for name in ["sbom", "package-command", "artifact-check-command", "download"] where container.contains(key(name)) {

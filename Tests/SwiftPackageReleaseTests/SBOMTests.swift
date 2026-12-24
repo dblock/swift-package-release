@@ -76,8 +76,8 @@ import Testing
   }
 
   @Test func readsThePathOfTheSBOM() throws {
-    #expect(try decode(Self.json()).sbom == ".build/a.spdx.json")
-    #expect(try decode(Self.json("./.build/./a.spdx.json")).sbom == ".build/a.spdx.json")
+    #expect(try decode(Self.json()).sbom == .path(".build/a.spdx.json"))
+    #expect(try decode(Self.json("./.build/./a.spdx.json")).sbom == .path(".build/a.spdx.json"))
     #expect(try decode(Self.json(nil)).sbom == nil)
   }
 
@@ -266,7 +266,7 @@ import Testing
     attester.prepareFailure = "Too late."
     let error = thrownError { try workflow(repository, attester: attester).run(bump: nil, date: date, dryRun: false) }
     #expect(
-      error?.message == "The sbom attestation needs the sbom key in spr.json, with the path of the SBOM that the project builds.")
+      error?.message == "The sbom attestation needs the sbom key in spr.json, which names or generates the SBOM of the release.")
     #expect(try repository.read("CHANGELOG.md") == TestRepository.changelog)
   }
 

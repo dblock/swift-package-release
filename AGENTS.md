@@ -12,7 +12,7 @@ Read [CONTRIBUTING](CONTRIBUTING.md), [DESIGN](DESIGN.md), and the [common desig
 - `Sources/SwiftPackageReleaseTesting` holds the simulated services for consumers' tests, and uses only the public API.
 - `Tests/SwiftPackageReleaseTests` holds Swift Testing tests that run real Git against temporary repositories, and `ExecutableTests` run the built `spr` from `.build/debug`.
 - `spr.json` configures releases of this repository itself. `scripts/validate-package` builds the release binary and releases a throwaway package with it.
-- Supported toolchains are Swift 6.0 and newer on macOS and Linux. Use only Foundation, Git, the GitHub CLI, `unzip` for artifact downloads, and `gzip` to read compressed container images; do not add third-party dependencies without discussing it.
+- Supported toolchains are Swift 6.0 and newer on macOS and Linux. Use only Foundation, Git, the GitHub CLI, `unzip` for artifact downloads, `gzip` to read compressed container images, and `swift package` to generate an SBOM; do not add third-party dependencies without discussing it.
 
 ## Documentation
 
