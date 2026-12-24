@@ -49,6 +49,8 @@ struct RetainedAssets: Equatable, Sendable {
   let inventory: AssetInventory
   /// The inventory file itself, which is attached after the other files.
   let inventoryAsset: ReleaseAsset
+  /// The retained copy of the SBOM, which is also among the assets.
+  var sbom: SBOM?
 
   /// Every file to attach, the inventory last.
   var all: [ReleaseAsset] { inventory.assets + [inventoryAsset] }
@@ -130,9 +132,9 @@ enum ReleaseAssets {
     return found
   }
 
-  /// Copies the selected files unchanged into a new directory and writes their inventory next to them.
+  /// Copies the selected files and the SBOM unchanged into a new directory and writes their inventory next to them.
   static func retain(
-    paths: [String], from root: URL, into directory: URL, name: String, version: String, commit: String
+    paths: [String], sbom: String? = nil, from root: URL, into directory: URL, name: String, version: String, commit: String
   ) throws -> RetainedAssets {
     let inventoryName = AssetInventory.fileName(name: name, version: version)
     // GitHub compares asset names without case, and macOS file systems do too.
@@ -143,7 +145,7 @@ enum ReleaseAssets {
     } catch {
       throw ReleaseError("Cannot create \(directory.path): \(error.localizedDescription)")
     }
-    for path in paths {
+    for path in paths + [sbom].compactMap({ $0 }).filter({ !paths.contains($0) }) {
       let fileName = String(path.split(separator: "/").last ?? "")
       guard isAssetName(fileName) else {
         throw ReleaseError(
@@ -166,6 +168,7 @@ enum ReleaseAssets {
       let (sha256, size) = try SHA256.file(destination)
       assets.append(ReleaseAsset(name: fileName, size: size, sha256: sha256))
     }
+    let document = try sbom.map { try SBOM(contentsOf: directory.appendingPathComponent(($0 as NSString).lastPathComponent)) }
     let inventory = AssetInventory(name: name, version: version, commit: commit, assets: assets)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -178,7 +181,7 @@ enum ReleaseAssets {
     }
     return RetainedAssets(
       directory: directory, inventory: inventory,
-      inventoryAsset: ReleaseAsset(name: inventoryName, size: data.count, sha256: SHA256.hex(data)))
+      inventoryAsset: ReleaseAsset(name: inventoryName, size: data.count, sha256: SHA256.hex(data)), sbom: document)
   }
 
   /// Replaces `{artifact-directory}`, `{release-version}`, and `{release-commit}` in the arguments of a command.

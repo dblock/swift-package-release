@@ -244,9 +244,9 @@ import Testing
   }
 
   @Test(arguments: [
-    (["release", "--attestation-signer", "o/n"], "--attestation-directory and --attestation-signer need --attestations build-provenance."),
+    (["release", "--attestation-signer", "o/n"], "--attestation-directory and --attestation-signer need --attestations."),
     (
-      ["release", "--attestation-directory", "d"], "--attestation-directory and --attestation-signer need --attestations build-provenance."
+      ["release", "--attestation-directory", "d"], "--attestation-directory and --attestation-signer need --attestations."
     ),
     (
       ["release", "--attestations", "build-provenance"],
@@ -262,10 +262,10 @@ import Testing
     ),
     (
       ["release", "--attestations", "slsa"],
-      "--attestations takes build-provenance, the only kind of attestation, and \"slsa\" is not that."
+      "--attestations takes build-provenance and sbom, separated by commas or spaces, and not \"slsa\"."
     ),
-    (["release", "--attestations", ""], "--attestations takes build-provenance, the only kind of attestation, and \"\" is not that."),
-    (["release", "--attestations", ","], "--attestations takes build-provenance, the only kind of attestation, and \",\" is not that."),
+    (["release", "--attestations", ""], "--attestations takes build-provenance and sbom, separated by commas or spaces, and not \"\"."),
+    (["release", "--attestations", ","], "--attestations takes build-provenance and sbom, separated by commas or spaces, and not \",\"."),
     (
       ["containers", "1.0.0", "--attestations", "build-provenance", "--attestation-directory", "d"],
       "--attestation-directory is an option of release."
@@ -289,6 +289,20 @@ import Testing
       ["release", "--dry-run", "--attestations", "build-provenance,\nbuild-provenance", "--attestation-directory", "../handoff"],
       in: repository.work)
     #expect(result.status == 0, "\(result.error)")
+  }
+
+  /// The `sbom` kind signs the SBOM of the configuration, so it stops before anything changes without one.
+  @Test(arguments: ["sbom", "build-provenance sbom", "sbom,build-provenance"])
+  func needsAnSBOMForTheSBOMKind(_ kinds: String) throws {
+    let repository = try TestRepository(files: [".gitignore": ".build/\n"], configuration: ReleaseAssetsTests.configuration)
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    try FileManager.default.createDirectory(at: repository.directory.appendingPathComponent("handoff"), withIntermediateDirectories: true)
+    let result = run(
+      ["release", "--dry-run", "--attestations", kinds, "--attestation-directory", "../handoff"], in: repository.work)
+    #expect(result.status == 1)
+    #expect(
+      result.error == "The sbom attestation needs the sbom key in spr.json, with the path of the SBOM that the project builds.")
   }
 
   // MARK: Failures

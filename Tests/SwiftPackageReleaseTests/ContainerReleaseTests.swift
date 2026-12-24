@@ -328,6 +328,97 @@ struct ContainerReleaseTests {
       .message.contains("is not released") == true)
   }
 
+  /// With the `sbom` kind, the SBOM of the release, which its inventory must list, gives the type of the attestation of each image.
+  @Test func checksTheSBOMAttestationsOfAReleasedVersion() throws {
+    let json = Self.json(#", "sbom": ".build/dist/a.spdx.json""#).replacingOccurrences(
+      of: "image.tar .build/dist/image.tar",
+      with: "image.tar .build/dist/image.tar && cp $(git rev-parse --git-common-dir)/../../sbom.json .build/dist/a.spdx.json")
+    let repository = try repository(json)
+    defer { repository.remove() }
+    let document = Data(SBOMTests.spdx.utf8)
+    try document.write(to: repository.directory.appendingPathComponent("sbom.json"))
+    let down = FakeRegistry()
+    down.onUpload = { $0.failure = ReleaseError("The registry is down.") }
+    #expect(thrownError { _ = try workflow(repository, registry: down).run(bump: nil, date: "2026/12/15", dryRun: false) } != nil)
+
+    let commit = try #require(try repository.git.remoteTag(remote: "origin", tag: "1.3.0"))
+    let image = ImageArchive.saved()
+    func fetcher(_ sbom: Data?, listed: Bool = true) throws -> FakeFetcher {
+      var assets = [ReleaseAsset(name: "image.tar", size: image.count, sha256: SHA256.hex(image))]
+      if listed { assets.append(ReleaseAsset(name: "a.spdx.json", size: document.count, sha256: SHA256.hex(document))) }
+      let inventory = AssetInventory(name: "remote", version: "1.3.0", commit: commit, assets: assets)
+      let fetcher = FakeFetcher()
+      fetcher.releaseFiles = [
+        FetchedFile(name: "image.tar", data: image),
+        FetchedFile(name: "remote-1.3.0.assets.json", data: try JSONEncoder().encode(inventory)),
+      ]
+      if let sbom { fetcher.releaseFiles.append(FetchedFile(name: "a.spdx.json", data: sbom)) }
+      return fetcher
+    }
+    let registry = FakeRegistry()
+    let version = try #require(Version("1.3.0"))
+    func publish(
+      _ fetcher: FakeFetcher, gh: ReadingRunner = ReadingRunner(), kinds: [Attestation] = [.sbom], to registry: FakeRegistry
+    ) throws {
+      try workflow(repository, registry: registry, fetcher: fetcher).publishContainers(
+        version: version, dryRun: false,
+        attestations: AttestationVerifier(repository: "example/widget", kinds: kinds, runner: gh, root: repository.work))
+    }
+    let changed = Data(SBOMTests.cycloneDX.utf8)
+    for (bad, expected) in [
+      (try fetcher(document, listed: false), "remote-1.3.0.assets.json does not list the SBOM a.spdx.json."),
+      (try fetcher(nil), "The release 1.3.0 does not have the SBOM a.spdx.json, which spr.json"),
+      (try fetcher(changed), "The SBOM a.spdx.json of the release 1.3.0 is not the file"),
+    ] {
+      let message = thrownError { try publish(bad, to: registry) }?.message
+      #expect(message?.contains(expected) == true, "\(message ?? "")")
+    }
+    #expect(registry.writes.isEmpty)
+
+    let good = try fetcher(document)
+    let inventory = try #require(good.releaseFiles.first { $0.name == "remote-1.3.0.assets.json" }).data
+    let refused = thrownError { try publish(good, gh: ReadingRunner(refusing: SHA256.hex(inventory)), to: registry) }?.message
+    #expect(refused?.hasPrefix("remote-1.3.0.assets.json has no valid SBOM attestation from example/widget. ") == true, "\(refused ?? "")")
+    #expect(registry.writes.isEmpty)
+
+    // The SBOM is the one that the released configuration names, also when the key is renamed or removed later.
+    let provenance = ["--repo", "example/widget"]
+    let signed = provenance + ["--predicate-type", "https://spdx.dev/Document/v2.3"]
+    for later in [json, json.replacingOccurrences(of: "dist/a.spdx.json\"", with: "dist/b.spdx.json\""), Self.json()] {
+      try repository.write("spr.json", later)
+      let gh = ReadingRunner()
+      let registry = FakeRegistry()
+      try publish(good, gh: gh, kinds: [.buildProvenance, .sbom], to: registry)
+      #expect(gh.arguments.map { Array($0.dropFirst(3)) } == [provenance, signed, provenance, signed])
+      let index = try #require(gh.read.compactMap { $0 }.last)
+      #expect(gh.read == [inventory, inventory, index, index])
+      #expect("sha256:" + SHA256.hex(index) == Self.digest)
+      #expect(registry.digest("latest") == Self.digest)
+    }
+  }
+
+  @Test func needsAnSBOMInTheReleasedConfigurationForItsAttestations() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let down = FakeRegistry()
+    down.onUpload = { $0.failure = ReleaseError("The registry is down.") }
+    #expect(thrownError { _ = try workflow(repository, registry: down).run(bump: nil, date: "2026/12/15", dryRun: false) } != nil)
+
+    // A key added after the release does not give it an SBOM.
+    try repository.write("spr.json", Self.json(#", "sbom": ".build/dist/a.spdx.json""#))
+    let registry = FakeRegistry()
+    let gh = ReadingRunner()
+    let version = try #require(Version("1.3.0"))
+    let message = thrownError {
+      try workflow(repository, registry: registry, fetcher: FakeFetcher()).publishContainers(
+        version: version, dryRun: false,
+        attestations: AttestationVerifier(repository: "example/widget", kinds: [.sbom], runner: gh, root: repository.work))
+    }?.message
+    #expect(message == "spr.json at the tag 1.3.0 has no sbom, so 1.3.0 has no SBOM attestation to check.")
+    #expect(gh.arguments.isEmpty)
+    #expect(registry.writes.isEmpty)
+  }
+
   @Test(arguments: ["registry.example.com", "ghrc.io", "ghcr.io.example.com", "ghcr.io:443", "containers.github.com"])
   func refusesTheGitHubTokenForAnotherRegistry(_ registry: String) throws {
     for auth in ["", #", "auth": "github-token""#] {

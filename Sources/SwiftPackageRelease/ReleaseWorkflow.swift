@@ -557,7 +557,10 @@ public struct ReleaseWorkflow: Sendable {
       if missing.release { report("The GitHub Release \(plan.tag) would be created, with the notes of its tag.") }
       if missing.assets {
         if commit != head { try git.detach(at: commit) }
-        if let retained = try step(.build, plan: plan, dryRun: true, { try buildAssets(plan: plan, releaseCommit: commit) }) {
+        let source = try sourceCommit(of: commit, version: plan.version)
+        if let retained = try step(
+          .build, plan: plan, dryRun: true, source: source, { try buildAssets(plan: plan, releaseCommit: commit, source: source) })
+        {
           defer { try? FileManager.default.removeItem(at: retained.directory) }
           try checkAndAttest(retained, plan: plan, dryRun: true)
         }
@@ -580,7 +583,10 @@ public struct ReleaseWorkflow: Sendable {
       if missing.assets {
         if commit != head { try git.detach(at: commit) }
         do {
-          retained = try step(.build, plan: plan, dryRun: false) { try buildAssets(plan: plan, releaseCommit: commit) }
+          let source = try sourceCommit(of: commit, version: plan.version)
+          retained = try step(.build, plan: plan, dryRun: false, source: source) {
+            try buildAssets(plan: plan, releaseCommit: commit, source: source)
+          }
         } catch {
           if commit != head { checkOutAgain(plan.branch) }
           throw error
@@ -665,6 +671,7 @@ public struct ReleaseWorkflow: Sendable {
           "Attestations cover release assets, and \(Configuration.fileName) has none. Swift Package Manager resolves the release from its tag, so there is no package archive to attest."
         )
       }
+      try checkSBOM(attester.kinds)
       try attester.prepare()
     }
     if !configuration.download.isEmpty {
@@ -810,8 +817,9 @@ public struct ReleaseWorkflow: Sendable {
     // Prepare the release commit.
     var changed = (section == nil ? [] : [configuration.changelog]) + referenceFiles.sorted()
     let before = hooks.isEmpty ? nil : try git.changes()
+    let start = try git.head()
     do {
-      try step(.prepare, plan: plan, dryRun: dryRun) {
+      try step(.prepare, plan: plan, dryRun: dryRun, source: start) {
         if let section {
           try write(
             readChangelog().releasing(
@@ -824,15 +832,14 @@ public struct ReleaseWorkflow: Sendable {
       }
       if let before, hooks.surrounds(.prepare) { changed += try hookEdits(since: before, besides: changed) }
       if !changed.isEmpty { report("Updated \(changed.joined(separator: ", ")).") }
-      try step(.validate, plan: plan, dryRun: dryRun) { try runValidate(changed: changed) }
-      if !changed.isEmpty { try runHooks(hooks.before(.commit), .commit, plan: plan, dryRun: dryRun) }
+      try step(.validate, plan: plan, dryRun: dryRun, source: start) { try runValidate(changed: changed) }
+      if !changed.isEmpty { try runHooks(hooks.before(.commit), .commit, plan: plan, dryRun: dryRun, source: start) }
     } catch {
       // Nothing has been committed, so put the files back as they were.
       undoEdits(changed, since: before)
       throw error
     }
 
-    let start = try git.head()
     // Without a changelog or references, nothing changes, so the checked out commit is the release.
     do {
       if !changed.isEmpty { try commitRelease(changed, version: plan.version, dryRun: dryRun) }
@@ -844,12 +851,12 @@ public struct ReleaseWorkflow: Sendable {
     var retained: RetainedAssets?
     var tagged = false
     do {
-      if !changed.isEmpty { try runHooks(hooks.after(.commit), .commit, plan: plan, dryRun: dryRun) }
+      if !changed.isEmpty { try runHooks(hooks.after(.commit), .commit, plan: plan, dryRun: dryRun, source: start) }
       let builds = !configuration.assets.isEmpty
-      if builds { try runHooks(hooks.before(.build), .build, plan: plan, dryRun: dryRun) }
+      if builds { try runHooks(hooks.before(.build), .build, plan: plan, dryRun: dryRun, source: start) }
       retained = try buildAssets(plan: plan, releaseCommit: releaseCommit, source: start)
       if let retained { try checkAndAttest(retained, plan: plan, dryRun: dryRun) }
-      if builds { try runHooks(hooks.after(.build), .build, plan: plan, dryRun: dryRun) }
+      if builds { try runHooks(hooks.after(.build), .build, plan: plan, dryRun: dryRun, source: start) }
       // The tag keeps the notes, so a release that stops after the push can be finished with the text it would have published.
       if !dryRun {
         try runHooks(hooks.before(.tag), .tag, plan: plan, dryRun: false)
@@ -988,12 +995,18 @@ public struct ReleaseWorkflow: Sendable {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spr-containers-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    try checkImagePatterns(tag: tag, commit: commit)
-    let images = try releasedImages(
-      version: version, tag: tag, commit: commit, fetcher: fetcher, attestations: attestations, into: directory)
+    let released = try releasedConfiguration(commit)
+    try checkImagePatterns(of: released, tag: tag)
+    // The release attached the SBOM that its own configuration names, which can have changed since.
+    let sbomName = attestations?.kinds.contains(.sbom) == true ? released.sbom.map { ($0 as NSString).lastPathComponent } : nil
+    guard sbomName != nil || attestations?.kinds.contains(.sbom) != true else {
+      throw ReleaseError("\(Configuration.fileName) at the tag \(tag) has no sbom, so \(version) has no SBOM attestation to check.")
+    }
+    let (images, sbom) = try releasedImages(
+      version: version, tag: tag, commit: commit, sbom: sbomName, fetcher: fetcher, attestations: attestations, into: directory)
     if let attestations {
       let subjects = try containers.attestationSubjects(version, directory: directory, assets: images)
-      try attestations.verify(subjects)
+      try attestations.verify(subjects, sbom: sbom)
       if !subjects.isEmpty { report("Checked the attestations of \(subjects.map(\.name).joined(separator: ", ")).") }
     }
     if dryRun {
@@ -1005,11 +1018,14 @@ public struct ReleaseWorkflow: Sendable {
     }
   }
 
+  private func releasedConfiguration(_ commit: String) throws -> Configuration {
+    let text = try git.run(["show", "\(commit):./\(Configuration.fileName)"])
+    return try JSONDecoder().decode(Configuration.self, from: Data(text.utf8))
+  }
+
   /// A registry that lacks a released version must get the images the release chose, since its version tag is never replaced. So
   /// an entry that the release had keeps its `images` patterns. An entry added since has none to keep.
-  private func checkImagePatterns(tag: String, commit: String) throws {
-    let text = try git.run(["show", "\(commit):./\(Configuration.fileName)"])
-    let released = try JSONDecoder().decode(Configuration.self, from: Data(text.utf8))
+  private func checkImagePatterns(of released: Configuration, tag: String) throws {
     for target in configuration.containers {
       if let earlier = released.containers.first(where: { $0.name.lowercased() == target.name.lowercased() }),
         earlier.images != target.images
@@ -1020,21 +1036,44 @@ public struct ReleaseWorkflow: Sendable {
     }
   }
 
+  /// The `sbom` kind signs the SBOM of the configuration.
+  private func checkSBOM(_ kinds: [Attestation]) throws {
+    guard !kinds.contains(.sbom) || configuration.sbom != nil else {
+      throw ReleaseError(
+        "The sbom attestation needs the sbom key in \(Configuration.fileName), with the path of the SBOM that the project builds.")
+    }
+  }
+
   /// Writes the images that the inventory of the release lists into the directory, and returns their names. With a verifier, the
-  /// inventory needs an attestation before anything in it is used, since whoever can edit the release can replace it.
+  /// inventory needs an attestation before anything in it is used, since whoever can edit the release can replace it. With the name
+  /// of an SBOM, the release must list and have that too, and it is returned.
   private func releasedImages(
-    version: Version, tag: String, commit: String, fetcher: Fetcher, attestations: AttestationVerifier?, into directory: URL
-  ) throws -> [String] {
+    version: Version, tag: String, commit: String, sbom sbomName: String?, fetcher: Fetcher, attestations: AttestationVerifier?,
+    into directory: URL
+  ) throws -> (images: [String], sbom: SBOM?) {
     guard let name = AssetInventory.packageName(remoteURL: try git.remoteURL(configuration.remote)) else {
       throw ReleaseError("The URL of \(configuration.remote) names no package.")
     }
     let inventoryName = AssetInventory.fileName(name: name, version: version.description)
     var downloaded: Data?
-    try fetcher.releaseAssets(tag: tag, matching: { $0 == inventoryName }, each: { downloaded = $0.data })
+    var document: Data?
+    try fetcher.releaseAssets(
+      tag: tag, matching: { $0 == inventoryName || $0 == sbomName },
+      each: { if $0.name == inventoryName { downloaded = $0.data } else { document = $0.data } })
+    var sbom: SBOM?
+    if let sbomName {
+      guard let document else {
+        throw ReleaseError("The release \(tag) does not have the SBOM \(sbomName), which \(Configuration.fileName) at the tag names.")
+      }
+      let file = directory.appendingPathComponent(sbomName)
+      try document.write(to: file)
+      // Only its type is used until the inventory is checked.
+      sbom = try SBOM(contentsOf: file)
+    }
     if let attestations, let downloaded {
       try downloaded.write(to: directory.appendingPathComponent(inventoryName))
       let asset = ReleaseAsset(name: inventoryName, size: downloaded.count, sha256: SHA256.hex(downloaded))
-      try attestations.verify([AttestationSubject(asset: asset, in: directory)])
+      try attestations.verify([AttestationSubject(asset: asset, in: directory)], sbom: sbom)
       report("Checked the attestations of \(inventoryName).")
     }
     guard let downloaded, let inventory = try? JSONDecoder().decode(AssetInventory.self, from: downloaded) else {
@@ -1044,6 +1083,14 @@ public struct ReleaseWorkflow: Sendable {
       throw ReleaseError("\(inventoryName) is not for \(version) at the commit \(commit.prefix(7)) of \(tag).")
     }
     let images = try inventory.assets.filter { asset in try configuration.containers.contains { try $0.matches(asset.name) } }
+    if let sbomName, let document {
+      guard let asset = inventory.assets.first(where: { $0.name == sbomName }) else {
+        throw ReleaseError("\(inventoryName) does not list the SBOM \(sbomName).")
+      }
+      guard document.count == asset.size, SHA256.hex(document) == asset.sha256 else {
+        throw ReleaseError("The SBOM \(sbomName) of the release \(tag) is not the file that \(inventoryName) lists.")
+      }
+    }
     var listed: [String: ReleaseAsset] = [:]
     for image in images {
       // The names become paths, so only names that `spr` would have attached are accepted.
@@ -1063,21 +1110,28 @@ public struct ReleaseWorkflow: Sendable {
     if let missing = images.first(where: { !written.contains($0.name) }) {
       throw ReleaseError("The release \(tag) does not have the asset \(missing.name), which \(inventoryName) lists.")
     }
-    return images.map(\.name)
+    return (images.map(\.name), sbom)
   }
 
   /// Runs the `validation` commands after the release edits, and checks that they left everything else, and the edits, as they were,
   /// since the release commit holds only the edits.
-  private func runHooks(_ list: [ReleaseHook], _ step: ReleaseStep, plan: ReleasePlan, dryRun: Bool) throws {
+  /// The hooks up to the build get the time of the source commit, as the build and package commands do.
+  private func runHooks(_ list: [ReleaseHook], _ step: ReleaseStep, plan: ReleasePlan, dryRun: Bool, source: String? = nil) throws {
+    guard !list.isEmpty else { return }
+    let date = try source.flatMap { try sourceDate(of: $0)[Self.sourceDateVariable] }
     for hook in list {
-      try hook(ReleaseHookContext(step: step, plan: plan, root: root, runner: runner, dryRun: dryRun, report: report))
+      try hook(
+        ReleaseHookContext(
+          step: step, plan: plan, root: root, runner: runner, dryRun: dryRun, sourceDateEpoch: date, report: report))
     }
   }
 
-  private func step<Result>(_ step: ReleaseStep, plan: ReleasePlan, dryRun: Bool, _ body: () throws -> Result) throws -> Result {
-    try runHooks(hooks.before(step), step, plan: plan, dryRun: dryRun)
+  private func step<Result>(
+    _ step: ReleaseStep, plan: ReleasePlan, dryRun: Bool, source: String? = nil, _ body: () throws -> Result
+  ) throws -> Result {
+    try runHooks(hooks.before(step), step, plan: plan, dryRun: dryRun, source: source)
     let result = try body()
-    try runHooks(hooks.after(step), step, plan: plan, dryRun: dryRun)
+    try runHooks(hooks.after(step), step, plan: plan, dryRun: dryRun, source: source)
     return result
   }
 
@@ -1132,10 +1186,12 @@ public struct ReleaseWorkflow: Sendable {
     }
   }
 
+  private static let sourceDateVariable = "SOURCE_DATE_EPOCH"
+
   /// `SOURCE_DATE_EPOCH` for the build and package commands: the committer time of the source commit, so that a rerun builds with
   /// the same time.
   private func sourceDate(of commit: String) throws -> [String: String] {
-    ["SOURCE_DATE_EPOCH": try git.run(["log", "-1", "--format=%ct", commit, "--"])]
+    [Self.sourceDateVariable: try git.run(["log", "-1", "--format=%ct", commit, "--"])]
   }
 
   /// The commit a release was made from: the parent of its release commit, or the released commit when nothing had to change.
@@ -1182,10 +1238,10 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// Runs the package command on the release commit, retains the matching files with their inventory, and checks the copies.
-  private func buildAssets(plan: ReleasePlan, releaseCommit: String, source: String? = nil) throws -> RetainedAssets? {
+  private func buildAssets(plan: ReleasePlan, releaseCommit: String, source: String) throws -> RetainedAssets? {
     guard !configuration.assets.isEmpty else { return nil }
     let identity = ["release-version": plan.version.description, "release-commit": releaseCommit]
-    let date = try sourceDate(of: source ?? sourceCommit(of: releaseCommit, version: plan.version))
+    let date = try sourceDate(of: source)
     if let fetcher, !configuration.download.isEmpty {
       try Downloads.run(configuration.download, root: root, fetcher: fetcher, runner: runner, report: report)
     }
@@ -1193,11 +1249,13 @@ public struct ReleaseWorkflow: Sendable {
       try runAssetCommand(command, placeholders: identity, adding: date, name: "package-command")
     }
     let paths = try ReleaseAssets.select(patterns: configuration.assets, in: root)
+    let sbom = try configuration.sbom.map(SBOM.path)
+    if let sbom { try SBOM.check(sbom, in: root) }
     let name = try assetInventoryName()
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spr-assets-\(UUID().uuidString)")
     do {
       let retained = try ReleaseAssets.retain(
-        paths: paths, from: root, into: directory, name: name, version: plan.version.description, commit: releaseCommit)
+        paths: paths, sbom: sbom, from: root, into: directory, name: name, version: plan.version.description, commit: releaseCommit)
       report("Retained the assets and \(retained.inventoryAsset.name) in \(directory.path).")
       if let command = configuration.artifactCheckCommand {
         try runAssetCommand(
@@ -1230,7 +1288,7 @@ public struct ReleaseWorkflow: Sendable {
   private func attest(_ retained: RetainedAssets, images: [AttestationSubject] = []) throws {
     guard let attester else { return }
     let subjects = retained.all.map { AttestationSubject(asset: $0, in: retained.directory) } + images
-    try attester.attest(subjects)
+    try attester.attest(subjects, sbom: retained.sbom)
     // The images are read again to publish them, so files that changed since would not be the attested ones.
     try retained.verify()
     report("Attested \(subjects.map(\.name).joined(separator: ", ")), and checked the attestations.")
@@ -1783,7 +1841,7 @@ extension ReleaseWorkflow {
         try git.detach()
         detached = true
         before = hooks.isEmpty ? nil : try git.changes()
-        try step(.prepare, plan: plan, dryRun: dryRun) {
+        try step(.prepare, plan: plan, dryRun: dryRun, source: source) {
           for reference in configuration.versionReferences {
             try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
           }
@@ -1793,16 +1851,19 @@ extension ReleaseWorkflow {
         if edits { report("Updated \(changed.joined(separator: ", ")).") }
       }
       if builds {
-        try step(.validate, plan: plan, dryRun: dryRun) { try runValidate(changed: edits ? changed : []) }
+        try step(.validate, plan: plan, dryRun: dryRun, source: source) { try runValidate(changed: edits ? changed : []) }
         if edits {
-          try step(.commit, plan: plan, dryRun: dryRun) { try commitRelease(changed, version: plan.version, dryRun: dryRun) }
+          try step(.commit, plan: plan, dryRun: dryRun, source: source) {
+            try commitRelease(changed, version: plan.version, dryRun: dryRun)
+          }
         }
       }
       buildCommit = try git.head()
-      if !configuration.assets.isEmpty { try runHooks(hooks.before(.build), .build, plan: plan, dryRun: dryRun) }
-      retained = try buildAssets(plan: plan, releaseCommit: buildCommit, source: plan.earlierBuild == nil ? source : nil)
+      let dated = try plan.earlierBuild == nil ? source : sourceCommit(of: buildCommit, version: plan.version)
+      if !configuration.assets.isEmpty { try runHooks(hooks.before(.build), .build, plan: plan, dryRun: dryRun, source: dated) }
+      retained = try buildAssets(plan: plan, releaseCommit: buildCommit, source: dated)
       if let retained, !dryRun { try attest(retained) }
-      if !configuration.assets.isEmpty { try runHooks(hooks.after(.build), .build, plan: plan, dryRun: dryRun) }
+      if !configuration.assets.isEmpty { try runHooks(hooks.after(.build), .build, plan: plan, dryRun: dryRun, source: dated) }
       if builds, !dryRun {
         try runHooks(hooks.before(.tag), .tag, plan: plan, dryRun: false)
         try git.tag(plan.tag, message: Self.tagMessage(plan))

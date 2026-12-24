@@ -110,6 +110,8 @@ public struct Configuration: Equatable, Sendable {
   public var destinations: [Destination] = [.github]
   /// Globs, relative to the root, of the files the package command builds, which are attached to the GitHub Release.
   public var assets: [String] = []
+  /// The path, relative to the root, of the SBOM that the project builds, which is attached to the GitHub Release as an asset.
+  public var sbom: String?
   /// The command that builds the assets, run in the root on the release commit before it is tagged.
   public var packageCommand: [String]?
   /// The command that checks the retained copies of the assets before the release commit is tagged.
@@ -152,7 +154,7 @@ public struct Configuration: Equatable, Sendable {
     lhs.changelog == rhs.changelog && lhs.changelogFormat == rhs.changelogFormat && lhs.tagPrefix == rhs.tagPrefix
       && lhs.remote == rhs.remote && lhs.defaultBranch == rhs.defaultBranch && lhs.branches == rhs.branches
       && lhs.versionReferences == rhs.versionReferences && lhs.releaseReferences == rhs.releaseReferences
-      && lhs.validation == rhs.validation && lhs.destinations == rhs.destinations && lhs.assets == rhs.assets
+      && lhs.validation == rhs.validation && lhs.destinations == rhs.destinations && lhs.assets == rhs.assets && lhs.sbom == rhs.sbom
       && lhs.packageCommand == rhs.packageCommand && lhs.artifactCheckCommand == rhs.artifactCheckCommand
       && lhs.download.elementsEqual(rhs.download) { $0.isEqual(to: $1) } && lhs.successCommand == rhs.successCommand
       && lhs.failureCommand == rhs.failureCommand
@@ -197,7 +199,8 @@ extension Configuration: Decodable {
   private static let knownKeys: Set<String> = [
     "changelog", "changelog-format", "tag-prefix", "remote", "default-branch", "branches", "version-references", "release-references",
     "validation",
-    "destinations", "assets", "package-command", "artifact-check-command", "download", "success-command", "failure-command", "workflow",
+    "destinations", "assets", "sbom", "package-command", "artifact-check-command", "download", "success-command", "failure-command",
+    "workflow",
     "channels", "containers", "verification-attempts", "verification-delay-seconds", "timezone",
     "next-version", "floating-tags",
   ]
@@ -458,9 +461,10 @@ extension Configuration: Decodable {
       for pattern in assets { try ReleaseAssets.validate(pattern: pattern) }
       self.assets = assets
     }
+    sbom = try container.decodeIfPresent(String.self, forKey: key("sbom")).map(SBOM.path)
     guard !assets.isEmpty else {
       // Without assets, the commands would run for nothing, and Swift has no package that downloads could go into.
-      for name in ["package-command", "artifact-check-command", "download"] where container.contains(key(name)) {
+      for name in ["sbom", "package-command", "artifact-check-command", "download"] where container.contains(key(name)) {
         throw ReleaseError("Invalid \(Configuration.fileName): \(name) needs assets.")
       }
       return

@@ -32,7 +32,7 @@ on:
         type: string
         default: .
       attestations:
-        description: 'Kinds of attestation of the release assets, their inventory, and the container images, made before the tag is pushed. build-provenance is the only kind. Separate kinds with commas or spaces. With publish-containers, only images that have the attestation are published. Empty attests nothing. Needs assets in spr.json, and `id-token: write` and `attestations: write` in the calling workflow.'
+        description: 'Kinds of attestation of the release assets, their inventory, and the container images, made before the tag is pushed. build-provenance, sbom, or both, separated by commas or spaces. With publish-containers, only images that have the attestations are published. Empty attests nothing. Needs assets in spr.json, and sbom for that kind, and `id-token: write` and `attestations: write` in the calling workflow.'
         type: string
         default: ''
       publish-containers:
@@ -228,21 +228,41 @@ jobs:
           echo "$printed" > "$handoff/printed"
           head -c "$printed" "$handoff/log"
           if [ ! -e "$handoff/ready" ]; then exit "$(cat "$handoff/status")"; fi
-          { echo "subjects=$handoff/subjects"; echo 'ready=true'; } >> "$GITHUB_OUTPUT"
+          {
+            echo "subjects=$handoff/subjects"
+            if grep -qx build-provenance "$handoff/kinds"; then echo 'build-provenance=true'; fi
+            # The path that spr writes for the sbom kind. Without one, the step that signs it does not run, and the release stops.
+            if [ -s "$handoff/sbom" ]; then echo "sbom=$(cat "$handoff/sbom")"; fi
+            echo 'ready=true'
+          } >> "$GITHUB_OUTPUT"
       - name: Attest Release Assets and Images
         id: attest
-        if: steps.start.outputs.ready == 'true'
+        if: steps.start.outputs.build-provenance == 'true'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: ${{ steps.start.outputs.subjects }}
+      # actions/attest signs one kind in a step, and build provenance when sbom-path is empty.
+      - name: Attest SBOM
+        id: attest-sbom
+        if: steps.start.outputs.sbom != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: ${{ steps.start.outputs.subjects }}
+          sbom-path: ${{ steps.start.outputs.sbom }}
       - name: Finish Release
         if: ${{ always() && steps.start.outputs.ready == 'true' }}
         env:
-          SPR_ATTESTATION: ${{ steps.attest.outcome }}
+          SPR_BUILD_PROVENANCE: ${{ steps.attest.outcome }}
+          SPR_SBOM: ${{ steps.attest-sbom.outcome }}
         run: |
           handoff="$RUNNER_TEMP/spr-attest"
           # spr tags and pushes only after `attested`. After `failed`, or a cancelled run, it undoes the release commit.
-          if [ "$SPR_ATTESTATION" = success ]; then touch "$handoff/attested"; else touch "$handoff/failed"; fi
+          # Every kind that spr asked for needs a step that succeeded, and one that was skipped did not.
+          outcome=attested
+          if [ ! -s "$handoff/kinds" ]; then outcome=failed; fi
+          if grep -qx build-provenance "$handoff/kinds" && [ "$SPR_BUILD_PROVENANCE" != success ]; then outcome=failed; fi
+          if grep -qx sbom "$handoff/kinds" && [ "$SPR_SBOM" != success ]; then outcome=failed; fi
+          touch "$handoff/$outcome"
           while [ ! -e "$handoff/status" ] && kill -0 "$(cat "$handoff/pid")" 2> /dev/null; do sleep 1; done
           tail -c "+$(($(cat "$handoff/printed") + 1))" "$handoff/log"
           if [ ! -e "$handoff/status" ]; then echo 'spr stopped without an exit status.' >&2; exit 1; fi
