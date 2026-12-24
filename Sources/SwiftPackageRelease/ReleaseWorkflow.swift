@@ -559,9 +559,7 @@ public struct ReleaseWorkflow: Sendable {
         if commit != head { try git.detach(at: commit) }
         if let retained = try step(.build, plan: plan, dryRun: true, { try buildAssets(plan: plan, releaseCommit: commit) }) {
           defer { try? FileManager.default.removeItem(at: retained.directory) }
-          if configuration.publishes(to: .container), let containers {
-            try containers.check(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
-          }
+          try checkAndAttest(retained, plan: plan, dryRun: true)
         }
         report("The assets would be built again from the tagged commit, and the missing ones attached.")
       }
@@ -588,14 +586,7 @@ public struct ReleaseWorkflow: Sendable {
           throw error
         }
         if commit != head { try git.checkout(plan.branch) }
-        if let attester, let retained {
-          try attester.attest(retained.all.map { retained.directory.appendingPathComponent($0.name) })
-          try retained.verify()
-          report("Attested \(retained.all.map(\.name).joined(separator: ", ")), and checked the attestations.")
-        }
-        if configuration.publishes(to: .container), let containers, let retained {
-          try containers.check(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
-        }
+        if let retained { try checkAndAttest(retained, plan: plan, dryRun: false) }
       }
       let hosts = missing.release || missing.assets || missing.flags
       if hosts, configuration.publishes(to: .github) { try runHooks(hooks.before(.host), .host, plan: plan, dryRun: false) }
@@ -857,15 +848,7 @@ public struct ReleaseWorkflow: Sendable {
       let builds = !configuration.assets.isEmpty
       if builds { try runHooks(hooks.before(.build), .build, plan: plan, dryRun: dryRun) }
       retained = try buildAssets(plan: plan, releaseCommit: releaseCommit, source: start)
-      if let attester, let retained, !dryRun {
-        try attester.attest(retained.all.map { retained.directory.appendingPathComponent($0.name) })
-        try retained.verify()
-        report("Attested \(retained.all.map(\.name).joined(separator: ", ")), and checked the attestations.")
-      }
-      // A version tag that a registry holds with another image stops the release while nothing is tagged.
-      if configuration.publishes(to: .container), let containers, let retained {
-        try containers.check(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
-      }
+      if let retained { try checkAndAttest(retained, plan: plan, dryRun: dryRun) }
       if builds { try runHooks(hooks.after(.build), .build, plan: plan, dryRun: dryRun) }
       // The tag keeps the notes, so a release that stops after the push can be finished with the text it would have published.
       if !dryRun {
@@ -988,7 +971,8 @@ public struct ReleaseWorkflow: Sendable {
 
   /// Publishes the images of a version that is already released, from the assets of its GitHub Release, to the registries that lack
   /// them. Only files that match the inventory of the release, which names the commit of its tag, are published.
-  public func publishContainers(version: Version, dryRun: Bool) throws {
+  /// With a verifier, the inventory and each image need an attestation before any image is pushed.
+  public func publishContainers(version: Version, dryRun: Bool, attestations: AttestationVerifier? = nil) throws {
     guard configuration.publishes(to: .container), let containers else {
       throw ReleaseError("spr.json does not have the container destination.")
     }
@@ -1005,7 +989,13 @@ public struct ReleaseWorkflow: Sendable {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     try checkImagePatterns(tag: tag, commit: commit)
-    let images = try releasedImages(version: version, tag: tag, commit: commit, fetcher: fetcher, into: directory)
+    let images = try releasedImages(
+      version: version, tag: tag, commit: commit, fetcher: fetcher, attestations: attestations, into: directory)
+    if let attestations {
+      let subjects = try containers.attestationSubjects(version, directory: directory, assets: images)
+      try attestations.verify(subjects)
+      if !subjects.isEmpty { report("Checked the attestations of \(subjects.map(\.name).joined(separator: ", ")).") }
+    }
     if dryRun {
       try containers.check(version, directory: directory, assets: images)
       report("Dry run: nothing was changed.")
@@ -1030,17 +1020,24 @@ public struct ReleaseWorkflow: Sendable {
     }
   }
 
-  /// Writes the images that the inventory of the release lists into the directory, and returns their names.
-  private func releasedImages(version: Version, tag: String, commit: String, fetcher: Fetcher, into directory: URL) throws -> [String] {
+  /// Writes the images that the inventory of the release lists into the directory, and returns their names. With a verifier, the
+  /// inventory needs an attestation before anything in it is used, since whoever can edit the release can replace it.
+  private func releasedImages(
+    version: Version, tag: String, commit: String, fetcher: Fetcher, attestations: AttestationVerifier?, into directory: URL
+  ) throws -> [String] {
     guard let name = AssetInventory.packageName(remoteURL: try git.remoteURL(configuration.remote)) else {
       throw ReleaseError("The URL of \(configuration.remote) names no package.")
     }
     let inventoryName = AssetInventory.fileName(name: name, version: version.description)
-    var inventory: AssetInventory?
-    try fetcher.releaseAssets(
-      tag: tag, matching: { $0 == inventoryName },
-      each: { file in inventory = try? JSONDecoder().decode(AssetInventory.self, from: file.data) })
-    guard let inventory else {
+    var downloaded: Data?
+    try fetcher.releaseAssets(tag: tag, matching: { $0 == inventoryName }, each: { downloaded = $0.data })
+    if let attestations, let downloaded {
+      try downloaded.write(to: directory.appendingPathComponent(inventoryName))
+      let asset = ReleaseAsset(name: inventoryName, size: downloaded.count, sha256: SHA256.hex(downloaded))
+      try attestations.verify([AttestationSubject(asset: asset, in: directory)])
+      report("Checked the attestations of \(inventoryName).")
+    }
+    guard let downloaded, let inventory = try? JSONDecoder().decode(AssetInventory.self, from: downloaded) else {
       throw ReleaseError("The release \(tag) has no readable \(inventoryName), so its assets cannot be verified.")
     }
     guard inventory.version == version.description, inventory.commit == commit else {
@@ -1165,7 +1162,10 @@ public struct ReleaseWorkflow: Sendable {
       report("\(assets.joined(separator: ", ")) would be attached to the GitHub Release \(plan.tag).")
     }
     if attester != nil {
-      report("Before the tag, the assets and their inventory would be attested, and the attestations checked.")
+      report(
+        configuration.publishes(to: .container) && !plan.version.isPrerelease
+          ? "Before the tag, the assets, their inventory, and the container images would be attested, and the attestations checked."
+          : "Before the tag, the assets and their inventory would be attested, and the attestations checked.")
     }
     if configuration.publishes(to: .container), containers != nil {
       report(
@@ -1210,6 +1210,30 @@ public struct ReleaseWorkflow: Sendable {
       try? FileManager.default.removeItem(at: directory)
       throw error
     }
+  }
+
+  /// Checks the images among the retained files, and attests the files and the images, while nothing is tagged or pushed. A version
+  /// tag that a registry holds with another image stops the release before anything is signed. A channel build has no images.
+  private func checkAndAttest(_ retained: RetainedAssets, plan: ReleasePlan, dryRun: Bool) throws {
+    var images: [AttestationSubject] = []
+    if configuration.publishes(to: .container), let containers {
+      let assets = retained.inventory.assets.map(\.name)
+      try containers.check(plan.version, directory: retained.directory, assets: assets)
+      if attester != nil {
+        images = try containers.attestationSubjects(plan.version, directory: retained.directory, assets: assets)
+      }
+    }
+    if !dryRun { try attest(retained, images: images) }
+  }
+
+  /// Attests the retained files with their inventory, and the images among them.
+  private func attest(_ retained: RetainedAssets, images: [AttestationSubject] = []) throws {
+    guard let attester else { return }
+    let subjects = retained.all.map { AttestationSubject(asset: $0, in: retained.directory) } + images
+    try attester.attest(subjects)
+    // The images are read again to publish them, so files that changed since would not be the attested ones.
+    try retained.verify()
+    report("Attested \(subjects.map(\.name).joined(separator: ", ")), and checked the attestations.")
   }
 
   /// The message of the annotated release tag: a `Release X.Y.Z` subject, an empty line, and the release notes.
@@ -1777,11 +1801,7 @@ extension ReleaseWorkflow {
       buildCommit = try git.head()
       if !configuration.assets.isEmpty { try runHooks(hooks.before(.build), .build, plan: plan, dryRun: dryRun) }
       retained = try buildAssets(plan: plan, releaseCommit: buildCommit, source: plan.earlierBuild == nil ? source : nil)
-      if let attester, let retained, !dryRun {
-        try attester.attest(retained.all.map { retained.directory.appendingPathComponent($0.name) })
-        try retained.verify()
-        report("Attested \(retained.all.map(\.name).joined(separator: ", ")), and checked the attestations.")
-      }
+      if let retained, !dryRun { try attest(retained) }
       if !configuration.assets.isEmpty { try runHooks(hooks.after(.build), .build, plan: plan, dryRun: dryRun) }
       if builds, !dryRun {
         try runHooks(hooks.before(.tag), .tag, plan: plan, dryRun: false)

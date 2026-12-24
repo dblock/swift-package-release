@@ -52,7 +52,7 @@ The reusable workflow declares no permissions, so grant only these on the callin
 | `contents: write` | Pushing and creating the GitHub Release. |
 | `actions: read` | [Artifact downloads](docs/configuration.md#downloads). |
 | `packages: write` | [Container images](#publishing-container-images) on `ghcr.io`. |
-| `id-token: write`, `attestations: write` | [Attestations](#attesting-release-assets). |
+| `id-token: write`, `attestations: write` | [Attestations](#attesting-release-assets-and-images). |
 
 Pin both the workflow and `tool-ref` to a release tag of this repository. The job releases the branch it was dispatched on, and `spr` allows only the default branch unless [`branches`](docs/configuration.md#maintenance-branches) lists it.
 
@@ -63,7 +63,7 @@ Pin both the workflow and `tool-ref` to a release tag of this repository. The jo
 | `version` | empty | `major`, `minor`, `patch`, a version, or a [channel](#prerelease-channels). Empty uses the changelog heading, or the commits with the semantic workflow. |
 | `root` | `.` | The directory that holds the package. |
 | `dry-run` | `false` | [Rehearse](docs/commands.md#dry-run) the release. |
-| `attestations` | empty | [Attest the assets](#attesting-release-assets). |
+| `attestations` | empty | [Attest the assets and images](#attesting-release-assets-and-images). |
 | `publish-containers` | empty | Publish the [images](#publishing-container-images) of a released version instead of releasing. |
 | `git-user-name`, `git-user-email` | `github-actions[bot]` | Author of release commits and tags. The job's token still pushes, and commits are not signed. |
 | `runs-on` | `macos-26` | The runner. |
@@ -138,9 +138,9 @@ The [Swift images](https://hub.docker.com/_/swift) have Git and `unzip`, but not
 
 The image must use glibc, for GitHub's JavaScript actions. Steps run as the image's user, which is root in the Swift images, so `validation` commands run as root too.
 
-### Attesting Release Assets
+### Attesting Release Assets and Images
 
-With `attestations: build-provenance`, the reusable workflow attests the [release assets](docs/configuration.md#release-assets) and their inventory with [build provenance](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations), after `spr` has checked them and before it tags and pushes. A failed attestation publishes nothing. It is off by default, so callers that do not grant the extra permissions keep working.
+With `attestations: build-provenance`, the reusable workflow attests the [release assets](docs/configuration.md#release-assets), their inventory, and the [container images](docs/configuration.md#container-images) with [build provenance](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations), after `spr` has checked them and before it tags or pushes anything. A failed attestation publishes nothing. It is off by default, so callers that do not grant the extra permissions keep working.
 
 ```yaml
 permissions:
@@ -157,12 +157,22 @@ jobs:
       attestations: build-provenance
 ```
 
-- The workflow passes `--attestations` to `spr`, runs `actions/attest-build-provenance`, and `spr` checks each file before it tags. See [Attestations](docs/commands.md#attestations).
+- The workflow passes `--attestations` to `spr`, runs `actions/attest`, and `spr` checks each file and image before it tags. See [Attestations](docs/commands.md#attestations).
 - Only the attestation step can request an OIDC token. `spr` and your commands never can.
 - The workflow checks with `--signer-repo` set to `tool-repository`, so keep that the repository of the reusable workflow.
 - It needs `assets` in `spr.json`. Swift Package Manager builds from the tag, so the source is not attested.
 - Attestations need a public repository, or GitHub Enterprise Cloud for a private one.
-- Check an asset with `gh attestation verify <file> --repo <owner>/<name> --signer-repo dblock/swift-package-release`.
+- Provenance says which workflow run made a file, not how. For files [built by other jobs](#releasing-files-built-by-other-jobs), it names the release run, not the job that built them.
+- An image is attested by the digest of its index, which the registry reports too. Prereleases and channel builds publish no image, so they attest none.
+- With `publish-containers`, `attestations` signs nothing. It publishes only images that the release attested, and it checks the inventory of the release too, so leave it empty for a release made without attestations.
+- Attestations are stored on GitHub, not in the registry.
+
+Check an asset or an image with the GitHub CLI. For a private image, log in to its registry first, such as with `docker login`.
+
+```sh
+gh attestation verify <file> --repo <owner>/<name> --signer-repo dblock/swift-package-release
+gh attestation verify oci://ghcr.io/<owner>/<image>:1.3.0 --repo <owner>/<name> --signer-repo dblock/swift-package-release
+```
 
 ## Releasing Files Built by Other Jobs
 

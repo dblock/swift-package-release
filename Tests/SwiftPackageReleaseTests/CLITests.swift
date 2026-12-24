@@ -254,11 +254,11 @@ import Testing
     ),
     (
       ["version", "--attestations", "build-provenance"],
-      "--attestations, --attestation-directory, and --attestation-signer are options of release."
+      "--attestations and --attestation-signer are options of release and containers."
     ),
     (
       ["version", "--attestation-signer", "o/n"],
-      "--attestations, --attestation-directory, and --attestation-signer are options of release."
+      "--attestations and --attestation-signer are options of release and containers."
     ),
     (
       ["release", "--attestations", "slsa"],
@@ -266,6 +266,10 @@ import Testing
     ),
     (["release", "--attestations", ""], "--attestations takes build-provenance, the only kind of attestation, and \"\" is not that."),
     (["release", "--attestations", ","], "--attestations takes build-provenance, the only kind of attestation, and \",\" is not that."),
+    (
+      ["containers", "1.0.0", "--attestations", "build-provenance", "--attestation-directory", "d"],
+      "--attestation-directory is an option of release."
+    ),
     (["release", "--attestation-signer"], "--attestation-signer needs a value."),
     (["release", "--attestations"], "--attestations needs a value."),
     (["release", "--attestation-directory"], "--attestation-directory needs a value."),

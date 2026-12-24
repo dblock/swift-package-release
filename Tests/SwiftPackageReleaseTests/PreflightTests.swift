@@ -181,6 +181,21 @@ import Testing
     for condition in ["always()", "failure()", "cancelled()", "continue-on-error"] { #expect(!steps.contains(condition)) }
   }
 
+  /// One step attests every file and image that `spr` hands over, and `publish-containers` checks what the release attested.
+  @Test(arguments: [".github/workflows/release.yml", "action.yml"])
+  func attestsTheChecksumsThatTheReleaseHandsOver(_ path: String) throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
+    let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+
+    #expect(text.contains("uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2"))
+    #expect(text.contains("subject-checksums: ${{ steps.start.outputs.subjects }}"))
+    #expect(text.contains(#"echo "subjects=$handoff/subjects""#))
+    #expect(!text.contains("subject-path:"))
+    let containers = try #require(text.components(separatedBy: "- name: ").first { $0.hasPrefix("Publish Container Images") })
+    #expect(containers.contains("SPR_ATTESTATIONS: ${{ inputs.attestations }}"))
+    #expect(containers.contains(#"${SPR_ATTESTATIONS:+--attestations "$SPR_ATTESTATIONS""#))
+  }
+
   @Test func takesNoDryRun() throws {
     let repository = try TestRepository()
     defer { repository.remove() }

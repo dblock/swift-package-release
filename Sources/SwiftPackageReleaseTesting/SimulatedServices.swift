@@ -129,6 +129,8 @@ public final class SimulatedContainers: ContainerPublishing, @unchecked Sendable
 
   public func check(_ version: Version, directory: URL, assets: [String]) throws {}
 
+  public func attestationSubjects(_ version: Version, directory: URL, assets: [String]) throws -> [AttestationSubject] { [] }
+
   public func publish(_ version: Version, directory: URL, assets: [String]) throws {
     lock.withLock { storage.append(version) }
   }

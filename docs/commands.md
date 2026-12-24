@@ -17,7 +17,7 @@ spr release --dry-run       # rehearse, and publish nothing
 | `--dry-run` | [Rehearse](#dry-run) the release. |
 | `--date` | The date in the changelog. Default: today in the [`timezone`](configuration.md#other-options), UTC. |
 | `--root` | The package directory. Default: the current one. |
-| `--attestations` | [Attest the release assets](#attestations). |
+| `--attestations` | [Attest the release assets and container images](#attestations). |
 
 The exit status is 0 on success, 1 when a check or a step failed, and 64 for a usage error. Errors go to standard error.
 
@@ -43,13 +43,15 @@ The exit status is 0 on success, 1 when a check or a step failed, and 64 for a u
 
 ### Attestations
 
-`--attestations build-provenance` needs a workflow step that signs the attestations, so use the `attestations` input of the [reusable workflow or action](../RELEASING.md#attesting-release-assets). `build-provenance` is the only kind. It needs `assets` in `spr.json`.
+`--attestations build-provenance` needs a workflow step that signs the attestations, so use the `attestations` input of the [reusable workflow or action](../RELEASING.md#attesting-release-assets-and-images). `build-provenance` is the only kind. It needs `assets` in `spr.json`. It covers the assets, their inventory, and each [container image](configuration.md#container-images) that the release publishes.
 
 To write such a step yourself, also pass `--attestation-directory PATH`, an existing directory without the files below, relative to the current directory.
 
-1. After checking the assets, `spr` writes their paths to `subjects`, one per line, creates `ready`, and waits up to 30 minutes for `attested` or `failed`.
-2. After `attested`, it checks each file with `gh attestation verify <file> --repo <owner/name>`, using `GITHUB_REPOSITORY` or the remote, then tags. `--attestation-signer OWNER/NAME` adds `--signer-repo`, for attestations that a reusable workflow in another repository signs.
+1. After checking the assets and the registries, `spr` writes the subjects to `subjects`, creates `ready`, and waits up to 30 minutes for `attested` or `failed`.
+2. After `attested`, it checks each file and image with `gh attestation verify <file> --repo <owner/name>`, using `GITHUB_REPOSITORY` or the remote, then tags. `--attestation-signer OWNER/NAME` adds `--signer-repo`, for attestations that a reusable workflow in another repository signs.
 3. After `failed`, a failed check, or the wait, it undoes the release commit and publishes nothing.
+
+`subjects` has one `<sha256>  <name>` line for each file and image, as `actions/attest` takes in `subject-checksums`, and at most 1024 of them. An image is named `<registry>/<repository>`, and its checksum is the digest of its index, which is the digest that the registry reports. `spr` computes it from the assets it keeps, before it pushes anything.
 
 ### Dry Run
 
@@ -57,7 +59,7 @@ To write such a step yourself, also pass `--attestation-directory PATH`, an exis
 spr release --dry-run
 ```
 
-A dry run does everything up to the tag in a temporary Git worktree of the checked out commit, which it removes. It prepares the changelog and references, runs `validation`, `download`, `package-command`, and `artifact-check-command`, and checks container images against each registry. It prints what a release would still do, and the notes. It does not tag, push, attest, publish, or run `success-command` or `failure-command`. See [Dry Run](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#dry-run) for what libraries share.
+A dry run does everything up to the tag in a temporary Git worktree of the checked out commit, which it removes. It prepares the changelog and references, runs `validation`, `download`, `package-command`, and `artifact-check-command`, and checks container images against each registry. It prints what a release would still do, such as attesting, and the notes. It does not tag, push, attest, publish, or run `success-command` or `failure-command`. See [Dry Run](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#dry-run) for what libraries share.
 
 - The worktree has only committed files. Commands build from scratch and do not see ignored files.
 - Commands must be safe to run without a release.
@@ -148,7 +150,7 @@ See [Prerelease Channels](https://github.com/dblock/releases-as-code/blob/master
 - The version is `<next release>-<channel>.<n>`, and the tag adds the `tag-prefix`, such as `v1.3.0-next.14`.
 - The next release is the version in the changelog heading (its final version for a prerelease heading), or the one the Conventional Commits choose with the semantic workflow, or else the next patch after the latest final release. Before the first release, name it in the heading.
 - Without version references, the tag points at the checked out commit. With them, a commit on no branch sets them, and gets the tag. The changelog and release references do not change.
-- `validation`, assets, downloads, and attestations run as for a release. The channel's `destinations` default to `github`, and `swift-package-index` runs the index step.
+- `validation`, assets, downloads, and attestations run as for a release. A channel build publishes no container image, so it attests none. The channel's `destinations` default to `github`, and `swift-package-index` runs the index step.
 - The notes are the unreleased changelog entries, the Conventional Commits since the latest final release, or GitHub's generated notes since the previous tag of any kind, an earlier build included.
 - The checkout is clean and on the release branch or a [maintenance branch](configuration.md#maintenance-branches), and its commit is in that branch's history on the remote. It may be behind the tip.
 - The next release must be higher than every stable release tagged on that branch, so a build of a commit older than such a release can stop. Prereleases, such as `1.3.0-rc.1`, do not count.
@@ -193,9 +195,12 @@ gh release list --repo owner/name --limit 100 --json tagName,isPrerelease --jq '
 ```sh
 spr containers 1.3.0
 spr containers 1.3.0 --dry-run    # check the images and version tags, and write nothing
+spr containers 1.3.0 --attestations build-provenance    # publish only images that have the attestation
 ```
 
 This publishes the [container images](configuration.md#container-images) of a released version to the registries that lack them, such as after a registry failed. It reads the assets from the GitHub Release, and publishes only files that match its inventory, which must name the commit of the version's tag. It changes nothing in the checkout. It needs the GitHub CLI and `GH_TOKEN` or a `gh` login.
+
+With `--attestations build-provenance`, it checks the attestation of the release's inventory, and of each image by its digest, before it pushes any, and signs nothing. An inventory or image without one stops the command, such as one of an entry added to `containers` since the release, or of a release made without attestations. `--attestation-signer OWNER/NAME` is as for [`spr release`](#attestations).
 
 ## Index
 

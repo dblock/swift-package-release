@@ -1,5 +1,19 @@
 # Upgrading
 
+## Upgrading to 0.4.0
+
+### Attested Images
+
+- `build-provenance` attestations also cover the container images that a release publishes. Nothing changes without `attestations`, or without `containers` in `spr.json`.
+- `publish-containers` with `attestations` only publishes images that have the attestation, and the inventory of the release needs it too. Leave `attestations` empty for a version released with an older `spr`, whose images have none.
+- The `subjects` file of `--attestation-directory` lists checksums, one `<sha256>  <name>` line for each file and image, instead of paths. A workflow step of your own passes it to `subject-checksums` of `actions/attest`, instead of `subject-path`. With the reusable workflow or the action, use a `tool-ref` that matches it. Otherwise the attestation step fails, and nothing is published.
+
+### Attestation API
+
+- `Attester.attest` takes `[AttestationSubject]` instead of `[URL]`. A subject has a `name` and a `sha256`, and its `content` is a file or the index of an image.
+- `WorkflowAttester` takes an `AttestationVerifier`, which has the `repository`, `signerRepository`, `runner`, and `root` that it took before.
+- `ContainerPublishing` has a new `attestationSubjects`, which a publisher of your own must implement. Return an empty array to attest no images.
+
 ## Upgrading to 0.3.0
 
 ### Behavior Changes

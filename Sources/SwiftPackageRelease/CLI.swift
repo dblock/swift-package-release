@@ -22,9 +22,10 @@ public enum CLI {
       --phase preflight  With release, stop after the preflight checks, and run failure-command when one fails. The release
                          workflow and the action run this as their own step before the release.
       --attestations KINDS
-                         Attest the release assets before the tag, with build-provenance, the only kind.
+                         Attest the release assets and the container images before the tag, with build-provenance, the only
+                         kind. With containers, publish only images that have the attestation.
       --attestation-directory PATH
-                         The handoff directory with the attestation step. --attestations needs it.
+                         The handoff directory with the attestation step. A release with --attestations needs it.
       --attestation-signer OWNER/NAME
                          The repository of the reusable workflow that signs the attestations, for checking them.
       --version          Print the version of spr.
@@ -121,13 +122,16 @@ public enum CLI {
     if phase != nil, attestations != nil {
       return usageError("--phase preflight attests nothing, so it takes no --attestations.", errorOutput)
     }
-    if attestations != nil || attestationDirectory != nil || attestationSigner != nil, command != "release" {
-      return usageError("--attestations, --attestation-directory, and --attestation-signer are options of release.", errorOutput)
+    if attestations != nil || attestationSigner != nil, command != "release", command != "containers" {
+      return usageError("--attestations and --attestation-signer are options of release and containers.", errorOutput)
+    }
+    if attestationDirectory != nil, command != "release" {
+      return usageError("--attestation-directory is an option of release.", errorOutput)
     }
     if attestations == nil, attestationDirectory != nil || attestationSigner != nil {
       return usageError("--attestation-directory and --attestation-signer need --attestations build-provenance.", errorOutput)
     }
-    if attestations != nil, attestationDirectory == nil {
+    if attestations != nil, attestationDirectory == nil, command == "release" {
       return usageError("--attestations needs --attestation-directory, through which a workflow step attests.", errorOutput)
     }
 
@@ -136,6 +140,17 @@ public enum CLI {
       let publisher = { () -> ContainerPublishing in
         containers
           ?? ContainerPublisher(targets: configuration.containers, runner: runner, environment: environment, report: output)
+      }
+      let verifier = { () throws -> AttestationVerifier in
+        let repository =
+          try environment["GITHUB_REPOSITORY"]
+          ?? PackageRepository(remoteURL: Git(runner: runner, root: directory).remoteURL(configuration.remote)).map {
+            "\($0.owner)/\($0.name)"
+          }
+        guard let repository else {
+          throw ReleaseError("Attestations need a GitHub repository, and \(configuration.remote) is not one.")
+        }
+        return AttestationVerifier(repository: repository, signerRepository: attestationSigner, runner: runner, root: directory)
       }
       // Downloads and the recovery of images both read release assets.
       let githubFetcher = { (purpose: String) throws -> Fetcher in
@@ -156,7 +171,7 @@ public enum CLI {
         let workflow = ReleaseWorkflow(
           root: directory, configuration: configuration, runner: runner, host: nil, fetcher: try githubFetcher("Container images"),
           containers: publisher(), report: output)
-        try workflow.publishContainers(version: version, dryRun: dryRun)
+        try workflow.publishContainers(version: version, dryRun: dryRun, attestations: try attestations.map { _ in try verifier() })
         return 0
       case "version":
         guard rest.isEmpty else { return usageError("version takes no arguments.", errorOutput) }
@@ -233,16 +248,7 @@ public enum CLI {
         let fetcher = configuration.download.isEmpty ? fetcher : try githubFetcher("Downloads")
         var attester: Attester?
         if let attestationDirectory {
-          let repository =
-            try environment["GITHUB_REPOSITORY"]
-            ?? PackageRepository(remoteURL: Git(runner: runner, root: directory).remoteURL(configuration.remote)).map {
-              "\($0.owner)/\($0.name)"
-            }
-          guard let repository else {
-            throw ReleaseError("Attestations need a GitHub repository, and \(configuration.remote) is not one.")
-          }
-          attester = WorkflowAttester(
-            directory: attestationDirectory, repository: repository, signerRepository: attestationSigner, runner: runner, root: directory)
+          attester = WorkflowAttester(directory: attestationDirectory, verifier: try verifier())
         }
         // Rules apply to the token of the workflow, so they are read there, for a GitHub remote.
         var rules: RepositoryRulesChecking?
