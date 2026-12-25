@@ -47,8 +47,12 @@ public struct Git: Sendable {
     return changes
   }
 
-  /// The files under the root that Git tracks, relative to it. A submodule is one path.
-  func trackedFiles() throws -> [String] { try fields(["ls-files", "-z"]) }
+  /// The files under the root that Git tracks, relative to it, without those that were deleted and not staged. A submodule is one
+  /// path. A file that a sparse checkout leaves out is not deleted, so it is in the list.
+  func trackedFiles() throws -> [String] {
+    let deleted = Set(try fields(["ls-files", "-z", "--deleted"]))
+    return try fields(["ls-files", "-z"]).filter { !deleted.contains($0) }
+  }
 
   /// The fields that end with a null character in the output of a command, which is not trimmed.
   private func fields(_ arguments: [String]) throws -> [String] {
