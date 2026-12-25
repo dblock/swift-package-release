@@ -12,3 +12,4 @@ ATX
 UTF
 lifecycle
 Lifecycle
+SBOMs

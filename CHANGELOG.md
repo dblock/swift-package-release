@@ -7,6 +7,7 @@
 - [#54](https://github.com/dblock/swift-package-release/pull/54): `"sbom": { "generate": "cyclonedx" }` in `spr.json` attaches a generated SBOM of the Swift packages that a release depends on. It needs `assets` and Swift 6.4 or later - [@dblock](https://github.com/dblock).
 - [#55](https://github.com/dblock/swift-package-release/pull/55): Stop a release before it publishes anything when a login variable of a container registry is not set. When a registry lets anyone read the repository, the release failed only at the image push, after the tag and the GitHub Release were published - [@dblock](https://github.com/dblock).
 - [#56](https://github.com/dblock/swift-package-release/pull/56): The `file` of `version-references` and `release-references` in `spr.json` can be a glob, such as `**/package.json`. A reference that sets a version in a file in `.github/workflows` stops the release before anything changes, no longer at the push. A release keeps the executable bit of the files it writes, also with Swift 6.0 on Linux. See [Upgrading](UPGRADING.md) - [@dblock](https://github.com/dblock).
+- [#57](https://github.com/dblock/swift-package-release/pull/57): The README lists the features, with links to their documentation - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)
