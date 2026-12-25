@@ -70,14 +70,38 @@ To publish GitHub's generated release notes instead of keeping a changelog, see 
 
 For a complete project that releases this way from GitHub Actions, see [ARTiledImageView](https://github.com/dblock/ARTiledImageView): its [release workflow](https://github.com/dblock/ARTiledImageView/blob/master/.github/workflows/release.yml), [`spr.json`](https://github.com/dblock/ARTiledImageView/blob/master/spr.json), and [RELEASING](https://github.com/dblock/ARTiledImageView/blob/master/RELEASING.md).
 
-## Extending the Workflow
+## Features
 
-To run Swift code around the release steps, make an executable that hands [lifecycle hooks](docs/hooks.md) to the `SwiftPackageRelease` library. To edit other Markdown in them, see [Updating Markdown Sections](docs/markdown.md). To [test your release setup](docs/testing.md) without publishing, use the `SwiftPackageReleaseTesting` library.
+- [Changelogs](docs/changelog.md) in Keep a Changelog, Intridea, or GitHub release notes format become the notes of the release.
+- [Dry Runs](docs/commands.md#dry-run) prepare, validate, and build a release without publishing it.
+- [Preflight](docs/commands.md#preflight) runs only the checks of a release, including the [repository rules](docs/commands.md#repository-rules) that would reject its push.
+- [Recovery](RELEASING.md#recovery) finishes a release that stopped, and [creates only what is missing](docs/commands.md#safe-rerun).
+- [Version and Release References](docs/configuration.md#references) keep the version in other files current. From 0.4.0, a glob such as `**/package.json` can name many files.
+- [Markdown Section Editing](docs/markdown.md) changes one section of a Markdown file from Swift, and leaves the rest alone.
+- [Next Development Version](docs/changelog.md#what-changes-in-a-release) starts after a release, unless you [disable it](docs/configuration.md#other-options).
+- [Floating Tags](docs/commands.md#floating-tags), such as `v1` and `v1.2`, follow the latest release.
+- [Semantic Releases](docs/configuration.md#semantic-workflow) choose versions from commit messages.
+- [Maintenance Branches](docs/configuration.md#maintenance-branches) release [patches of older versions](RELEASING.md#releasing-a-patch-from-a-maintenance-branch).
+- [Prerelease Versions](docs/commands.md#prereleases), such as `1.3.0-rc.1`, reach only consumers that ask for one.
+- [Prerelease Channels](docs/commands.md#prerelease-channels) publish a build of each commit, by hand or [after CI passes](RELEASING.md#prerelease-channels), and consumers can [follow them](docs/commands.md#using-prerelease-builds).
+- [GitHub-Only Releases](docs/configuration.md#destinations) are the default, with a Git tag and a GitHub Release.
+- [Swift Package Index](docs/configuration.md#swift-package-index) listing is checked at the end of a release if you choose, and [requested](docs/commands.md#index) when there is none.
+- [Release Assets](docs/configuration.md#release-assets), such as an XCFramework archive or command line binaries, are built, checked, and attached to the GitHub Release.
+- [Files Built Elsewhere](docs/configuration.md#downloads), in [other jobs](RELEASING.md#releasing-files-built-by-other-jobs), in earlier releases, or on the web, become release assets too.
+- [Container Images](docs/configuration.md#container-images) publish to registries with a release, or [after it](docs/commands.md#containers) when a registry failed.
+- [Build Provenance](RELEASING.md#attesting-release-assets-and-images) signs release assets, and container images from 0.4.0.
+- [SBOMs](docs/configuration.md#sbom) list what is in a release. From 0.4.0, `spr` attaches [your own](docs/configuration.md#sbom-of-the-project) to the GitHub Release, and can [sign it](RELEASING.md#attesting-an-sbom) for every asset and image. With Swift 6.4 or later, it can also [generate one](docs/configuration.md#generated-sbom) of the Swift packages, for releases without images.
+- [Verification](docs/hooks.md#steps-and-order) checks the tag, the branch, and the GitHub Release at the end of a release. The GitHub CLI [checks the signatures](RELEASING.md#attesting-release-assets-and-images).
+- [Hooks and Project Commands](docs/hooks.md) run your Swift code around the release steps, your [validation](docs/configuration.md#validation) before the release commit, and [callbacks](docs/configuration.md#callbacks) after success or failure.
+- [Testing a Release](docs/testing.md) runs your release setup on a throwaway project, and publishes nothing.
+- [Pinned Runners and Containers](RELEASING.md#running-in-a-container) replace the default runner of the [reusable workflow](RELEASING.md#releasing-another-package).
+- [Custom Jobs](RELEASING.md#using-the-composite-action) release with the composite action, after steps of your own.
 
 ## Documentation
 
 - [Commands](docs/commands.md): releasing, dry runs, reruns, prereleases, and the other `spr` commands.
 - [Configuration](docs/configuration.md): every `spr.json` key.
+- SBOMs, from 0.4.0: [attach your own or generate one](docs/configuration.md#sbom), [sign it](RELEASING.md#attesting-an-sbom), and [verify it](RELEASING.md#attesting-an-sbom).
 - [Changelog](docs/changelog.md): the changelog formats and GitHub's generated notes.
 - [Releasing](RELEASING.md): releasing from GitHub Actions, and recovering a release that stopped.
 - [Lifecycle Hooks](docs/hooks.md): running code around the release steps.
