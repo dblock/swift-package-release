@@ -40,7 +40,7 @@ When many files hold the same version, `file` can be a glob:
 ```
 
 - `*` and `?` stay within a directory. `**` matches any number of directories, and must stand alone between slashes. `[a-z]` and `{a,b}` match one of a set. An existing file with exactly that name is not a glob.
-- Only files that Git tracks match, so `.build/` and `node_modules/` stay out. A symbolic link that matches stops the release.
+- Only files that Git tracks match, so `.build/` and `node_modules/` stay out. A file that a [hook](hooks.md) deleted does not match. A symbolic link that matches stops the release.
 - Every matching file with a match of the pattern gets the version. The others are skipped, such as a `package.json` without a version, or a file that is not UTF-8 text.
 - A glob without a file, or without a match in any file, stops the release.
 - A glob must be relative to the package root, without `..` or backslashes.

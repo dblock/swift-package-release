@@ -259,6 +259,78 @@ import Testing
     #expect(try failure(repository) == "The pattern for b.txt matched without capturing a version: version(?: ([0-9.]+))?")
   }
 
+  // MARK: Deleted Files
+
+  private func workflow(_ repository: TestRepository, hooks: LifecycleHooks) throws -> ReleaseWorkflow {
+    ReleaseWorkflow(
+      root: repository.work, configuration: try .load(from: repository.work), runner: ProcessRunner(), host: FakeHost(), hooks: hooks)
+  }
+
+  /// Hooks that delete files before a step, without staging that.
+  private func deleting(_ files: [String], before step: ReleaseStep) -> LifecycleHooks {
+    LifecycleHooks().before(step) { context in
+      for file in files { try FileManager.default.removeItem(at: context.root.appendingPathComponent(file)) }
+    }
+  }
+
+  @Test func skipsAFileThatAHookDeletesBeforeTheNextVersion() throws {
+    let repository = try repository("web/*.json", files: ["web/a.json", "web/b.json", "web/c.json"])
+    defer { repository.remove() }
+    try workflow(repository, hooks: deleting(["web/b.json"], before: .next)).run(bump: nil, date: date, dryRun: false)
+    #expect(try repository.gitRemote("show", "1.3.0:web/b.json") == "\"version\": \"1.3.0\"")
+    #expect(try repository.gitRemote("ls-tree", "-r", "--name-only", "master", "web") == "web/a.json\nweb/c.json")
+    for file in ["web/a.json", "web/c.json"] {
+      #expect(try repository.gitRemote("show", "master:\(file)") == "\"version\": \"1.3.1\"")
+    }
+    #expect(try repository.git.isClean())
+  }
+
+  @Test func skipsAFileThatAHookDeletesBeforeTheRelease() throws {
+    let repository = try TestRepository(
+      files: ["web/a.json": old, "web/b.json": old, "docs/a.md": old, "docs/b.md": old],
+      configuration: configuration(version: ["web/*.json"], release: ["docs/*"]))
+    defer { repository.remove() }
+    try workflow(repository, hooks: deleting(["web/b.json", "docs/b.md"], before: .prepare)).run(
+      bump: nil, date: date, dryRun: false)
+    #expect(try repository.gitRemote("ls-tree", "-r", "--name-only", "1.3.0", "docs", "web") == "docs/a.md\nweb/a.json")
+    #expect(try repository.gitRemote("show", "1.3.0:docs/a.md") == "\"version\": \"1.3.0\"")
+    #expect(try repository.gitRemote("show", "master:web/a.json") == "\"version\": \"1.3.1\"")
+    #expect(try repository.git.isClean())
+  }
+
+  @Test func stopsWhenAHookDeletesEveryFileThatMatches() throws {
+    let repository = try repository("web/*.json", files: ["web/a.json", "web/b.json"])
+    defer { repository.remove() }
+    let head = try repository.git.head()
+    let error = try thrownError { [workflow = try workflow(repository, hooks: deleting(["web/a.json", "web/b.json"], before: .prepare))] in
+      _ = try workflow.run(bump: nil, date: date, dryRun: false)
+    }
+    #expect(error?.message == "The reference file web/*.json matches no file that Git tracks.")
+    #expect(try repository.git.isClean())
+    #expect(try repository.gitRemote("rev-parse", "master") == head)
+    #expect(try repository.git.remoteTag(remote: "origin", tag: "1.3.0") == nil)
+  }
+
+  @Test func stopsOnASymbolicLinkToAMissingFile() throws {
+    let repository = try repository("*.json", files: ["a.json"])
+    defer { repository.remove() }
+    try FileManager.default.createSymbolicLink(
+      atPath: repository.work.appendingPathComponent("z.json").path, withDestinationPath: "missing.json")
+    try repository.commit("Add a link")
+    #expect(try failure(repository) == "The reference file z.json, which *.json matches, is not a regular file.")
+  }
+
+  /// The release would leave the old version in the file that is not checked out.
+  @Test func stopsOnAFileOutsideOfASparseCheckout() throws {
+    let repository = try repository("**/a.json", files: ["docs/a.json", "web/a.json"])
+    defer { repository.remove() }
+    // The repository is a copy, and Git keeps a file that it takes for changed.
+    try repository.gitWork("update-index", "--refresh")
+    try repository.gitWork("sparse-checkout", "set", "docs")
+    #expect(!FileManager.default.fileExists(atPath: repository.work.appendingPathComponent("web/a.json").path))
+    #expect(try failure(repository) == "The reference file web/a.json, which **/a.json matches, is not a regular file.")
+  }
+
   // MARK: Workflows
 
   @Test(arguments: [
@@ -321,5 +393,16 @@ import Testing
     try repository.workflow(capture: capture).run(bump: nil, date: date, dryRun: false)
     #expect(capture.lines.contains("**/*.yml sets 1.3.0 in .github/other.yml, web/app.yml."))
     #expect(capture.lines.contains("**/*.yml skips files that the pattern does not match: .github/workflows/release.yml."))
+  }
+
+  @Test(arguments: ["**/*.yml", ".github/workflows/release.yml"])
+  func aPrereleaseDoesNotStopOnAWorkflowOfReleaseReferences(_ file: String) throws {
+    let repository = try TestRepository(
+      files: ["a.json": old, ".github/workflows/release.yml": old],
+      configuration: configuration(version: ["*.json"], release: [file]))
+    defer { repository.remove() }
+    try repository.workflow().run(bump: .exact(#require(Version("1.3.0-rc.1"))), date: date, dryRun: false)
+    #expect(try repository.gitRemote("show", "1.3.0-rc.1:a.json") == "\"version\": \"1.3.0-rc.1\"")
+    #expect(try repository.gitRemote("show", "master:.github/workflows/release.yml") == "\"version\": \"1.2.0\"")
   }
 }
