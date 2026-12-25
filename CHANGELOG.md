@@ -9,6 +9,7 @@
 - [#56](https://github.com/dblock/swift-package-release/pull/56): The `file` of `version-references` and `release-references` in `spr.json` can be a glob, such as `**/package.json`. A reference that sets a version in a file in `.github/workflows` stops the release before anything changes, no longer at the push. A release keeps the executable bit of the files it writes, also with Swift 6.0 on Linux. See [Upgrading](UPGRADING.md) - [@dblock](https://github.com/dblock).
 - [#57](https://github.com/dblock/swift-package-release/pull/57): The README lists the features, with links to their documentation - [@dblock](https://github.com/dblock).
 - [#58](https://github.com/dblock/swift-package-release/pull/58): A glob in the `file` of a reference, new in [#56](https://github.com/dblock/swift-package-release/pull/56), no longer matches a file that a hook deleted. The missing file stopped the release, even after it was published - [@dblock](https://github.com/dblock).
+- [#59](https://github.com/dblock/swift-package-release/pull/59): Document that a glob in the `file` of a reference does not match a file that a hook adds or renames without staging it, so the hook must set the version in it - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)
