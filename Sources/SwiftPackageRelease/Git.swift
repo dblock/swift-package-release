@@ -32,14 +32,7 @@ public struct Git: Sendable {
   public func changes() throws -> [CheckoutChange] {
     // Not trimmed, since the first status letter may be a space.
     // Untracked files are listed as Git does by default, a directory as one entry, whatever the user's configuration says.
-    let arguments = ["status", "--porcelain=v1", "-z", "--untracked-files=normal"]
-    let result = try runner.run("git", arguments, in: root)
-    guard result.status == 0 else {
-      let detail = result.error.trimmingCharacters(in: .whitespacesAndNewlines)
-      throw ReleaseError(
-        "git \(arguments.joined(separator: " ")) failed with status \(result.status)\(detail.isEmpty ? "." : ": \(detail)")")
-    }
-    var fields = result.output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
+    var fields = try fields(["status", "--porcelain=v1", "-z", "--untracked-files=normal"])
     var changes: [CheckoutChange] = []
     while !fields.isEmpty {
       let field = fields.removeFirst()
@@ -52,6 +45,16 @@ public struct Git: Sendable {
       if status.contains("R") || status.contains("C"), !fields.isEmpty { fields.removeFirst() }
     }
     return changes
+  }
+
+  /// The files under the root that Git tracks, relative to it. A submodule is one path.
+  func trackedFiles() throws -> [String] { try fields(["ls-files", "-z"]) }
+
+  /// The fields that end with a null character in the output of a command, which is not trimmed.
+  private func fields(_ arguments: [String]) throws -> [String] {
+    let result = try runner.run("git", arguments, in: root)
+    guard result.status == 0 else { throw result.failure(of: ["git"] + arguments) }
+    return result.output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
   }
 
   /// The branch the remote's `HEAD` points at, from the remote itself.

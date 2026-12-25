@@ -16,6 +16,10 @@
 - `Attester` has a `kinds` property, which is build provenance unless your attester says otherwise.
 - `ContainerPublishing` has a new `attestationSubjects`, which a publisher of your own must implement. Return an empty array to attest no images.
 
+### References to Workflows
+
+- A reference whose pattern matches in a file in `.github/workflows` stops the release, also when you release with your own credentials. Remove it from `spr.json`, and change the workflow yourself.
+
 ## Upgrading to 0.3.0
 
 ### Behavior Changes

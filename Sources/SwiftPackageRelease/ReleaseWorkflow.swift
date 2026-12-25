@@ -65,7 +65,7 @@ public struct ReleaseWorkflow: Sendable {
     self.hooks = hooks
   }
 
-  private var git: Git { Git(runner: runner, root: root) }
+  var git: Git { Git(runner: runner, root: root) }
 
   /// Checks the checkout and decides the release, or the build of a prerelease channel, without changing anything.
   public func plan(bump: Bump?, date: String, channel: String? = nil) throws -> ReleasePlan {
@@ -114,12 +114,10 @@ public struct ReleaseWorkflow: Sendable {
     if section?.style == .unreleased, try readChangelog().hasRelease(of: version) {
       throw ReleaseError("\(configuration.changelog) already has a released \(version) section.")
     }
-    for reference in releasedReferences(for: version) {
-      _ = try References.updated(try read(reference.file), for: reference, version: version)
-    }
+    try checkReferences(releasedReferences(for: version), version: version)
     // The next version can have another shape, such as 1.3.0-beta.1 after 1.3.0-beta, and is written after the push.
-    for reference in configuration.versionReferences where configuration.nextVersion != .disabled {
-      _ = try References.updated(try read(reference.file), for: reference, version: version.nextDevelopment)
+    if configuration.nextVersion != .disabled {
+      try checkReferences(configuration.versionReferences, version: version.nextDevelopment)
     }
     try checkPublishing(configuration.destinations)
     // A floating tag that someone else set stops the release before anything changes.
@@ -512,13 +510,8 @@ public struct ReleaseWorkflow: Sendable {
     // Only a release that committed something is followed by a commit.
     guard configuration.nextVersion != .disabled, try git.subject(of: commit) == "Release \(version)" else { return false }
     // Whether each reference has the released version, and whether any of them would change for the next one.
-    var released = true
-    var behind = false
-    for reference in configuration.versionReferences {
-      let text = try read(reference.file)
-      if try References.updated(text, for: reference, version: version) != text { released = false }
-      if try References.updated(text, for: reference, version: version.nextDevelopment) != text { behind = true }
-    }
+    let released = try !referencesChange(configuration.versionReferences, to: version)
+    let behind = try referencesChange(configuration.versionReferences, to: version.nextDevelopment)
     let section = try releasedSection(commit: commit) != nil && (try? nextSection()) == nil
     if commit == head { return behind || section }
     // After later commits, a newer release, or a version that was set by hand, leaves nothing to start.
@@ -815,10 +808,9 @@ public struct ReleaseWorkflow: Sendable {
       report("Generated the release notes:")
       report(plan.notes)
     }
-    let referenceFiles = Set(releasedReferences(for: plan.version).map(\.file))
 
     // Prepare the release commit.
-    var changed = (section == nil ? [] : [configuration.changelog]) + referenceFiles.sorted()
+    var changed = section == nil ? [] : [configuration.changelog]
     let before = hooks.isEmpty ? nil : try git.changes()
     let start = try git.head()
     do {
@@ -829,9 +821,7 @@ public struct ReleaseWorkflow: Sendable {
               section, version: plan.version, date: plan.date, tagPrefix: configuration.tagPrefix
             ).text, to: configuration.changelog)
         }
-        for reference in releasedReferences(for: plan.version) {
-          try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
-        }
+        try setReferences(releasedReferences(for: plan.version), to: plan.version, changed: &changed)
       }
       if let before, hooks.surrounds(.prepare) { changed += try hookEdits(since: before, besides: changed) }
       if !changed.isEmpty { report("Updated \(changed.joined(separator: ", ")).") }
@@ -1468,16 +1458,14 @@ public struct ReleaseWorkflow: Sendable {
   private func startNextVersion(plan: ReleasePlan, like section: Changelog.Section?) throws {
     guard configuration.nextVersion != .disabled else { return }
     let before = hooks.isEmpty ? nil : try git.changes()
-    var paths = (section == nil ? [] : [configuration.changelog]) + Set(configuration.versionReferences.map(\.file)).sorted()
+    var paths = section == nil ? [] : [configuration.changelog]
     let released = try git.head()
     do {
       try runHooks(hooks.before(.next), .next, plan: plan, dryRun: false)
       if let section {
         try write(readChangelog().addingNextSection(like: section, version: plan.next).text, to: configuration.changelog)
       }
-      for reference in configuration.versionReferences {
-        try write(References.updated(try read(reference.file), for: reference, version: plan.next), to: reference.file)
-      }
+      try setReferences(configuration.versionReferences, to: plan.next, changed: &paths)
       if let before, hooks.surrounds(.next) { paths += try hookEdits(since: before, besides: paths) }
       // With no file that carries the version, the next version exists only as the next tag.
       guard !paths.isEmpty else { return try runHooks(hooks.after(.next), .next, plan: plan, dryRun: false) }
@@ -1612,7 +1600,7 @@ public struct ReleaseWorkflow: Sendable {
     Changelog(try read(configuration.changelog), format: configuration.changelogFormat)
   }
 
-  private func read(_ path: String) throws -> String {
+  func read(_ path: String) throws -> String {
     let url = root.appendingPathComponent(path)
     guard let data = FileManager.default.contents(atPath: url.path) else {
       throw ReleaseError("Cannot read \(path).")
@@ -1620,9 +1608,14 @@ public struct ReleaseWorkflow: Sendable {
     return String(decoding: data, as: UTF8.self)
   }
 
-  private func write(_ text: String, to path: String) throws {
+  func write(_ text: String, to path: String) throws {
+    let url = root.appendingPathComponent(path)
+    // Of the target of a symbolic link, since the link itself reads as executable, and the new file replaces it.
+    let permissions = try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)[.posixPermissions]
     do {
-      try text.write(to: root.appendingPathComponent(path), atomically: true, encoding: .utf8)
+      try text.write(to: url, atomically: true, encoding: .utf8)
+      // Swift 6.0 on Linux replaces the file without its executable bit, which Git tracks.
+      if let permissions { try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path) }
     } catch {
       throw ReleaseError("Cannot write \(path): \(error.localizedDescription)")
     }
@@ -1715,9 +1708,7 @@ extension ReleaseWorkflow {
           "The tag \(tag) exists here but not on \(configuration.remote). Delete it, since builds are numbered from the tags on \(configuration.remote)."
         )
       }
-      for reference in configuration.versionReferences {
-        _ = try References.updated(try read(reference.file), for: reference, version: version)
-      }
+      try checkReferences(configuration.versionReferences, version: version)
     }
     try checkPublishing(settings.destinations)
 
@@ -1845,7 +1836,7 @@ extension ReleaseWorkflow {
     }
     let builds = plan.earlierBuild == nil
     var edits = builds && (!configuration.versionReferences.isEmpty || hooks.surrounds(.prepare))
-    var changed = Set(configuration.versionReferences.map(\.file)).sorted()
+    var changed: [String] = []
     // The build commit is on no branch, so checking out the branch again puts its files back as they were.
     var detached = false
     defer {
@@ -1873,9 +1864,7 @@ extension ReleaseWorkflow {
         detached = true
         before = hooks.isEmpty ? nil : try git.changes()
         try step(.prepare, plan: plan, dryRun: dryRun, source: source) {
-          for reference in configuration.versionReferences {
-            try write(References.updated(try read(reference.file), for: reference, version: plan.version), to: reference.file)
-          }
+          try setReferences(configuration.versionReferences, to: plan.version, changed: &changed)
         }
         if let before, hooks.surrounds(.prepare) { changed += try hookEdits(since: before, besides: changed) }
         edits = !changed.isEmpty

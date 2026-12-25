@@ -77,14 +77,10 @@ enum ReleaseAssets {
     } catch let error as ReleaseError {
       throw ReleaseError("Invalid \(Configuration.fileName): the assets pattern is not a glob. \(error.message)")
     }
-    // Braces can hold a whole path, so check each alternative.
-    for alternative in [pattern] + glob.expanded {
-      let segments = alternative.split(separator: "/", omittingEmptySubsequences: false)
-      guard !alternative.hasPrefix("/"), !alternative.contains("\\"), !segments.contains(".."), !segments.contains("") else {
-        throw ReleaseError(
-          "Invalid \(Configuration.fileName): the assets pattern \"\(pattern)\" must be relative to the package root, without .. or empty segments."
-        )
-      }
+    guard glob.isRelative else {
+      throw ReleaseError(
+        "Invalid \(Configuration.fileName): the assets pattern \"\(pattern)\" must be relative to the package root, without .. or empty segments."
+      )
     }
   }
 
