@@ -9,6 +9,10 @@
 - The `subjects` file of `--attestation-directory` lists checksums, one `<sha256>  <name>` line for each file and image, instead of paths. A workflow step of your own passes it to `subject-checksums` of `actions/attest`, instead of `subject-path`. With the reusable workflow or the action, use a `tool-ref` that matches it. Otherwise the attestation step fails, and nothing is published.
 - `--attestation-directory` also gets a `kinds` file, with one kind on each line, and an `sbom` file for the `sbom` kind. A workflow step of your own that signs only build provenance can ignore these two files.
 
+### Registry Login
+
+- A stable release, its preflight, and a dry run stop when a login variable of a `containers` entry with `"auth": "variables"` is not set. `spr containers` fails for that registry. Before, a registry that lets anyone read a public repository, such as Docker Hub, let them continue without a login. Set the variables, also for a dry run in a fork. A prerelease publishes no image and needs no login.
+
 ### Attestation API
 
 - `Attester.attest(_:sbom:)` takes `[AttestationSubject]` instead of `[URL]`, and the SBOM of the release, if it has one. A subject has a `name` and a `sha256`, and its `content` is a file or the index of an image.

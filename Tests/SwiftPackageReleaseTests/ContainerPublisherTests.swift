@@ -126,6 +126,35 @@ struct ContainerPublisherTests {
     #expect(working.digest("latest") != nil)
   }
 
+  /// Docker Hub and Quay let anyone read a public repository, so only the push would fail there. The host does not exist, so a
+  /// request would give another error.
+  @Test(arguments: [
+    ([:], "SPR_USER and SPR_TOKEN"),
+    (["SPR_USER": "me"], "SPR_TOKEN"),
+    (["SPR_USER": "me", "SPR_TOKEN": ""], "SPR_TOKEN"),
+    (["SPR_USER": "", "SPR_TOKEN": "secret"], "SPR_USER"),
+  ])
+  func refusesAReleaseWithoutTheLoginVariables(environment: [String: String], missing: String) throws {
+    let directory = try assets(["image.tar": ImageArchive.saved()])
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let target = ContainerTarget(
+      registry: "registry.invalid", repository: "me/tool", images: ["*.tar"], auth: .variables, usernameVariable: "SPR_USER",
+      tokenVariable: "SPR_TOKEN")
+    let publisher = ContainerPublisher(targets: [target], environment: environment)
+    let version = Version("1.3.0")!
+    let expected = "Set \(missing) to log in to the registry of registry.invalid/me/tool."
+    #expect(thrownError { try publisher.preview(version) }?.message == expected)
+    #expect(thrownError { try publisher.check(version, directory: directory, assets: ["image.tar"]) }?.message == expected)
+    let failure = thrownError { try publisher.publish(version, directory: directory, assets: ["image.tar"]) }?.message
+    #expect(failure?.hasSuffix(expected) == true, "\(failure ?? "")")
+
+    // A prerelease publishes no image, so it needs no login.
+    let prerelease = Version("1.3.0-rc.1")!
+    try publisher.preview(prerelease)
+    try publisher.check(prerelease, directory: directory, assets: ["image.tar"])
+    try publisher.publish(prerelease, directory: directory, assets: ["image.tar"])
+  }
+
   @Test func readsCredentialsFromTheEnvironmentAndHidesThem() {
     let token = Self.target.credentials(["GH_TOKEN": "secret-token", "GITHUB_ACTOR": "me"])
     #expect(token?.basic == "Basic \(Data("me:secret-token".utf8).base64EncodedString())")

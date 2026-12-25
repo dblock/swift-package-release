@@ -42,6 +42,18 @@ public struct ContainerTarget: Equatable, Sendable {
     return matchers.contains { $0(asset) }
   }
 
+  /// The login to publish with. Fails when a variable that the entry names is not set, because a registry such as Docker Hub lets
+  /// anyone read a public repository, and would refuse only the images, after the release is published.
+  func login(_ environment: [String: String]) throws -> RegistryCredentials? {
+    if auth == .variables {
+      let missing = [usernameVariable, tokenVariable].compactMap { $0 }.filter { (environment[$0] ?? "").isEmpty }
+      guard missing.isEmpty else {
+        throw ReleaseError("Set \(missing.joined(separator: " and ")) to log in to the registry of \(name).")
+      }
+    }
+    return credentials(environment)
+  }
+
   func credentials(_ environment: [String: String]) -> RegistryCredentials? {
     func value(_ name: String?) -> String? { name.flatMap { environment[$0] }.flatMap { $0.isEmpty ? nil : $0 } }
     switch auth {
@@ -84,7 +96,7 @@ public struct ContainerPublisher: ContainerPublishing {
     self.init(
       targets: targets, runner: runner,
       registry: {
-        try RegistryClient(registry: $0.registry, repository: $0.repository, credentials: $0.credentials(environment))
+        try RegistryClient(registry: $0.registry, repository: $0.repository, credentials: $0.login(environment))
       }, report: report)
   }
 

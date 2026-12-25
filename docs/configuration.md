@@ -98,9 +98,10 @@ Build each image as a `docker save` or OCI layout archive, one per file, such as
 | `images`           | Patterns for asset file names. Each must match an asset. `*` matches any characters. |
 | `auth`             | `github-token` (default, only for `ghcr.io`) or `variables`. |
 | `username-variable` | With `variables`, the environment variable with the user name. |
-| `token-variable`    | With `variables`, the environment variable with the token. Without values in both variables, `spr` sends no login. |
+| `token-variable`    | With `variables`, the environment variable with the token. |
 
 - `github-token` sends `GH_TOKEN`, or `GITHUB_TOKEN`, with the user name in `GITHUB_ACTOR`. Any other registry, including `ghcr.io` with a port, needs `"auth": "variables"`, or `spr.json` is invalid.
+- With `variables`, a stable release, its preflight, and a dry run stop before anything is published when one of the two variables is not set. `spr containers` fails for that registry, and still publishes to the others.
 - `container` needs the `github` destination, `assets`, and at least one entry. Two entries cannot name the same registry and repository.
 - The files of one entry make one multi-platform index, so two files cannot be for the same platform.
 - A stable release is tagged like `1.3.0`, `1.3`, and `latest`. A prerelease gets no tag and no image, though its files are still checked.

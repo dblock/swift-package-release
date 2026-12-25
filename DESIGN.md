@@ -82,7 +82,7 @@ The tags are planned before the release tag, before the uploads, and again befor
 
 `spr containers` publishes a released version from the assets of its GitHub Release, because a released version cannot be released again. It accepts only files that match the inventory of the release, whose commit must be the tag's. When asked for attestations, it only checks them, since it cannot sign and the release already did. The inventory needs one too, since whoever can edit the GitHub Release could replace it to publish an older attested image as this version. An image without one is not pushed: a newer `spr` or a changed `containers` could give a digest that the release never attested.
 
-The `github-token` login is only for `ghcr.io`, so that the default login cannot send the GitHub token to another host by mistake. GitHub Enterprise Server is not a supported host, so its container registry gets no exception.
+The `github-token` login is only for `ghcr.io`, so that the default login cannot send the GitHub token to another host by mistake. GitHub Enterprise Server is not a supported host, so its container registry gets no exception. With `variables`, `spr` itself refuses to continue without a login. A registry such as Docker Hub lets anyone read a public repository, so it would refuse only the push, after the tag.
 
 ## Benchmarks
 
