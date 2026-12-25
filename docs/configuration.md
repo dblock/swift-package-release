@@ -26,12 +26,28 @@
 
 ## References
 
-A [reference](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#version-and-release-references) is a file and a regular expression with exactly one capture group, which is replaced with the version in every match. A pattern that matches nothing stops the release.
+A [reference](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#version-and-release-references) is a file and a regular expression with exactly one capture group, which is replaced with the version in every match. A pattern that matches nothing stops the release. So does a match in a file in `.github/workflows`, also in a dry run, because the token of a workflow cannot push a change to it.
 
 - `version-references` hold the version of the package itself, such as a podspec or a Swift constant. They get the release version, then the next development version unless [`next-version`](#other-options) is `disabled`.
 - `release-references` point at the latest release, such as an install snippet in a README. A prerelease leaves them alone.
 
 Patterns are JSON strings, so write a backslash twice. `^` and `$` anchor a line. To release [prereleases](commands.md#prereleases), capture the whole version, such as `"([^"]+)"`. A pattern like `(\\d+\\.\\d+\\.\\d+)` would leave the `-rc.1` behind, so it stops the release before anything changes.
+
+When many files hold the same version, `file` can be a glob:
+
+```json
+{ "version-references": [{ "file": "**/package.json", "pattern": "^  \"version\": \"([^\"]+)\"" }] }
+```
+
+- `*` and `?` stay within a directory. `**` matches any number of directories, and must stand alone between slashes. `[a-z]` and `{a,b}` match one of a set. An existing file with exactly that name is not a glob.
+- Only files that Git tracks match, so `.build/` and `node_modules/` stay out. A symbolic link that matches stops the release.
+- Every matching file with a match of the pattern gets the version. The others are skipped, such as a `package.json` without a version, or a file that is not UTF-8 text.
+- A glob without a file, or without a match in any file, stops the release.
+- A glob must be relative to the package root, without `..` or backslashes.
+- The rules for paths and symbolic links are only for globs. A literal path is not checked for `..`, a backslash, or a leading `/`, and can be a symbolic link, which the release replaces with a regular file.
+- `**/*.md` also matches your changelog and upgrade guides, which name old versions. Choose a glob and a pattern that leave them alone.
+
+Because files are skipped, a glob cannot tell that a file is missing. The output of a release or a [dry run](commands.md#dry-run) names the files that were set and the ones that were skipped. Use one entry for each file when all of them must have the version.
 
 ## Validation
 

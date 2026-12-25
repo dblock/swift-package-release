@@ -37,7 +37,7 @@ The exit status is 0 on success, 1 when a check or a step failed, and 64 for a u
 - The checkout has no uncommitted or untracked files. `spr` lists them. For `.build/`, `.swiftpm/`, and `Package.resolved`, it also names the lines to add to the `.gitignore` at the root of the repository, such as `/.build/`.
 - The checkout is on the release branch, which is the remote's default branch unless `default-branch` says otherwise, or on a branch listed in `branches`, and at the tip of that branch on the remote. A [rerun](#safe-rerun) from the source commit of a release is the exception.
 - The new version is greater than every release in the history of the branch, and its tag does not exist locally or on the remote.
-- Every reference pattern in `spr.json` matches its file.
+- Every reference pattern in `spr.json` matches its file, or a file of its glob, and none in `.github/workflows`.
 - The remote accepts a push, checked with `git push --dry-run`, which sends nothing. A read-only token fails here.
 - On GitHub Actions with the `github` destination, no [repository rule](#repository-rules) rejects the push.
 

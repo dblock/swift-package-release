@@ -25,6 +25,19 @@ struct Glob: Equatable, Sendable {
     text.contains { "*?[{".contains($0) }
   }
 
+  /// Whether the pattern, with each of its alternatives, is relative to the root and stays inside it. Braces can hold a whole path.
+  var isRelative: Bool {
+    ([pattern] + expanded).allSatisfy { alternative in
+      let segments = alternative.split(separator: "/", omittingEmptySubsequences: false)
+      return !alternative.contains("\\") && !segments.contains("..") && !segments.contains("")
+    }
+  }
+
+  /// Whether a `**` is only part of a segment, where it matches as `*` does.
+  var hasPartialRecursion: Bool {
+    expanded.contains { $0.split(separator: "/").contains { $0.contains("**") && $0 != "**" } }
+  }
+
   /// Whether the whole path matches.
   func matches(_ path: String) -> Bool {
     let segments = path.split(separator: "/", omittingEmptySubsequences: false).map { Array($0) }

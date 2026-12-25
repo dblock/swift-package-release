@@ -5,6 +5,14 @@ public enum References {
   /// Replaces the capture group of every match of the reference's pattern with the version, and returns the new text.
   /// Throws when the pattern is invalid, does not have exactly one capture group, or matches nothing.
   public static func updated(_ text: String, for reference: Configuration.Reference, version: Version) throws -> String {
+    guard let result = try replacing(expression(for: reference), in: text, for: reference, version: version) else {
+      throw ReleaseError("The pattern for \(reference.file) does not match: \(reference.pattern)")
+    }
+    return result
+  }
+
+  /// The pattern of a reference, which must have exactly one capture group.
+  static func expression(for reference: Configuration.Reference) throws -> NSRegularExpression {
     let expression: NSRegularExpression
     do {
       expression = try NSRegularExpression(pattern: reference.pattern, options: [.anchorsMatchLines])
@@ -14,11 +22,16 @@ public enum References {
     guard expression.numberOfCaptureGroups == 1 else {
       throw ReleaseError("The pattern for \(reference.file) must have exactly one capture group: \(reference.pattern)")
     }
+    return expression
+  }
+
+  /// The text with the capture group of every match replaced with the version, or nil when nothing matches.
+  static func replacing(
+    _ expression: NSRegularExpression, in text: String, for reference: Configuration.Reference, version: Version
+  ) throws -> String? {
     let whole = NSRange(text.startIndex..., in: text)
     let matches = expression.matches(in: text, range: whole)
-    guard !matches.isEmpty else {
-      throw ReleaseError("The pattern for \(reference.file) does not match: \(reference.pattern)")
-    }
+    guard !matches.isEmpty else { return nil }
     var result = text
     // Replace from the end so that earlier ranges stay valid.
     for match in matches.reversed() {
