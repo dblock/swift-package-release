@@ -12,7 +12,7 @@
   "devDependencies": {
     "@cspell/dict-en_us": "^4.4.46",
     "@cspell/dict-software-terms": "^5.4.16",
-    "@eslint/markdown": "^9.0.0",
+    "@eslint/markdown": "^9.1.0",
     "eslint": "^10.17.0",
     "eslint-plugin-markdown-links": "^0.11.0",
     "eslint-plugin-markdown-links-unlinked": "^0.1.0",
