@@ -163,15 +163,15 @@ spr release next
 See [Prerelease Channels](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#prerelease-channels) for how builds are numbered and tagged. In Swift:
 
 - The version is `<next release>-<channel>.<n>`, and the tag adds the `tag-prefix`, such as `v1.3.0-next.14`.
-- The next release is the version in the changelog heading (its final version for a prerelease heading), or the one the Conventional Commits choose with the semantic workflow, or else the next patch after the latest final release. Before the first release, name it in the heading.
+- The next release is the version in the changelog heading (its final version for a prerelease heading), or the one the Conventional Commits choose with the semantic workflow, or else the next patch after the latest final release. Before the first release, name it in the heading. With `branch-updates` set to `none`, it can also be the next patch after the latest final release. [Tag-only Releases](configuration.md#tag-only-releases) says when.
 - Without version references, the tag points at the checked out commit. With them, a commit on no branch sets them, and gets the tag. The changelog and release references do not change.
 - `validation`, assets, downloads, and attestations run as for a release. A channel build publishes no container image, so it attests none. The channel's `destinations` default to `github`, and `swift-package-index` runs the index step.
-- The notes are the unreleased changelog entries, the Conventional Commits since the latest final release, or GitHub's generated notes since the previous tag of any kind, an earlier build included.
+- The notes are the entries of the changelog section that names the version, or the unreleased ones, the Conventional Commits since the latest final release, or GitHub's generated notes since the previous tag of any kind, an earlier build included.
 - The checkout is clean and on the release branch or a [maintenance branch](configuration.md#maintenance-branches), and its commit is in that branch's history on the remote. It may be behind the tip.
-- The next release must be higher than every stable release tagged on that branch, so a build of a commit older than such a release can stop. Prereleases, such as `1.3.0-rc.1`, do not count.
+- The next release must be higher than every stable release tagged on that branch, so a build of a commit older than such a release can stop. Prereleases, such as `1.3.0-rc.1`, do not count. With `branch-updates` set to `none`, such a build takes the next patch instead.
 - `spr release` and `spr version` ignore the tags of declared channels. A manual prerelease named like a build, such as `1.3.0-next.2`, is taken for one.
 - If another build pushes the same tag first, the push fails. Run one channel's builds one at a time, in a concurrency group.
-- A rerun for a commit that already has a build of the same release finishes it, with the same tag and notes, without running `validation`, and marks its GitHub Release as a prerelease that is not the latest. A hosted asset with the same SHA-256 is kept, and one that differs stops the build.
+- A rerun for a commit that already has a build of the channel finishes it, also after a newer release, with the same tag and notes, without running `validation`, and marks its GitHub Release as a prerelease that is not the latest. A hosted asset with the same SHA-256 is kept, and one that differs stops the build.
 - With [`keep`](configuration.md#prerelease-channels), older builds are deleted last. A dry run names them. If that fails, the build is still released, the command fails, `failure-command` runs and `success-command` does not, and the next build deletes the rest.
 
 ### Using Prerelease Builds

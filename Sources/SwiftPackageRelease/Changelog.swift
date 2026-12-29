@@ -80,6 +80,16 @@ public struct Changelog: Equatable, Sendable {
     return section(style, version: version, from: index, to: end)
   }
 
+  /// The highest version whose section has a date, or nil when there is none.
+  func highestDatedVersion() throws -> Version? {
+    let keep = try resolvedFormat() == .keepAChangelog
+    return headings().compactMap { index -> Version? in
+      let line = lines[index]
+      guard keep ? Changelog.isKeepRelease(line) : Changelog.isDatedRelease(line) else { return nil }
+      return Version(String(line.dropFirst(keep ? 4 : 3).prefix { $0 != "]" && $0 != " " }))
+    }.max()
+  }
+
   /// Whether a Keep a Changelog section was already released as the version.
   func hasRelease(of version: Version) -> Bool {
     headings().contains { lines[$0] == "## [\(version)]" || lines[$0].hasPrefix("## [\(version)] ") }

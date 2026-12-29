@@ -13,6 +13,8 @@
 - [#61](https://github.com/dblock/swift-package-release/pull/61): `"branch-updates": "none"` in `spr.json` releases an exact version by pushing only its tag, and leaves the branch as it is - [@dblock](https://github.com/dblock).
 - [#62](https://github.com/dblock/swift-package-release/pull/62): `"branch-updates": "pull-request"` in `spr.json` pushes only the tag of a release, and opens a pull request with the release commit and the next version - [@dblock](https://github.com/dblock).
 - [#64](https://github.com/dblock/swift-package-release/pull/64): When a rule refuses a push to the branch, preflight says whether `"branch-updates": "pull-request"` helps, and offers `"none"` - [@dblock](https://github.com/dblock).
+- [#65](https://github.com/dblock/swift-package-release/pull/65): With `"branch-updates": "none"`, a channel build takes its version from the last stable release of the branch when the changelog has no higher one - [@dblock](https://github.com/dblock).
+- [#65](https://github.com/dblock/swift-package-release/pull/65): Building a channel again on the same commit finishes its build after a newer stable release too - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

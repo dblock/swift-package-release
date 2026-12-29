@@ -492,6 +492,33 @@ import Testing
     #expect(host.releases.count == 1)
   }
 
+  @Test func finishesAnEarlierBuildAfterItsVersionIsReleased() throws {
+    let repository = try repository(
+      configuration: #"{ "channels": { "next": {} } }"#, changelog: "# Changelog\n\n## Next\n\n- Added a thing.\n")
+    defer { repository.remove() }
+    let host = FakeHost()
+    _ = try workflow(repository, host: host).run(bump: nil, date: date, dryRun: false, channel: "next")
+    // The next release of this commit is now 1.2.2.
+    try repository.gitWork("tag", "1.2.1")
+    try repository.gitWork("push", "--quiet", "origin", "1.2.1")
+    let plan = try workflow(repository, host: host).run(bump: nil, date: date, dryRun: false, channel: "next")
+    #expect(plan.tag == "1.2.1-next.1")
+    #expect(host.releases.map(\.tag) == ["1.2.1-next.1"])
+  }
+
+  @Test func doesNotTakeTheBuildOfTheNextCommit() throws {
+    let repository = try repository()
+    defer { repository.remove() }
+    let source = try repository.gitWork("rev-parse", "HEAD")
+    // A build without changes to commit is tagged at the commit of the branch.
+    try repository.write("Sources.swift", "// Newer.\n")
+    try repository.commit("Newer")
+    try repository.gitWork("tag", "--annotate", "--message", "Notes", "1.3.0-next.1")
+    try repository.gitWork("push", "--quiet", "origin", "1.3.0-next.1")
+    try repository.gitWork("reset", "--quiet", "--hard", source)
+    #expect(try workflow(repository).plan(bump: nil, date: date, channel: "next").tag == "1.3.0-next.2")
+  }
+
   @Test func finishesABuildThatThisCheckoutHasNotFetched() throws {
     let repository = try repository()
     defer { repository.remove() }

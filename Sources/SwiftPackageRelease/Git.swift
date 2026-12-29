@@ -151,6 +151,18 @@ public struct Git: Sendable {
     return result.status == 0 ? result.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil
   }
 
+  /// The first parent of each commit that is here, with an empty string for a commit without one. Commits that are not here are left
+  /// out.
+  func parents(of commits: [String]) throws -> [String: String] {
+    guard !commits.isEmpty else { return [:] }
+    var parents: [String: String] = [:]
+    for line in try run(["rev-list", "--no-walk", "--parents", "--ignore-missing"] + commits).split(separator: "\n") {
+      let ids = line.split(separator: " ").map(String.init)
+      parents[ids[0]] = ids.count > 1 ? ids[1] : ""
+    }
+    return parents
+  }
+
   /// The message of an annotated tag object, such as `refs/tags/1.0.0` or `FETCH_HEAD`, without a signature and surrounding
   /// whitespace, or nil when the object is not an annotated tag.
   public func tagMessage(_ object: String) throws -> String? {

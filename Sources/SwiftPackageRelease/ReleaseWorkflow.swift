@@ -1826,32 +1826,37 @@ extension ReleaseWorkflow {
     // Without a next development version, the changelog has no unreleased section until someone adds one.
     let section = configuration.nextVersion == .disabled ? try? nextSection() : try nextSection()
     let semantic = try semanticCommits(after: latestFinal, upTo: source)
-    let release = try nextRelease(section: section, latest: latest, latestFinal: latestFinal?.version, semantic: semantic)
-    // The builds of this release on the remote, which numbers them.
-    var builds: [(number: Int, tag: String, commit: String)] = []
-    for (name, commit) in remoteTags where name.hasPrefix(configuration.tagPrefix) {
-      guard let version = Version(String(name.dropFirst(configuration.tagPrefix.count))), version.final == release,
-        let number = PrereleaseChannel.build(of: version, channel: channel)
-      else { continue }
-      builds.append((number, name, commit))
-    }
-    // A rerun finishes the build that an earlier run tagged, at the source commit itself or at the commit on top of it that sets the
-    // version references, instead of making another build of the same commit.
-    let earlier = try builds.sorted { $0.number > $1.number }.first { build in
-      if build.commit == source { return true }
-      guard !configuration.versionReferences.isEmpty || hooks.surrounds(.prepare) else { return false }
-      if try git.parent(of: build.commit) == nil {
-        _ = try git.fetchCommit(remote: configuration.remote, ref: "refs/tags/\(build.tag)")
-      }
-      return try git.parent(of: build.commit) == source
-    }
-    if configuration.branchUpdates == .pullRequest, earlier == nil, section?.version != nil {
-      try checkNoOpenPullRequest(self.latestRelease(in: tip, remoteTags: remoteTags), into: branch, tip: tip, channel: channel)
-    }
     // Only stable releases count, so that a manual prerelease does not block the builds, which sort beside or below it. CI can
     // finish for a commit after a release was made from a newer one on its branch, so this looks at the whole branch. Releases from
     // other branches, such as a maintenance patch, do not count.
     let newest = try self.latestRelease(in: tip, remoteTags: remoteTags) { !$0.version.isPrerelease }
+    // The builds of the channel on the remote, which numbers them.
+    let builds = remoteTags.compactMap { name, commit -> TaggedRelease? in
+      guard name.hasPrefix(configuration.tagPrefix), let version = Version(String(name.dropFirst(configuration.tagPrefix.count))),
+        PrereleaseChannel.build(of: version, channel: channel) != nil
+      else { return nil }
+      return TaggedRelease(version: version, tag: name, commit: commit)
+    }
+    let earlier = try earlierBuild(of: source, in: builds, tip: tip)
+    var datedSection: Changelog.Section?
+    let release: Version
+    if let earlier {
+      release = earlier.version.final
+    } else if configuration.branchUpdates == .none {
+      (release, datedSection) = try nextTagOnlyRelease(
+        section: section, latest: latest, latestFinal: latestFinal?.version, semantic: semantic, newest: newest?.version)
+      guard remoteTags[configuration.tagPrefix + release.description] == nil else {
+        let readsChangelog = semantic == nil && configuration.changelogFormat != .githubReleaseNotes
+        throw ReleaseError(
+          "The next release, \(release), is already released from another branch. Release a higher version from \(branch)\(readsChangelog ? ", or name one in the changelog heading" : "")."
+        )
+      }
+    } else {
+      release = try nextRelease(section: section, latest: latest, latestFinal: latestFinal?.version, semantic: semantic)
+    }
+    if configuration.branchUpdates == .pullRequest, earlier == nil, section?.version != nil {
+      try checkNoOpenPullRequest(self.latestRelease(in: tip, remoteTags: remoteTags), into: branch, tip: tip, channel: channel)
+    }
     if earlier == nil, let newest, release <= newest.version {
       guard try belongs(newest, to: source) else {
         throw ReleaseError(
@@ -1861,8 +1866,8 @@ extension ReleaseWorkflow {
       throw ReleaseError("The next release, \(release), must be greater than the latest release, \(newest.version).")
     }
 
-    let number = earlier?.number ?? (builds.map(\.number).max() ?? 0) + 1
-    let version = PrereleaseChannel.version(release, channel: channel, build: number)
+    let numbers = builds.filter { $0.version.final == release }.compactMap { PrereleaseChannel.build(of: $0.version, channel: channel) }
+    let version = earlier?.version ?? PrereleaseChannel.version(release, channel: channel, build: (numbers.max() ?? 0) + 1)
     let tag = configuration.tagPrefix + version.description
     if earlier == nil {
       if try git.localTagExists(tag) {
@@ -1877,6 +1882,10 @@ extension ReleaseWorkflow {
     let notes: String
     if let earlier {
       notes = try buildNotes(tag: earlier.tag, version: version)
+    } else if let datedSection, let dated = datedSection.version, remoteTags[configuration.tagPrefix + dated.description] == nil,
+      !datedSection.entries.isEmpty
+    {
+      notes = Changelog.notes(for: datedSection)
     } else if let section {
       let since = latest.map { configuration.tagPrefix + $0.description } ?? "the start of the history"
       notes = section.entries.isEmpty ? "No changes in \(configuration.changelog) since \(since)." : Changelog.notes(for: section)
@@ -1913,6 +1922,46 @@ extension ReleaseWorkflow {
     return ReleasePlan(
       branch: branch, maintenance: maintenance, latest: latest, version: version, next: release, tag: tag, date: date, notes: notes,
       channel: channel, earlierBuild: earlier?.commit)
+  }
+
+  /// The build that an earlier run tagged at the source commit itself, or at the commit on top of it that sets the version
+  /// references. A rerun finishes it, whatever release it leads to, instead of making another build of the same commit.
+  private func earlierBuild(of source: String, in builds: [TaggedRelease], tip: String) throws -> TaggedRelease? {
+    var found = builds.filter { $0.commit == source }
+    if found.isEmpty, !configuration.versionReferences.isEmpty || hooks.surrounds(.prepare) {
+      var parents = try git.parents(of: builds.map(\.commit))
+      let lacking = builds.filter { parents[$0.commit] == nil }
+      if !lacking.isEmpty {
+        try fetchTags(lacking)
+        parents.merge(try git.parents(of: lacking.map(\.commit))) { _, fetched in fetched }
+      }
+      // The next commit of the branch can have a build of its own.
+      found = try builds.filter { try parents[$0.commit] == source && !git.isAncestor($0.commit, of: tip) }
+    }
+    return found.max { $0.version < $1.version }
+  }
+
+  /// The release that a build leads to when releases change no branch: the version on the branch if it is higher than its newest
+  /// stable release, or else the next patch after that. The section with a date is given when it names the version, since such a
+  /// release needs its section on the branch first.
+  private func nextTagOnlyRelease(
+    section: Changelog.Section?, latest: Version?, latestFinal: Version?, semantic: (baseline: String?, commits: [ParsedCommit])?,
+    newest: Version?
+  ) throws -> (Version, Changelog.Section?) {
+    var named = section?.version?.final
+    var dated: Changelog.Section?
+    if semantic != nil {
+      named = try nextRelease(section: nil, latest: latest, latestFinal: latestFinal, semantic: semantic)
+    } else if configuration.changelogFormat != .githubReleaseNotes {
+      let changelog = try readChangelog()
+      if let version = try changelog.highestDatedVersion(), named.map({ version.final > $0 }) ?? true {
+        named = version.final
+        dated = try changelog.releasedSection(of: version)
+      }
+    }
+    if let named, newest.map({ named > $0 }) ?? true { return (named, dated) }
+    if let newest { return (newest.bumped(.patch), nil) }
+    return (try nextRelease(section: section, latest: latest, latestFinal: latestFinal, semantic: semantic), nil)
   }
 
   /// The release that a build of a channel leads to: the version the next release would have.
@@ -2021,11 +2070,10 @@ extension ReleaseWorkflow {
         }
       }
       buildCommit = try git.head()
-      let dated = try plan.earlierBuild == nil ? source : sourceCommit(of: buildCommit, version: plan.version)
-      if !configuration.assets.isEmpty { try runHooks(hooks.before(.build), .build, plan: plan, dryRun: dryRun, source: dated) }
-      retained = try buildAssets(plan: plan, releaseCommit: buildCommit, source: dated)
+      if !configuration.assets.isEmpty { try runHooks(hooks.before(.build), .build, plan: plan, dryRun: dryRun, source: source) }
+      retained = try buildAssets(plan: plan, releaseCommit: buildCommit, source: source)
       if let retained, !dryRun { try attest(retained) }
-      if !configuration.assets.isEmpty { try runHooks(hooks.after(.build), .build, plan: plan, dryRun: dryRun, source: dated) }
+      if !configuration.assets.isEmpty { try runHooks(hooks.after(.build), .build, plan: plan, dryRun: dryRun, source: source) }
       if builds, !dryRun {
         try runHooks(hooks.before(.tag), .tag, plan: plan, dryRun: false)
         try git.tag(plan.tag, message: Self.tagMessage(plan))

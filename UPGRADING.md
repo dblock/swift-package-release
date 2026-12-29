@@ -28,6 +28,8 @@
 
 - A new version is compared with every release on the remote branch, also when the checkout lacks its tag. Before, only the tags in the checkout counted. Release a version higher than the latest release.
 
+- Building a channel on a commit that already has a build finishes that build, also after a newer stable release. Before, it stopped, or made another build with a new version.
+
 ### Releases Through Pull Requests
 
 - Generated notes and the semantic workflow leave out pull requests and commits with the title `Release X.Y.Z`, whatever `branch-updates` is.
