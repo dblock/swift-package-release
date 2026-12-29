@@ -79,6 +79,163 @@ import Testing
     #expect(log.entries == ["1.3.0"])
   }
 
+  private static let commit = ["-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--allow-empty", "-m", "More"]
+  private static let moved = "which is the commit to release. If the commit is still on the branch, remove it before running again."
+
+  /// A hook at a place such as `before tag` that makes a commit.
+  private func committing(_ place: String) throws -> LifecycleHooks {
+    let hook: ReleaseHook = { try Git(runner: ProcessRunner(), root: $0.root).run(Self.commit) }
+    let words = place.split(separator: " ").map(String.init)
+    let step = try #require(ReleaseStep(rawValue: words[1]))
+    return words[0] == "before" ? LifecycleHooks().before(step, hook) : LifecycleHooks().after(step, hook)
+  }
+
+  private func run(
+    _ repository: TestRepository, bump: Bump? = nil, hooks: LifecycleHooks = LifecycleHooks(), host: FakeHost = FakeHost(),
+    dryRun: Bool = false, channel: String? = nil
+  ) throws {
+    try ReleaseWorkflow(
+      root: repository.work, configuration: .load(from: repository.work), runner: ProcessRunner(), host: host, hooks: hooks,
+      report: Capture().reporter
+    ).run(bump: bump, date: date, dryRun: dryRun, channel: channel)
+  }
+
+  /// The tag would point at a commit that the assets are not built from.
+  @Test(
+    arguments: [nil, "next"],
+    ["after commit", "before build", "package-command", "artifact-check-command", "after build", "before tag", "after tag", "before push"])
+  func stopsWhenACommitFollowsTheReleaseCommit(_ channel: String?, _ place: String) throws {
+    let command = { $0 == place ? "git \(Self.commit.joined(separator: " "))" : "true" }
+    let repository = try TestRepository(
+      files: ["README.md": "Use `from: \"1.2.0\"`.\n"],
+      configuration: """
+        { "channels": { "next": {} }, "assets": ["CHANGELOG.md"],
+          "artifact-check-command": ["sh", "-c", "\(command("artifact-check-command"))"],
+          "version-references": [{ "file": "README.md", "pattern": "from: \\"([^\\"]+)\\"" }],
+          "package-command": ["sh", "-c", "touch ../built && \(command("package-command"))"] }
+        """)
+    defer { repository.remove() }
+    let head = try repository.git.head()
+    let tags = try repository.gitRemote("tag")
+    let hooks = place.hasSuffix("command") ? LifecycleHooks() : try committing(place)
+
+    // A dry run makes no tag.
+    for dryRun in ["tag", "push"].contains(where: place.hasSuffix) ? [false] : [true, false] {
+      let error = thrownError { try run(repository, hooks: hooks, dryRun: dryRun, channel: channel) }
+      #expect(error?.message.contains(Self.moved) == true, "\(error?.message ?? "none")")
+      #expect(try repository.gitRemote("tag") == tags)
+      #expect(try repository.gitWork("tag") == tags)
+      #expect(try repository.gitRemote("rev-parse", "master") == head)
+      #expect(try repository.git.currentBranch() == "master")
+      #expect(try repository.git.head() == head)
+    }
+    // A commit before the build stops the release before the command runs.
+    let built = FileManager.default.fileExists(atPath: repository.work.deletingLastPathComponent().appendingPathComponent("built").path)
+    #expect(built != ["after commit", "before build"].contains(place))
+  }
+
+  /// The push would take the tag as the hook left it.
+  @Test(
+    arguments: ["push", "none", "pull-request", "channel"],
+    [
+      ("after", ["tag", "--force", "TAG", "HEAD~1"]), ("before", ["tag", "--force", "TAG", "HEAD~1"]),
+      ("after", ["tag", "--delete", "TAG"]),
+    ])
+  func stopsWhenAHookChangesTheTag(_ mode: String, _ change: (place: String, arguments: [String])) throws {
+    let released = mode == "none"
+    let repository = try TestRepository(
+      changelog: "# Changelog\n\n## 1.3.0 (\(released ? "2026/12/10" : "Next"))\n\n- Added a thing.\n",
+      files: ["README.md": "Use `from: \"1.2.0\"`.\n"],
+      configuration: mode == "channel" ? #"{ "channels": { "next": {} } }"# : #"{ "branch-updates": "\#(mode)" }"#)
+    defer { repository.remove() }
+    // The commit to release has an earlier one in every mode.
+    try repository.gitWork("commit", "--quiet", "--allow-empty", "-m", "Work")
+    try repository.gitWork("push", "--quiet", "origin", "master")
+    let head = try repository.git.head()
+    let refs = try repository.gitRemote("for-each-ref")
+    let tags = try repository.gitWork("tag")
+    let hook: ReleaseHook = { context in
+      try Git(runner: ProcessRunner(), root: context.root).run(change.arguments.map { $0 == "TAG" ? context.plan.tag : $0 })
+    }
+    let hooks = change.place == "after" ? LifecycleHooks().after(.tag, hook) : LifecycleHooks().before(.push, hook)
+    let host = FakeHost()
+
+    let error = thrownError {
+      try run(
+        repository, bump: released ? Bump.exact(try #require(Version("1.3.0"))) : nil, hooks: hooks, host: host,
+        channel: mode == "channel" ? "next" : nil)
+    }
+
+    #expect(error?.message.contains("A hook moved or deleted the tag 1.3.0") == true, "\(error?.message ?? "none")")
+    #expect(try repository.gitRemote("for-each-ref") == refs)
+    #expect(try repository.gitWork("tag") == tags)
+    #expect(try repository.git.currentBranch() == "master")
+    #expect(try repository.git.head() == head)
+    #expect(host.releases.isEmpty)
+  }
+
+  /// There is no release commit to undo. A release that updates no branch leaves the commit of the hook on none, but after a channel
+  /// build it stays on the branch, and the error says to remove it.
+  @Test(arguments: [nil, "next"])
+  func stopsWhenACommitFollowsTheSourceCommit(_ channel: String?) throws {
+    let repository = try TestRepository(
+      changelog: "# Changelog\n\n## 1.3.0 (2026/12/10)\n\n- Added a thing.\n",
+      configuration: #"{ "branch-updates": "none", "channels": { "next": {} } }"#)
+    defer { repository.remove() }
+    let head = try repository.git.head()
+    let tags = try repository.gitRemote("tag")
+    let hooks = try committing("before tag")
+
+    let bump = channel == nil ? Bump.exact(try #require(Version("1.3.0"))) : nil
+    let error = thrownError { try run(repository, bump: bump, hooks: hooks, channel: channel) }
+
+    #expect(error?.message.contains(Self.moved) == true, "\(error?.message ?? "none")")
+    #expect(try repository.gitRemote("tag") == tags)
+    #expect(try repository.git.currentBranch() == "master")
+    #expect(try repository.gitWork("rev-parse", channel == nil ? "HEAD" : "HEAD~1") == head)
+  }
+
+  @Test func leavesABranchThatAHookChecksOut() throws {
+    let repository = try TestRepository()
+    defer { repository.remove() }
+    let hooks = LifecycleHooks().before(.tag) {
+      let git = Git(runner: ProcessRunner(), root: $0.root)
+      try git.run(["switch", "--quiet", "--create", "other"])
+      try git.run(Self.commit)
+    }
+
+    let error = thrownError { try run(repository, hooks: hooks) }
+
+    #expect(error?.message.contains("is not pushed; reset master to ") == true, "\(error?.message ?? "none")")
+    #expect(try repository.gitWork("log", "-1", "--format=%s", "other") == "More")
+  }
+
+  /// The rerun would attach assets that are not built from the tag.
+  @Test(arguments: [nil, "next"], ["before build", "package-command", "after build"])
+  func stopsWhenACommitFollowsTheTagInARerun(_ channel: String?, _ place: String) throws {
+    let commit = "git \(Self.commit.joined(separator: " "))"
+    let command = place == "package-command" ? "if test -e ../again; then \(commit); fi" : "true"
+    let repository = try TestRepository(
+      configuration: """
+        { "channels": { "next": {} }, "assets": ["CHANGELOG.md"], "artifact-check-command": ["true"],
+          "package-command": ["sh", "-c", "\(command)"] }
+        """)
+    defer { repository.remove() }
+    let host = FakeHost()
+    host.failToCreate = true
+    #expect(thrownError { try run(repository, host: host, channel: channel) }?.message.contains("is pushed, so run") == true)
+    host.failToCreate = false
+    let directory = repository.work.deletingLastPathComponent()
+    try Data().write(to: directory.appendingPathComponent("again"))
+    let hooks = place == "package-command" ? LifecycleHooks() : try committing(place)
+
+    let error = thrownError { try run(repository, hooks: hooks, host: host, channel: channel) }
+
+    #expect(error?.message.contains(Self.moved) == true, "\(error?.message ?? "none")")
+    #expect(host.releases.isEmpty)
+    #expect(host.uploads.isEmpty)
+  }
+
   @Test func saysToRunAgainWhenAHookFailsAfterThePush() throws {
     let repository = try TestRepository(configuration: #"{ "destinations": [] }"#)
     defer { repository.remove() }

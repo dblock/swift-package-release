@@ -202,6 +202,12 @@ public struct Git: Sendable {
     try tags().contains(tag)
   }
 
+  /// The commit that a tag of the checkout points at, or nil when there is no such tag.
+  func localTagCommit(_ tag: String) throws -> String? {
+    let result = try runner.run("git", ["rev-parse", "--verify", "--quiet", "refs/tags/\(tag)^{commit}"], in: root)
+    return result.status == 0 ? result.output.trimmingCharacters(in: .whitespacesAndNewlines) : nil
+  }
+
   /// The first line of the message of a commit.
   public func subject(of commit: String) throws -> String { try run(["log", "-1", "--format=%s", commit, "--"]) }
 

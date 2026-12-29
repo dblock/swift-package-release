@@ -7,6 +7,7 @@ import Testing
 @Suite struct SourceCommitTests {
   private let date = "2026/12/15"
   private let refusal = "\"tag-updates\" is \"none\", which releases the source commit as it is, but "
+  private let commitRefusal = "a command or a hook made a commit. If the commit is still on the branch, remove it before running again."
   private let reference = #""release-references": [{"file": "README.md", "pattern": "from: \"([^\"]+)\""}]"#
   private let versionReference = #""version-references": [{"file": "README.md", "pattern": "from: \"([^\"]+)\""}]"#
 
@@ -156,7 +157,7 @@ import Testing
     // A dry run makes no tag.
     for dryRun in step == .tag ? [false] : [true, false] {
       let error = thrownError { try release(repository, channel: channel, hooks: hooks, dryRun: dryRun) }
-      #expect(error?.message == refusal + "a command or a hook made a commit.")
+      #expect(error?.message == refusal + commitRefusal)
       try expectUntouched(repository, source)
     }
   }
@@ -174,7 +175,7 @@ import Testing
 
     let error = thrownError { try release(repository, channel: channel) }
 
-    #expect(error?.message == refusal + "a command or a hook made a commit.")
+    #expect(error?.message == refusal + commitRefusal)
     try expectUntouched(repository, source)
   }
 

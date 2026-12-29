@@ -61,7 +61,7 @@ The commands run in order in the package directory, after the files are updated 
 
 `validation`, `package-command`, and `artifact-check-command` run with `SOURCE_DATE_EPOCH` set to the committer time of the source commit, the one the release was made from, also on a rerun, so that builds can be reproducible. With `branch-updates` set to `push`, a rerun takes a release commit with the subject `Release X.Y.Z` to be the one `spr` made, and uses its parent's time. If you made a commit with that subject by hand, and it was released unchanged, a rerun uses the wrong time and rebuilt assets may differ from the attached ones, so give such a commit another subject.
 
-They must not change the checkout, including the files `spr` updated. Write build output to an ignored directory. Otherwise `spr` stops, restores its files, and lists the changes. For Swift Package Manager output, such as `.build/`, it also names the `.gitignore` lines, or suggests committing `Package.resolved`. The same applies to `package-command` and `artifact-check-command`.
+They must not change the checkout, including the files `spr` updated. Write build output to an ignored directory. Otherwise `spr` stops, restores its files, and lists the changes. For Swift Package Manager output, such as `.build/`, it also names the `.gitignore` lines, or suggests committing `Package.resolved`. The same applies to `package-command` and `artifact-check-command`, which must not make a commit either.
 
 ## Destinations
 

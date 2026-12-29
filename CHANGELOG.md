@@ -11,6 +11,7 @@
 - [#58](https://github.com/dblock/swift-package-release/pull/58): A glob in the `file` of a reference, new in [#56](https://github.com/dblock/swift-package-release/pull/56), no longer matches a file that a hook deleted. The missing file stopped the release, even after it was published - [@dblock](https://github.com/dblock).
 - [#59](https://github.com/dblock/swift-package-release/pull/59): Document that a glob in the `file` of a reference does not match a file that a hook adds or renames without staging it, so the hook must set the version in it - [@dblock](https://github.com/dblock).
 - [#61](https://github.com/dblock/swift-package-release/pull/61): `"branch-updates": "none"` in `spr.json` releases an exact version by pushing only its tag, and leaves the branch as it is - [@dblock](https://github.com/dblock).
+- [#61](https://github.com/dblock/swift-package-release/pull/61): A new version is compared with every release on the remote branch, also when the checkout lacks its tag - [@dblock](https://github.com/dblock).
 - [#62](https://github.com/dblock/swift-package-release/pull/62): `"branch-updates": "pull-request"` in `spr.json` pushes only the tag of a release, and opens a pull request with the release commit and the next version - [@dblock](https://github.com/dblock).
 - [#64](https://github.com/dblock/swift-package-release/pull/64): When a rule refuses a push to the branch, preflight says whether `"branch-updates": "pull-request"` helps, and offers `"none"` - [@dblock](https://github.com/dblock).
 - [#65](https://github.com/dblock/swift-package-release/pull/65): With `"branch-updates": "none"`, a channel build takes its version from the last stable release of the branch when the changelog has no higher one - [@dblock](https://github.com/dblock).
@@ -20,6 +21,7 @@
 - [#67](https://github.com/dblock/swift-package-release/pull/67): A generated SBOM also lists the container images of a release, with the `apk` or `dpkg` packages of their operating system. An image of another system, such as Fedora, stops the release before anything is published - [@dblock](https://github.com/dblock).
 - [#67](https://github.com/dblock/swift-package-release/pull/67): A pattern in `images` no longer matches the SBOM of the release - [@dblock](https://github.com/dblock).
 - [#68](https://github.com/dblock/swift-package-release/pull/68): `include` in a generated SBOM adds the components of your own CycloneDX files, for what `spr` does not find itself, such as npm packages - [@dblock](https://github.com/dblock).
+- [#69](https://github.com/dblock/swift-package-release/pull/69): A commit that a hook or a package command makes after the release commit stops the release before the push, and so does a tag that a hook moves or deletes. Before, the tag or the branch could get another commit - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

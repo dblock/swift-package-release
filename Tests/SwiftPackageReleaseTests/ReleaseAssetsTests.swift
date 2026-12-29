@@ -305,7 +305,8 @@ import Testing
     let error = thrownError { try repository.workflow(runner: runner).run(bump: nil, date: date, dryRun: false) }
     let commit = try repository.git.head()
     #expect(
-      error?.message == "false failed with status 1. The release commit \(commit.prefix(7)) is not pushed; reset to \(head.prefix(7)).")
+      error?.message
+        == "false failed with status 1. The release commit \(commit.prefix(7)) is not pushed; reset master to \(head.prefix(7)).")
     #expect(try !repository.git.localTagExists("1.3.0"))
   }
 
