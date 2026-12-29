@@ -42,6 +42,8 @@ public struct PullRequestProposal: Equatable, Sendable {
 
 extension ReleaseWorkflow {
   static let pullRequestBranchPrefix = "release/"
+  static let pullRequestSetup =
+    "set branch-updates to pull-request in \(Configuration.fileName), grant pull-requests: write to the release job, and allow GitHub Actions to create pull requests in the Actions settings of the repository"
   static let tagOnlyAdvice = "Or set branch-updates to none in \(Configuration.fileName), which pushes only the tag."
 
   /// The branch of the pull request of a release.

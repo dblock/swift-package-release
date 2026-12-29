@@ -350,8 +350,76 @@ import Testing
 
     #expect(
       error?.message
-        == "GitHub rules would reject the release push: branch main: ruleset \"Protect\" requires pull_request; tag 1.0.0: ruleset \"Protect\" requires creation."
+        == "GitHub rules would reject the release push: branch main: ruleset \"Protect\" requires pull_request; tag 1.0.0: ruleset \"Protect\" requires creation. A pull request satisfies the rules of main: set branch-updates to pull-request in spr.json, grant pull-requests: write to the release job, and allow GitHub Actions to create pull requests in the Actions settings of the repository. Or set branch-updates to none in spr.json, which pushes only the tag. Either way, the rules must allow the release to create the tag."
     )
+  }
+
+  @Test(arguments: ["pull_request", "required_status_checks", "required_deployments", "merge_queue"])
+  func recommendsAPullRequestThatSatisfiesTheRule(_ rule: String) {
+    let api = API(answers: ["rules/branches/main": "1 \(rule) false\n", "rulesets/1": ruleset(rule, bypass: "pull_requests_only")])
+
+    let message = thrownError { try rules(api).check(branch: "main", tag: nil) }?.message
+
+    #expect(message?.contains("requires \(rule). A pull request satisfies the rules of main: set branch-updates to pull-request") == true)
+    #expect(message?.hasSuffix("Or set branch-updates to none in spr.json, which pushes only the tag.") == true)
+  }
+
+  @Test(arguments: ["required_signatures", "update"])
+  func namesTheRuleThatAPullRequestDoesNotSatisfy(_ rule: String) {
+    let api = API(answers: [
+      "rules/branches/main": "1 pull_request\n1 \(rule)\n2 \(rule)\n", "rulesets/1": ruleset(rule), "rulesets/2": ruleset(rule),
+    ])
+
+    let message = thrownError { try rules(api).check(branch: "main", tag: "1.0.0") }?.message
+
+    #expect(
+      message?.hasSuffix(
+        "Setting branch-updates to pull-request does not help, because a pull request does not satisfy \(rule). Or set branch-updates to none in spr.json, which pushes only the tag."
+      ) == true)
+  }
+
+  @Test func namesTheRuleThatRefusesTheBranchOfThePullRequest() {
+    let api = API(answers: [
+      "rules/branches/main": "1 pull_request\n", "rules/branches/release/1.0.0": "2 creation\n", "rulesets/1": ruleset("pull_request"),
+      "rulesets/2": ruleset("creation", include: "refs/heads/release/*"),
+    ])
+
+    let message = thrownError { try rules(api).check(branch: "main", tag: "1.0.0") }?.message
+
+    #expect(
+      message?.contains(
+        "does not help, because GitHub rules would also reject the branch of the pull request: branch release/1.0.0: ruleset \"Protect\" requires creation. Or set"
+      ) == true)
+  }
+
+  @Test func namesTheOptionOfStatusChecksOnTheBranchOfThePullRequest() {
+    let api = API(answers: [
+      "rules/branches/main": "1 required_status_checks false\n", "rules/branches/release/1.0.0": "1 required_status_checks false\n",
+      "rulesets/1": ruleset("required_status_checks"),
+    ])
+
+    let message = thrownError { try rules(api).check(branch: "main", tag: "1.0.0") }?.message
+
+    #expect(message?.contains("A pull request satisfies the rules of main") == true)
+    #expect(message?.contains("Also turn on \"Do not require status checks on creation\", because of branch release/1.0.0") == true)
+  }
+
+  @Test func saysWhenTheRulesOfTheBranchOfThePullRequestCannotBeRead() {
+    let api = API(
+      answers: ["rules/branches/main": "1 pull_request\n", "rulesets/1": ruleset("pull_request")],
+      failures: ["rules/branches/release/1.0.0": "gh: Server Error (HTTP 500)"])
+
+    let message = thrownError { try rules(api).check(branch: "main", tag: "1.0.0") }?.message
+
+    #expect(message?.contains("The rules of release/1.0.0 could not be read, and must allow the release to create it.") == true)
+  }
+
+  @Test func givesNoAdviceForATagRule() {
+    let api = API(answers: ["rulesets": "2\n", "rulesets/2": ruleset("creation")])
+
+    #expect(
+      thrownError { try rules(api).check(branch: "main", tag: "1.0.0") }?.message
+        == "GitHub rules would reject the release push: tag 1.0.0: ruleset \"Protect\" requires creation.")
   }
 
   @Test(arguments: [
@@ -390,6 +458,8 @@ import Testing
     let report = try rules(API(answers: ["branches/main": "true"])).check(branch: "main", tag: nil)
 
     #expect(report.last?.hasPrefix("Warning: main has branch protection") == true)
+    #expect(report.last?.contains("If it requires pull requests or status checks, set branch-updates to pull-request in spr.json") == true)
+    #expect(report.last?.hasSuffix("Or set branch-updates to none in spr.json, which pushes only the tag.") == true)
   }
 
   @Test func takesARepositoryWithoutRulesetsAsUnruled() throws {

@@ -19,12 +19,17 @@ extension RepositoryRulesChecking {
   public func check(pullRequestBranch: String) throws -> [String] { [] }
 }
 
-/// Reads the rulesets of a GitHub repository with the GitHub CLI. Rules that the token can always bypass are allowed. Classic
+/// Reads the rulesets of a GitHub repository with the GitHub CLI. Rules that the token can always bypass are allowed, but not
+/// ones that it can bypass only with a pull request. A refused push names the `branch-updates` setting that would work. Classic
 /// branch protection is readable only with admin access, so a protected branch adds a warning.
 public struct GitHubRepositoryRules: RepositoryRulesChecking {
   /// The branch rule types that reject a push of an unsigned commit without a pull request.
   private static let branchBlockers: Set<String> = [
     "pull_request", "required_status_checks", "required_signatures", "update", "required_deployments", "merge_queue",
+  ]
+  /// The branch rule types that only ask for a pull request, or for what one goes through before it is merged.
+  private static let pullRequestSatisfies: Set<String> = [
+    "pull_request", "required_status_checks", "required_deployments", "merge_queue",
   ]
   /// The branch rule types that reject creating a branch with unsigned commits.
   private static let newBranchBlockers: Set<String> = [
@@ -61,6 +66,12 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
     var bypassed: Bool { bypass == "always" || bypass == "exempt" }
   }
 
+  /// The rules of one ruleset that reject a push to a branch.
+  private struct BranchFailure {
+    let description: String
+    let types: [String]
+  }
+
   public let runner: CommandRunner
   public let root: URL
   /// The repository as `owner/name`.
@@ -74,16 +85,28 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
 
   public func check(branch: String?, tag: String?) throws -> [String] {
     var failures: [String] = []
-    if let branch { failures += try branchFailures(branch, blockers: Self.branchBlockers) }
-    if let tag { failures += try tagFailures(tag, blockers: Self.tagBlockers, signingKey: "tag.gpgsign") }
+    var advice = ""
+    if let branch {
+      let blocked = try branchFailures(branch, blockers: Self.branchBlockers)
+      failures += blocked.map(\.description)
+      if !blocked.isEmpty {
+        advice = " \(pullRequestAdvice(branch, refusedBy: blocked, tag: tag)) \(ReleaseWorkflow.tagOnlyAdvice)"
+      }
+    }
+    if let tag {
+      let blocked = try tagFailures(tag, blockers: Self.tagBlockers, signingKey: "tag.gpgsign")
+      failures += blocked
+      if !blocked.isEmpty, !advice.isEmpty { advice += " Either way, the rules must allow the release to create the tag." }
+    }
     guard failures.isEmpty else {
-      throw ReleaseError("GitHub rules would reject the release push: \(failures.joined(separator: "; ")).")
+      throw ReleaseError("GitHub rules would reject the release push: \(failures.joined(separator: "; ")).\(advice)")
     }
     let pushed = [branch.map { "\($0)" }, tag.map { "tag \($0)" }].compactMap { $0 }.joined(separator: " and ")
     var report = ["Verified that no GitHub rule blocks pushing \(pushed)."]
     if let branch, try api("branches/\(Self.path(branch))", jq: ".protected") == "true" {
       report.append(
-        "Warning: \(branch) has branch protection, which needs admin access to read. Check that the release token may push to it.")
+        "Warning: \(branch) has branch protection, which needs admin access to read. Check that the release token may push to it, because a dry run cannot. If it requires pull requests or status checks, \(ReleaseWorkflow.pullRequestSetup). \(ReleaseWorkflow.tagOnlyAdvice)"
+      )
     }
     return report
   }
@@ -102,7 +125,7 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
     let failures = try branchFailures(branch, blockers: Self.newBranchBlockers, creating: true)
     guard failures.isEmpty else {
       throw ReleaseError(
-        "GitHub rules would reject the branch of the release pull request: \(failures.joined(separator: "; ")). \(ReleaseWorkflow.tagOnlyAdvice)"
+        "GitHub rules would reject the branch of the release pull request: \(failures.map(\.description).joined(separator: "; ")). \(ReleaseWorkflow.tagOnlyAdvice)"
       )
     }
     var report = ["Verified that no GitHub rule blocks creating \(branch)."]
@@ -122,7 +145,7 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
     return report
   }
 
-  private func branchFailures(_ branch: String, blockers: Set<String>, creating: Bool = false) throws -> [String] {
+  private func branchFailures(_ branch: String, blockers: Set<String>, creating: Bool = false) throws -> [BranchFailure] {
     var blocked: [Int: [String]] = [:]
     for line in try list(
       "rules/branches/\(Self.path(branch))?per_page=100",
@@ -138,8 +161,34 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
     return try blocked.sorted { $0.key < $1.key }.compactMap { id, types in
       let ruleset = try ruleset(id)
       if ruleset.bypassed { return nil }
-      return "branch \(branch): \(Self.name(ruleset, id)) requires \(types.joined(separator: ", "))"
+      return BranchFailure(
+        description: "branch \(branch): \(Self.name(ruleset, id)) requires \(types.joined(separator: ", "))", types: types)
     }
+  }
+
+  /// Whether a release through a pull request gets past the rules that refuse a push to `branch`.
+  private func pullRequestAdvice(_ branch: String, refusedBy failures: [BranchFailure], tag: String?) -> String {
+    let refused = failures.flatMap(\.types).filter { !Self.pullRequestSatisfies.contains($0) }
+    if !refused.isEmpty {
+      let names = refused.enumerated().filter { !refused[..<$0.offset].contains($0.element) }.map(\.element)
+      return
+        "Setting branch-updates to pull-request does not help, because a pull request does not satisfy \(names.joined(separator: ", "))."
+    }
+    let works = "A pull request satisfies the rules of \(branch): \(ReleaseWorkflow.pullRequestSetup)."
+    // A rerun that finds its tag creates none, so there is no branch of a pull request to check.
+    guard let tag else { return works }
+    let head = ReleaseWorkflow.pullRequestBranchPrefix + tag
+    // This only words the advice, so a lookup that fails must not hide the refusal.
+    guard let blocked = try? branchFailures(head, blockers: Self.newBranchBlockers, creating: true) else {
+      return "\(works) The rules of \(head) could not be read, and must allow the release to create it."
+    }
+    if blocked.isEmpty { return works }
+    let reasons = blocked.map(\.description).joined(separator: "; ")
+    if blocked.flatMap(\.types).allSatisfy({ $0 == "required_status_checks" }) {
+      return "\(works) Also turn on \"Do not require status checks on creation\", because of \(reasons)."
+    }
+    return
+      "Setting branch-updates to pull-request does not help, because GitHub rules would also reject the branch of the pull request: \(reasons)."
   }
 
   /// Signature rules pass when Git signs as `signingKey` says. A floating tag is lightweight, so nothing signs it.

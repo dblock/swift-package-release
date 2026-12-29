@@ -12,6 +12,7 @@
 - [#59](https://github.com/dblock/swift-package-release/pull/59): Document that a glob in the `file` of a reference does not match a file that a hook adds or renames without staging it, so the hook must set the version in it - [@dblock](https://github.com/dblock).
 - [#61](https://github.com/dblock/swift-package-release/pull/61): `"branch-updates": "none"` in `spr.json` releases an exact version by pushing only its tag, and leaves the branch as it is - [@dblock](https://github.com/dblock).
 - [#62](https://github.com/dblock/swift-package-release/pull/62): `"branch-updates": "pull-request"` in `spr.json` pushes only the tag of a release, and opens a pull request with the release commit and the next version - [@dblock](https://github.com/dblock).
+- [#64](https://github.com/dblock/swift-package-release/pull/64): When a rule refuses a push to the branch, preflight says whether `"branch-updates": "pull-request"` helps, and offers `"none"` - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)
