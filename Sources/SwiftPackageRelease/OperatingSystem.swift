@@ -41,12 +41,25 @@ struct OperatingSystemReader {
     case contents(Data)
     /// A link or another entry that is not a regular file.
     case other
+    /// A file that was not kept, with the reason. Only a later layer that replaces or removes it makes the image readable.
+    case tooLarge(String)
+
+    var size: Int {
+      if case .contents(let data) = self { return data.count }
+      return 0
+    }
   }
   private var files: [String: File] = [:]
+
+  /// The most bytes that one file can have, and that all files can have together at any point while the layers are read, since they
+  /// are held in memory.
+  var fileLimit = 16 << 20
+  var totalLimit = 64 << 20
 
   /// Adds the tar archive of the next layer, which replaces and removes files of the earlier ones.
   mutating func add(_ layer: Data, limit: Int) throws {
     var added: [String: File] = [:]
+    var addedSize = 0
     try Tar.read(layer, limit: limit) { entry in
       let parts = entry.path.utf8.split(separator: UInt8(ascii: "/")).map { String(Substring($0)) }.filter { $0 != "." }
       guard let name = parts.last else { return }
@@ -67,10 +80,24 @@ struct OperatingSystemReader {
         // An empty file, such as a lock, is no database.
         added[path] = entry.kind == .file && entry.data.isEmpty ? nil : .other
       } else if Self.isRead(path) {
-        added[path] = entry.kind == .file ? .contents(entry.data) : .other
+        addedSize -= added[path]?.size ?? 0
+        let file = entry.kind == .file ? kept(entry.data, beside: addedSize) : .other
+        addedSize += file.size
+        added[path] = file
       }
     }
     files.merge(added) { _, new in new }
+  }
+
+  /// The contents of a file, unless they are too large to keep beside the other files of the layer and those of earlier layers.
+  private func kept(_ data: Data, beside addedSize: Int) -> File {
+    guard data.count <= fileLimit else { return .tooLarge("is larger than \(fileLimit >> 20) MiB") }
+    let held = files.values.reduce(addedSize) { $0 + $1.size }
+    guard data.count <= totalLimit - held else {
+      return .tooLarge("and the other system files are larger than \(totalLimit >> 20) MiB together")
+    }
+    // A copy, since a slice would keep the whole layer in memory.
+    return .contents(Data([UInt8](data)))
   }
 
   private mutating func remove(below directory: String) {
@@ -96,6 +123,9 @@ struct OperatingSystemReader {
     let paths = files.keys.sorted()
     // Old systems have such a database and no os-release file.
     if let path = paths.first(where: Self.isUnreadable) { throw unsupported("spr cannot read \(path)") }
+    for path in paths {
+      if case .tooLarge(let reason) = files[path] { throw unsupported("\(path) \(reason)") }
+    }
     let release = Self.releases.lazy.compactMap { path -> Data? in
       if case .contents(let data) = files[path] { return data }
       return nil

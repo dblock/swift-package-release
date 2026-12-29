@@ -126,6 +126,61 @@ struct OperatingSystemTests {
     #expect(try system([base, [file(".wh..wh..opq", "")]]) == nil)
   }
 
+  /// The operating system of these layers, with limits of 1 MiB for a file and 2 MiB for all of them.
+  private func limited(_ layers: [Entry]...) throws -> OperatingSystem? {
+    var reader = OperatingSystemReader()
+    reader.fileLimit = 1 << 20
+    reader.totalLimit = 2 << 20
+    for layer in layers { try reader.add(ImageArchive.tar(layer), limit: ContainerImage.limit) }
+    return try reader.operatingSystem(os: "linux")
+  }
+
+  private func refusal(_ reason: String) -> String {
+    "Its operating system packages cannot be listed, because \(reason). Set sbom to the path of an SBOM that the project builds."
+  }
+
+  /// A dpkg file of one package, with this many bytes.
+  private func package(_ name: String, size: Int) -> Entry {
+    let fields = "Package: \(name)\nVersion: 1\nArchitecture: all\nDescription: "
+    return file("var/lib/dpkg/status.d/\(name)", fields + String(repeating: "x", count: size - fields.utf8.count))
+  }
+
+  @Test func refusesAFileThatIsTooLarge() throws {
+    #expect(OperatingSystemReader().fileLimit == 16 * 1024 * 1024)
+    let release = file("usr/lib/os-release", Self.debian)
+    let large = package("large", size: (1 << 20) + 1)
+    #expect(try limited([release, package("full", size: 1 << 20)])?.packages.map(\.name) == ["full"])
+    let message = refusal("var/lib/dpkg/status.d/large is larger than 1 MiB")
+    #expect(thrownError { _ = try limited([release, large]) }?.message == message)
+    #expect(thrownError { _ = try limited([release, large], [package("small", size: 100)]) }?.message == message)
+    // A later layer can replace or remove it.
+    #expect(try limited([release, large], [package("large", size: 100)])?.packages.map(\.name) == ["large"])
+    let removed = file("var/lib/dpkg/status.d/.wh.large", "")
+    #expect(try limited([release, large], [removed, package("small", size: 100)])?.packages.map(\.name) == ["small"])
+    // Other files of any size do not matter.
+    #expect(
+      try limited([release, package("small", size: 100), file("widget", String(repeating: "x", count: 3 << 20))])?.packages.count == 1)
+    let etc = file("etc/os-release", Self.debian + String(repeating: "\n", count: 1 << 20))
+    #expect(
+      thrownError { _ = try limited([release, etc, package("small", size: 100)]) }?.message
+        == refusal("etc/os-release is larger than 1 MiB"))
+  }
+
+  @Test func refusesFilesThatAreTooLargeTogether() throws {
+    #expect(OperatingSystemReader().totalLimit == 64 * 1024 * 1024)
+    let release = file("usr/lib/os-release", Self.debian)
+    let (one, two, three) = (package("a", size: 1 << 20), package("b", size: 1000 << 10), package("c", size: 100 << 10))
+    #expect(try limited([release, one], [two])?.packages.count == 2)
+    let message = refusal("var/lib/dpkg/status.d/c and the other system files are larger than 2 MiB together")
+    #expect(thrownError { _ = try limited([release, one, two, three]) }?.message == message)
+    #expect(thrownError { _ = try limited([release, one], [two], [three]) }?.message == message)
+    // A file that was replaced or removed before does not count, and one that is removed later does.
+    #expect(try limited([release, one], [two], [one], [two])?.packages.count == 2)
+    #expect(try limited([release, one, two, one, two])?.packages.count == 2)
+    #expect(try limited([release, one], [two], [file("var/lib/dpkg/status.d/.wh.a", ""), three])?.packages.count == 2)
+    #expect(thrownError { _ = try limited([release, one, two, three], [file("var/lib/dpkg/status.d/.wh.a", "")]) }?.message == message)
+  }
+
   @Test func refusesTheDatabasesOfOtherSystems() throws {
     let base = [file("usr/lib/os-release", Self.alpine), file("lib/apk/db/installed", Self.musl)]
     for database in ["var/lib/rpm/Packages", "usr/lib/sysimage/rpm/rpmdb.sqlite", "var/lib/pacman/local/zlib-1.3-1/desc"] {
