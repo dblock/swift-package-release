@@ -769,6 +769,60 @@ import Testing
     #expect(try repository.read(".build-callback") == "1.3.0-next.1 \(repository.gitWork("rev-parse", "HEAD")) next\n")
   }
 
+  // MARK: Exact versions
+
+  private func exact(_ version: String) throws -> Bump { .exact(try #require(Version(version))) }
+
+  @Test func releasesAnExactBuildVersionAsABuildOfItsChannel() throws {
+    let repository = try repository(
+      configuration:
+        #"{ "channels": { "next": {} }, "success-command": ["sh", "-c", "echo \"$SPR_CHANNEL$SPR_NEXT_VERSION\" > .build-callback"] }"#)
+    defer { repository.remove() }
+    try repository.write(".gitignore", ".build-callback\n")
+    try repository.commit("Ignore the callback output")
+    let tip = try repository.gitRemote("rev-parse", "master")
+    let host = FakeHost()
+
+    #expect(try workflow(repository).preflight(bump: exact("1.3.0-next.1"), date: date).channel == "next")
+    let plan = try workflow(repository, host: host).run(bump: exact("1.3.0-next.1"), date: date, dryRun: false)
+
+    #expect(plan.channel == "next")
+    #expect(
+      host.releases == [
+        FakeHost.Release(tag: "1.3.0-next.1", title: "1.3.0-next.1", notes: "- Added a thing.", latest: false, prerelease: true)
+      ])
+    #expect(try repository.read(".build-callback") == "next\n")
+    #expect(try repository.gitRemote("rev-parse", "master") == tip)
+    #expect(try repository.gitRemote("rev-parse", "1.3.0-next.1^{commit}") == tip)
+
+    // A rerun finishes it.
+    host.removeReleases()
+    let again = try workflow(repository, host: host).run(bump: exact("1.3.0-next.1"), date: date, dryRun: false)
+    #expect(again.earlierBuild == tip)
+    #expect(host.releases.map(\.tag) == ["1.3.0-next.1"])
+  }
+
+  @Test(arguments: ["1.3.0-next.2", "1.4.0-next.1", "1.2.1-next.1"])
+  func refusesAnExactBuildVersionThatIsNotNext(_ version: String) throws {
+    let repository = try repository(configuration: #"{ "channels": { "next": {} } }"#)
+    defer { repository.remove() }
+    let message =
+      "The build of this commit on the next channel is 1.3.0-next.1, not \(version). Another build or release may have been published since \(version) was chosen."
+    #expect(thrownError { _ = try workflow(repository).plan(bump: exact(version), date: date) }?.message == message)
+    // The commit already has a build.
+    _ = try workflow(repository).run(bump: nil, date: date, dryRun: false, channel: "next")
+    #expect(thrownError { _ = try workflow(repository).plan(bump: exact(version), date: date) }?.message == message)
+  }
+
+  @Test(arguments: ["1.3.0-rc.1", "1.3.0-nightly.1", "1.3.0-next", "1.3.0-next.1.1"])
+  func aPrereleaseOfNoChannelIsNotABuild(_ version: String) throws {
+    let repository = try repository(configuration: #"{ "channels": { "next": {} } }"#)
+    defer { repository.remove() }
+    let plan = try workflow(repository).plan(bump: exact(version), date: date)
+    #expect(plan.version.description == version)
+    #expect(plan.channel == nil)
+  }
+
   // MARK: Command line
 
   @Test func releasesABuildFromTheCommandLine() throws {
@@ -781,6 +835,37 @@ import Testing
       directory: repository.work, output: output.reporter, errorOutput: error.reporter)
     #expect(status == 0, "\(error.text)")
     #expect(output.text.contains("Releasing 1.3.0-next.1, a build of the next prerelease channel"))
+  }
+
+  /// The release workflow and the action ask this after CI.
+  @Test(arguments: [
+    ("next", true), ("1.3.0-next.14", true), ("1.3.0", false), ("1.3.0-rc.1", false), ("1.3.0-next", false),
+    ("v1.3.0-next.14", false), ("nightly", false), ("patch", false), ("", false),
+  ])
+  func namesTheChannelOfABuild(_ version: String, _ isBuild: Bool) throws {
+    let repository = try repository(configuration: #"{ "channels": { "next": {} } }"#)
+    defer { repository.remove() }
+    let output = Capture()
+    let error = Capture()
+    let status = CLI.run(
+      arguments: ["channel", version], directory: repository.work, output: output.reporter, errorOutput: error.reporter)
+    #expect(status == (isBuild ? 0 : 1))
+    #expect(output.text == (isBuild ? "next" : ""))
+    #expect(error.text == (isBuild ? "" : "\"\(version)\" is neither a channel in spr.json nor the version of a build of one."))
+  }
+
+  @Test func releasesAnExactBuildVersionWithTheSettingsOfItsChannel() throws {
+    let repository = try repository(
+      configuration: #"{ "destinations": ["swift-package-index"], "channels": { "next": {} } }"#)
+    defer { repository.remove() }
+    let output = Capture()
+    let error = Capture()
+    let status = CLI.run(
+      arguments: ["release", "1.3.0-next.1", "--dry-run", "--root", repository.work.path],
+      directory: repository.work, output: output.reporter, errorOutput: error.reporter)
+    #expect(status == 0, "\(error.text)")
+    #expect(output.text.contains("Releasing 1.3.0-next.1, a build of the next prerelease channel"))
+    #expect(!output.text.contains("Swift Package Index"))
   }
 
   @Test(arguments: [

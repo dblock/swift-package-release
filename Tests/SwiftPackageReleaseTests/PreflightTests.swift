@@ -272,6 +272,45 @@ import Testing
         "steps.release.outputs.pull-request || steps.start.outputs.pull-request || steps.finish.outputs.pull-request }}"))
   }
 
+  /// After CI, `spr` decides whether the version is a channel build, and nothing is published before.
+  @Test(arguments: [".github/workflows/release.yml", "action.yml"])
+  func takesOnlyChannelBuildsAfterCI(_ path: String) throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
+    let names = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8).components(separatedBy: "- name: ")
+      .dropFirst().map { String($0.prefix { $0 != "\n" }) }
+    let check = try #require(names.firstIndex(of: "Check Channel"))
+    #expect(names[check - 1] == "Build spr")
+    #expect(try #require(names.firstIndex(of: "Publish Container Images")) > check)
+    #expect(try #require(names.firstIndex(of: "Preflight")) > check)
+    #expect(try step("Check Channel", of: path).contains("if: github.event_name == 'workflow_run'\n"))
+
+    let repository = try TestRepository(configuration: #"{ "channels": { "next": {} } }"#)
+    defer { repository.remove() }
+    let script = try script(of: "Check Channel", in: path)
+    // A stand-in for the built program, which logs its arguments and refuses what the tests of the command refuse.
+    let program = repository.directory.appendingPathComponent(path == "action.yml" ? "spr-build/release/spr" : "spr/.build/release/spr")
+    try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
+    for (status, message) in [(0, ""), (1, "After CI, version must be a prerelease channel in spr.json, such as next")] {
+      try "#!/bin/sh\necho \"$@\"\nexit \(status)\n".write(to: program, atomically: true, encoding: .utf8)
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+      let result = try ProcessRunner().run(
+        "bash", ["-eo", "pipefail", "-c", script], in: repository.work,
+        environment: ["RUNNER_TEMP": repository.directory.path, "SPR_VERSION_INPUT": "1.3.0-next.1", "SPR_ROOT": "."])
+      #expect(result.status == Int32(status))
+      #expect(result.output.contains("channel 1.3.0-next.1 --root ."))
+      #expect(result.error.hasPrefix(message))
+    }
+  }
+
+  /// Builds of a channel wait for each other, whether `version` is its name or an exact version, and never replace a release.
+  @Test func queuesBuildsAfterCITogether() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
+    let text = try String(contentsOf: root.appendingPathComponent(".github/workflows/release.yml"), encoding: .utf8)
+    let group = try #require(text.components(separatedBy: "\n").first { $0.hasPrefix("  group: ") })
+    #expect(group.contains("${{ github.event_name == 'workflow_run' && '-workflow-run' || '' }}"))
+    #expect(!group.contains("inputs.version"))
+  }
+
   private func step(_ name: String, of path: String) throws -> String {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
     let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)

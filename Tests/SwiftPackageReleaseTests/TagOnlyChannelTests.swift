@@ -239,6 +239,75 @@ import Testing
     #expect(thrownError { _ = try plan(repository) }?.message == older(than: "1.3.0"))
   }
 
+  // MARK: Exact Versions
+
+  private func exact(_ version: String) throws -> Bump { .exact(try #require(Version(version))) }
+
+  /// An earlier job chose the build, and a stable release was published before the build ran.
+  @Test(arguments: [
+    ("0.0.0 (Next)", "", "1.2.1-next.1", ["1.2.1"], "- Entry of 0.0.0 (Next)."),
+    ("0.0.0 (Next)", "", "1.2.1-next.1", ["1.2.1", "1.2.2"], "- Entry of 0.0.0 (Next)."),
+    ("1.4.0 (2026/12/15)", "", "1.4.0-next.1", ["1.4.0"], "- Entry of 1.4.0 (2026/12/15)."),
+    ("Next", #", "workflow": "semantic""#, "1.3.0-next.1", ["1.3.0"], "### Features\n\n- Add a thing"),
+  ])
+  func buildsTheVersionThatWasChosenBeforeARelease(
+    _ heading: String, _ settings: String, _ version: String, _ releases: [String], _ notes: String
+  ) throws {
+    let repository = try fixture(heading, settings: settings)
+    defer { repository.remove() }
+    try repository.write("Sources.swift", "// Feature.\n")
+    try repository.commit("feat: Add a thing")
+    let source = try repository.git.head()
+    #expect(try plan(repository).version.description == version)
+    try work(on: repository, "// Newer.\n")
+    for release in releases { try tag(repository, release) }
+    try repository.gitWork("reset", "--quiet", "--hard", source)
+
+    let host = FakeHost()
+    let build = try repository.workflow(host: host).run(bump: exact(version), date: date, dryRun: false)
+
+    #expect(build.tag == version)
+    #expect(build.channel == "next")
+    #expect(build.notes.hasPrefix(notes), "\(build.notes)")
+    #expect(host.releases.map(\.tag) == [version])
+    #expect(try repository.workflow(host: host).plan(bump: exact(version), date: date).earlierBuild == source)
+  }
+
+  @Test func refusesAChosenVersionWithoutTheCodeOfALowerRelease() throws {
+    let repository = try fixture("2.0.0 (Next)")
+    defer { repository.remove() }
+    let source = try repository.git.head()
+    try work(on: repository, "// Newer.\n")
+    try tag(repository, "1.3.0")
+    try tag(repository, "2.0.0")
+    try repository.gitWork("reset", "--quiet", "--hard", source)
+    #expect(
+      thrownError { _ = try repository.workflow().plan(bump: exact("2.0.0-next.1"), date: date) }?.message == older(than: "1.3.0"))
+  }
+
+  @Test func refusesAChosenVersionThatAnotherBranchReleased() throws {
+    let repository = try fixture("0.0.0 (Next)")
+    defer { repository.remove() }
+    try repository.gitWork("switch", "--quiet", "-c", "1-2-stable")
+    try repository.write("Sources.swift", "// Fix.\n")
+    try repository.gitWork("commit", "--quiet", "-am", "Fix")
+    try tag(repository, "1.2.1")
+    try repository.gitWork("switch", "--quiet", "master")
+    #expect(
+      thrownError { _ = try repository.workflow().plan(bump: exact("1.2.1-next.1"), date: date) }?.message.hasPrefix(
+        "The next release, 1.2.1, is already released from another branch.") == true)
+  }
+
+  @Test(arguments: ["1.4.1-next.2", "1.4.0-next.1", "1.3.0-next.1", "2.0.0-next.1"])
+  func refusesAVersionThatWasNeverNext(_ version: String) throws {
+    let repository = try fixture("1.2.0 (2026/01/01)", tags: ["1.2.0", "1.4.0"])
+    defer { repository.remove() }
+    #expect(
+      thrownError { _ = try repository.workflow().plan(bump: exact(version), date: date) }?.message
+        == "The build of this commit on the next channel is 1.4.1-next.1, not \(version). Another build or release may have been published since \(version) was chosen."
+    )
+  }
+
   // MARK: Reruns
 
   @Test(arguments: [false, true])

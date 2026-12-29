@@ -30,6 +30,8 @@
 
 - Building a channel on a commit that already has a build finishes that build, also after a newer stable release. Before, it stopped, or made another build with a new version.
 
+- The exact version of a channel's build, such as `spr release 1.3.0-next.14`, releases that build with the settings of the channel. Before, it was an ordinary prerelease, which pushed to the branch. It must be the next build of the channel, or the one that the commit already has.
+
 ### Releases Through Pull Requests
 
 - Generated notes and the semantic workflow leave out pull requests and commits with the title `Release X.Y.Z`, whatever `branch-updates` is.

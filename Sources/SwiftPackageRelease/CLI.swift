@@ -8,10 +8,12 @@ public enum CLI {
     Commands:
       release [major|minor|patch|X.Y.Z[-PRERELEASE]|CHANNEL]
                                          Release the package. Without an argument, release the version in the changelog heading.
-                                         A channel in spr.json, such as next, releases its next prerelease build.
+                                         A channel in spr.json, such as next, releases its next prerelease build, and so does the
+                                         exact version of that build, such as 1.3.0-next.14.
       preflight [major|minor|patch|X.Y.Z[-PRERELEASE]|CHANNEL]
                                          Check what a release needs, including push access, without changing anything.
       containers X.Y.Z                   Publish the container images of a released version to the registries that lack them.
+      channel CHANNEL|X.Y.Z-CHANNEL.N    Print the prerelease channel in spr.json with that name or build. Fail for anything else.
       version                            Print the latest released version.
       index                              Show where the package stands on the Swift Package Index, and ask to list it if it is not.
 
@@ -174,6 +176,13 @@ public enum CLI {
           containers: publisher(), report: output)
         try workflow.publishContainers(version: version, dryRun: dryRun, attestations: try attestations.map { _ in try verifier() })
         return 0
+      case "channel":
+        guard rest.count == 1 else { return usageError("channel takes a channel, or the exact version of a build.", errorOutput) }
+        guard let channel = configuration.channels[rest[0]] != nil ? rest[0] : configuration.channel(of: Bump(argument: rest[0])) else {
+          throw ReleaseError("\"\(rest[0])\" is neither a channel in \(Configuration.fileName) nor the version of a build of one.")
+        }
+        output(channel)
+        return 0
       case "version":
         guard rest.isEmpty else { return usageError("version takes no arguments.", errorOutput) }
         let workflow = ReleaseWorkflow(root: directory, configuration: configuration, runner: runner, host: nil)
@@ -226,6 +235,7 @@ public enum CLI {
             channel = argument
           } else if let parsed = Bump(argument: argument) {
             bump = parsed
+            channel = configuration.channel(of: parsed)
           } else if PrereleaseChannel.isValid(argument), !PrereleaseChannel.reserved.contains(argument), !configuration.channels.isEmpty {
             return usageError(ReleaseWorkflow.undeclaredChannel(argument, in: configuration), errorOutput)
           } else {

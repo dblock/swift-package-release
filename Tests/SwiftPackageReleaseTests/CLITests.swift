@@ -48,7 +48,8 @@ import Testing
   }
 
   @Test(arguments: [
-    ["bogus"], ["--bogus"], ["version", "extra"], ["release", "1.0.0", "extra"], ["release", "huge"], ["release", "--date"],
+    ["bogus"], ["--bogus"], ["version", "extra"], ["channel"],
+    ["channel", "next", "extra"], ["release", "1.0.0", "extra"], ["release", "huge"], ["release", "--date"],
     ["release", "--root"],
     ["release", "--date", "yesterday"], ["release", "--date", "2026-12-15"], ["release", "--date", "2026/1/5"],
   ])

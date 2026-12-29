@@ -169,7 +169,8 @@ See [Prerelease Channels](https://github.com/dblock/releases-as-code/blob/master
 - The notes are the entries of the changelog section that names the version, or the unreleased ones, the Conventional Commits since the latest final release, or GitHub's generated notes since the previous tag of any kind, an earlier build included.
 - The checkout is clean and on the release branch or a [maintenance branch](configuration.md#maintenance-branches), and its commit is in that branch's history on the remote. It may be behind the tip.
 - The next release must be higher than every stable release tagged on that branch, so a build of a commit older than such a release stops, unless the commit leads to a higher version. With `branch-updates` set to `none`, it stops [even then](configuration.md#tag-only-releases). Prereleases, such as `1.3.0-rc.1`, do not count.
-- `spr release` and `spr version` ignore the tags of declared channels. A manual prerelease named like a build, such as `1.3.0-next.2`, is taken for one.
+- `spr release` and `spr version` ignore the tags of declared channels.
+- The exact version of a build, such as `spr release 1.3.0-next.14`, releases that build, with the settings of its channel. It must be the next build, or the one that the commit already has. With `branch-updates` set to `none`, a version that an earlier job chose stays valid when a stable release is published in between. A prerelease of no declared channel, such as `1.3.0-rc.1`, is an [ordinary prerelease](#prereleases).
 - If another build pushes the same tag first, the push fails. Run one channel's builds one at a time, in a concurrency group.
 - A rerun for a commit that already has a build of the channel finishes it, also after a newer release, with the same tag and notes, without running `validation`, and marks its GitHub Release as a prerelease that is not the latest. A hosted asset with the same SHA-256 is kept, and one that differs stops the build.
 - With [`keep`](configuration.md#prerelease-channels), older builds are deleted last. A dry run names them. If that fails, the build is still released, the command fails, `failure-command` runs and `success-command` does not, and the next build deletes the rest.
@@ -200,6 +201,10 @@ To find the newest build by creation date, use the GitHub CLI.
 ```sh
 gh release list --repo owner/name --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease and (.tagName | test("-next\\.[0-9]+$")))] | first // empty | .tagName'
 ```
+
+## Channel
+
+`spr channel next` and `spr channel 1.3.0-next.14` print `next` when `spr.json` declares that [channel](#prerelease-channels). They fail for anything else, such as `1.3.0`. The release workflow and the action check `version` this way after CI.
 
 ## Version
 

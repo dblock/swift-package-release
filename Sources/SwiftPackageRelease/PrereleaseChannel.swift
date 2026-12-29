@@ -26,3 +26,11 @@ public enum PrereleaseChannel {
     Version(major: release.major, minor: release.minor, patch: release.patch, prerelease: [channel, String(number)])
   }
 }
+
+extension Configuration {
+  /// The configured channel that an exact version is a build of, such as `next` for `1.3.0-next.14`, or nil for any other release.
+  func channel(of bump: Bump?) -> String? {
+    guard case .exact(let version)? = bump else { return nil }
+    return channels.keys.first { PrereleaseChannel.build(of: version, channel: $0) != nil }
+  }
+}

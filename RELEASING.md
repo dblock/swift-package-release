@@ -77,7 +77,7 @@ If your organization does not let Actions create pull requests, use a [tag-only 
 
 | Input | Default | Meaning |
 | ----- | ------- | ------- |
-| `version` | empty | `major`, `minor`, `patch`, a version, or a [channel](#prerelease-channels). Empty uses the changelog heading, or the commits with the semantic workflow. A [tag-only release](docs/configuration.md#tag-only-releases) without the semantic workflow needs the exact version. |
+| `version` | empty | `major`, `minor`, `patch`, a version, or a [channel](#prerelease-channels). The exact version of a channel's build releases that build. Empty uses the changelog heading, or the commits with the semantic workflow. A [tag-only release](docs/configuration.md#tag-only-releases) without the semantic workflow needs the exact version. |
 | `root` | `.` | The directory that holds the package. |
 | `dry-run` | `false` | [Rehearse](docs/commands.md#dry-run) the release. |
 | `attestations` | empty | [Attest the assets and images](#attesting-release-assets-and-images), with `build-provenance`, `sbom`, or both. |
@@ -114,7 +114,7 @@ jobs:
           version: ${{ inputs.version }}
 ```
 
-Its inputs are `version`, `root`, `attestations`, `publish-containers`, `dry-run`, `git-user-name`, `git-user-email`, `container-username`, `container-token`, and `github-token`, which defaults to the job's token. After `workflow_run`, it runs only a channel build of a successful push to the repository, and your job must check out the tested commit on a branch of its name. Your workflow signs the attestations, so `gh attestation verify` needs no `--signer-repo`. Pin a release tag of this repository.
+Its inputs are `version`, `root`, `attestations`, `publish-containers`, `dry-run`, `git-user-name`, `git-user-email`, `container-username`, `container-token`, and `github-token`, which defaults to the job's token. After `workflow_run`, it runs only a channel build, by name or exact version, of a successful push to the repository, and your job must check out the tested commit on a branch of its name. Your workflow signs the attestations, so `gh attestation verify` needs no `--signer-repo`. Pin a release tag of this repository.
 
 ### Publishing Container Images
 
@@ -295,8 +295,8 @@ jobs:
 ```
 
 - `workflows` names your CI workflow. Keep the `branches` filter, or a push elsewhere starts a build that fails. GitHub runs a `workflow_run` workflow only from the default branch, with that branch's file.
-- A build runs only for a successful run of a push to the same repository, on the commit that CI tested. `version` must name a channel, so CI never makes a release. You can also dispatch the workflow with `version: next` to build the tip of the branch.
-- Keep the concurrency group. GitHub keeps one waiting run per group, so a newer waiting build replaces an older one, and that commit gets no build. A release and a build can run at once. If two builds race, the second fails to push its tag.
+- A build runs only for a successful run of a push to the same repository, on the commit that CI tested. `version` must name a channel or be the exact version of its build, such as `1.3.0-next.14`, so CI never makes a release. An earlier job can choose that version. With `branch-updates` set to `none`, a version chosen earlier is accepted even when a newer stable release exists, so the job that chooses it should choose a current one. You can also dispatch the workflow with `version: next` to build the tip of the branch.
+- Keep the concurrency group. GitHub keeps one waiting run per group, so a newer waiting build replaces an older one, and that commit gets no build. Builds after CI of all channels also share one queue, so with several channels, run their jobs one after another with `needs`. A release and a build can run at once. If two builds race, the second fails to push its tag.
 - Grant [the permissions above](#releasing-another-package). With `keep`, `contents: write` also deletes old builds.
 - Nothing is pushed to a branch, so a build does not trigger CI. To retry, rerun the workflow.
 

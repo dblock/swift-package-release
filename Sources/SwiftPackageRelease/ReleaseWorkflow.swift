@@ -71,9 +71,10 @@ public struct ReleaseWorkflow: Sendable {
 
   var git: Git { Git(runner: runner, root: root) }
 
-  /// Checks the checkout and decides the release, or the build of a prerelease channel, without changing anything.
+  /// Checks the checkout and decides the release, or the build of a prerelease channel, without changing anything. An exact version
+  /// that names a build of a configured channel, such as `1.3.0-next.14`, is a build of that channel.
   public func plan(bump: Bump?, date: String, channel: String? = nil) throws -> ReleasePlan {
-    if let channel { return try planBuild(channel: channel, bump: bump, date: date) }
+    if let channel = channel ?? configuration.channel(of: bump) { return try planBuild(channel: channel, bump: bump, date: date) }
     if configuration.branchUpdates == .none { return try planTagOnly(bump: bump, date: date) }
     let throughPullRequest = configuration.branchUpdates == .pullRequest
     if throughPullRequest {
@@ -183,6 +184,7 @@ public struct ReleaseWorkflow: Sendable {
   /// push access, and the repository rules. A failure runs the `onFailure` hooks and `failure-command` only when asked, as the preflight phase of a release does.
   @discardableResult
   public func preflight(bump: Bump?, date: String, channel: String? = nil, runsFailureCommand: Bool = false) throws -> ReleasePlan {
+    let channel = channel ?? configuration.channel(of: bump)
     let progress = Progress(channel: channel)
     do {
       let plan = try plan(bump: bump, date: date, channel: channel)
@@ -790,9 +792,10 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// Plans the release and, unless this is a dry run, performs it, then runs `success-command` or `failure-command`.
-  /// With a channel, it releases the next build of that prerelease channel instead.
+  /// With a channel, or the exact version of a build, it releases the next build of that prerelease channel instead.
   @discardableResult
   public func run(bump: Bump?, date: String, dryRun: Bool, channel: String? = nil) throws -> ReleasePlan {
+    let channel = channel ?? configuration.channel(of: bump)
     // A dry run changes nothing, so there is nothing to report to the callbacks.
     if dryRun { return try perform(bump: bump, date: date, dryRun: true, channel: channel, progress: Progress(channel: channel)) }
     let progress = Progress(channel: channel)
@@ -1764,9 +1767,7 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// Whether a version is a build of the configured prerelease channel.
-  func isChannelBuild(_ version: Version) -> Bool {
-    configuration.channels.keys.contains { PrereleaseChannel.build(of: version, channel: $0) != nil }
-  }
+  func isChannelBuild(_ version: Version) -> Bool { configuration.channel(of: .exact(version)) != nil }
 
   /// The commits since the highest release tag in the history of the source commit, for the semantic workflow, or nil for another.
   func semanticCommits(after latest: TaggedRelease?, upTo tip: String) throws -> (baseline: String?, commits: [ParsedCommit])? {
@@ -1868,7 +1869,8 @@ public struct ReleaseWorkflow: Sendable {
 // MARK: Prerelease Channels
 
 extension ReleaseWorkflow {
-  /// Checks the checkout and decides the next build of a prerelease channel without changing anything.
+  /// Checks the checkout and decides the next build of a prerelease channel without changing anything. An exact version, which an
+  /// earlier job can have chosen, must be that build.
   private func planBuild(channel: String, bump: Bump?, date: String) throws -> ReleasePlan {
     guard PrereleaseChannel.isValid(channel) else {
       throw ReleaseError(
@@ -1877,7 +1879,9 @@ extension ReleaseWorkflow {
     guard let settings = configuration.channels[channel] else {
       throw ReleaseError(Self.undeclaredChannel(channel, in: configuration))
     }
-    guard bump == nil else {
+    var requested: Version?
+    if case .exact(let version)? = bump, configuration.channel(of: bump) == channel { requested = version }
+    guard bump == nil || requested != nil else {
       throw ReleaseError("A build of the \(channel) channel takes its version from the next release, so give no bump with it.")
     }
     let changes = try git.changes()
@@ -1899,17 +1903,6 @@ extension ReleaseWorkflow {
 
     try requireHistory()
     let remoteTags = try git.remoteTags(remote: configuration.remote)
-    let latestRelease = try latestRelease(in: source, remoteTags: remoteTags)
-    let latest = latestRelease?.version
-    let latestFinal =
-      latest?.isPrerelease == true ? try self.latestRelease(in: source, remoteTags: remoteTags) { !$0.version.isPrerelease } : latestRelease
-    // Without a next development version, the changelog has no unreleased section until someone adds one.
-    let section = configuration.nextVersion == .disabled ? try? nextSection() : try nextSection()
-    let semantic = try semanticCommits(after: latestFinal, upTo: source)
-    // Only stable releases count, so that a manual prerelease does not block the builds, which sort beside or below it. CI can
-    // finish for a commit after a release was made from a newer one on its branch, so this looks at the whole branch. Releases from
-    // other branches, such as a maintenance patch, do not count.
-    let newest = try self.latestRelease(in: tip, remoteTags: remoteTags) { !$0.version.isPrerelease }
     // The builds of the channel on the remote, which numbers them.
     let builds = remoteTags.compactMap { name, commit -> TaggedRelease? in
       guard name.hasPrefix(configuration.tagPrefix), let version = Version(String(name.dropFirst(configuration.tagPrefix.count))),
@@ -1918,6 +1911,22 @@ extension ReleaseWorkflow {
       return TaggedRelease(version: version, tag: name, commit: commit)
     }
     let earlier = try earlierBuild(of: source, in: builds, tip: tip)
+    // With tag-only releases, a stable release changes the version of the next build. One published since a build was chosen does
+    // not count, so only the releases below the chosen build do.
+    let chosen = earlier == nil && configuration.branchUpdates == .none ? requested?.final : nil
+    let counts = { (release: TaggedRelease) in chosen.map { release.version < $0 } ?? true }
+    let latestRelease = try latestRelease(in: source, remoteTags: remoteTags, where: counts)
+    let latest = latestRelease?.version
+    let latestFinal =
+      latest?.isPrerelease == true
+      ? try self.latestRelease(in: source, remoteTags: remoteTags) { !$0.version.isPrerelease && counts($0) } : latestRelease
+    // Without a next development version, the changelog has no unreleased section until someone adds one.
+    let section = configuration.nextVersion == .disabled ? try? nextSection() : try nextSection()
+    let semantic = try semanticCommits(after: latestFinal, upTo: source)
+    // Only stable releases count, so that a manual prerelease does not block the builds, which sort beside or below it. CI can
+    // finish for a commit after a release was made from a newer one on its branch, so this looks at the whole branch. Releases from
+    // other branches, such as a maintenance patch, do not count.
+    let newest = try self.latestRelease(in: tip, remoteTags: remoteTags) { !$0.version.isPrerelease && counts($0) }
     var datedSection: Changelog.Section?
     let release: Version
     if let earlier {
@@ -1925,7 +1934,14 @@ extension ReleaseWorkflow {
     } else if configuration.branchUpdates == .none {
       (release, datedSection) = try nextTagOnlyRelease(
         section: section, latest: latest, latestFinal: latestFinal?.version, semantic: semantic, newest: newest, source: source)
-      guard remoteTags[configuration.tagPrefix + release.description] == nil else {
+      if let requested, release != chosen {
+        // Name the build that comes next now.
+        throw notNext(requested, next: try planBuild(channel: channel, bump: nil, date: date).version, channel: channel)
+      }
+      guard
+        try remoteTags[configuration.tagPrefix + release.description] == nil
+          || self.latestRelease(in: tip, remoteTags: remoteTags, where: { $0.version == release }) != nil
+      else {
         let readsChangelog = semantic == nil && configuration.changelogFormat != .githubReleaseNotes
         throw ReleaseError(
           "The next release, \(release), is already released from another branch. Release a higher version from \(branch)\(readsChangelog ? ", or name one in the changelog heading" : "")."
@@ -1944,6 +1960,7 @@ extension ReleaseWorkflow {
 
     let numbers = builds.filter { $0.version.final == release }.compactMap { PrereleaseChannel.build(of: $0.version, channel: channel) }
     let version = earlier?.version ?? PrereleaseChannel.version(release, channel: channel, build: (numbers.max() ?? 0) + 1)
+    if let requested, requested != version { throw notNext(requested, next: version, channel: channel) }
     let tag = configuration.tagPrefix + version.description
     if earlier == nil {
       if try git.localTagExists(tag) {
@@ -1958,8 +1975,8 @@ extension ReleaseWorkflow {
     let notes: String
     if let earlier {
       notes = try buildNotes(tag: earlier.tag, version: version)
-    } else if let datedSection, let dated = datedSection.version, remoteTags[configuration.tagPrefix + dated.description] == nil,
-      !datedSection.entries.isEmpty
+    } else if let datedSection, let dated = datedSection.version,
+      dated == release || remoteTags[configuration.tagPrefix + dated.description] == nil, !datedSection.entries.isEmpty
     {
       notes = Changelog.notes(for: datedSection)
     } else if let section {
@@ -1998,6 +2015,13 @@ extension ReleaseWorkflow {
     return ReleasePlan(
       branch: branch, maintenance: maintenance, latest: latest, version: version, next: release, tag: tag, date: date, notes: notes,
       channel: channel, earlierBuild: earlier?.commit)
+  }
+
+  /// The error for an exact version that is not the build of the source commit.
+  private func notNext(_ requested: Version, next: Version, channel: String) -> ReleaseError {
+    ReleaseError(
+      "The build of this commit on the \(channel) channel is \(next), not \(requested). Another build or release may have been published since \(requested) was chosen."
+    )
   }
 
   /// The build that an earlier run tagged at the source commit itself, or at the commit on top of it that sets the version
