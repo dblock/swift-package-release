@@ -25,6 +25,18 @@ extension ReleaseWorkflow {
     return try others.first { try accepts($0) && belongs($0, to: commit) } ?? merged
   }
 
+  /// The commit of the release branch on the remote, which must have the source commit in its history.
+  func fetchTip(of branch: String, containing source: String) throws -> String {
+    guard try git.remoteBranchTip(remote: configuration.remote, branch: branch) != nil else {
+      throw ReleaseError("\(configuration.remote) has no branch \(branch).")
+    }
+    let tip = try git.fetchCommit(remote: configuration.remote, ref: "refs/heads/\(branch)")
+    guard try git.isAncestor(source, of: tip) else {
+      throw ReleaseError("The checkout is not in the history of \(configuration.remote)/\(branch). Push it first.")
+    }
+    return tip
+  }
+
   private func highestFirst(_ tags: [(name: String, commit: String)]) -> [TaggedRelease] {
     tags.compactMap { release(tag: $0.name, commit: $0.commit) }.sorted { $0.version > $1.version }
   }

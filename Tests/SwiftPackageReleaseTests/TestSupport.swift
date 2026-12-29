@@ -92,6 +92,29 @@ final class FakeHost: ReleaseHost, @unchecked Sendable {
     lock.unlock()
   }
 
+  /// The pull requests that were opened, in order, and the state of each.
+  var proposals: [PullRequestProposal] = []
+  var pullRequests: [(branch: String, pullRequest: HostedPullRequest)] = []
+  var failToOpen = false
+
+  func pullRequests(from branch: String) throws -> [HostedPullRequest] {
+    pullRequests.filter { $0.branch == branch }.map(\.pullRequest).reversed()
+  }
+
+  func createPullRequest(_ proposal: PullRequestProposal) throws -> HostedPullRequest {
+    if failToOpen { throw ReleaseError("Opening the pull request failed.") }
+    proposals.append(proposal)
+    return add(.open, from: proposal.branch, base: proposal.base)
+  }
+
+  @discardableResult
+  func add(_ state: HostedPullRequest.State, from branch: String, base: String = "master") -> HostedPullRequest {
+    let url = "https://github.com/test/package/pull/\(pullRequests.count + 1)"
+    let opened = HostedPullRequest(url: url, base: base, state: state)
+    pullRequests.append((branch, opened))
+    return opened
+  }
+
   /// Forgets the releases, as if creating them had failed, and keeps the assets.
   func removeReleases() {
     lock.lock()

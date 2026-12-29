@@ -66,6 +66,7 @@ With `github-release-notes`, `spr` never reads or writes a changelog file, and l
 - `spr` asks GitHub's generate-notes API once, before anything changes, for the changes from the highest release tag in the history of the checked out commit. Without one, GitHub picks the starting point. It reads tags from the checkout, so fetch the full history and tags, as the reusable workflow does.
 - A failed request, or notes with nothing but headings, comments, and GitHub's `**Full Changelog**` link, stops the release before anything changes.
 - The notes are printed before anything changes, and kept in the release tag, so a [rerun](commands.md#safe-rerun) publishes the same text.
+- [Release pull requests](configuration.md#releases-through-pull-requests) are left out, and do not count when the notes are empty otherwise.
 - `--dry-run` asks for the notes too and prints them, so it needs the GitHub CLI to be signed in.
 - The release commit changes only the files in `version-references` and `release-references`. With none, there is no release commit, the checked out commit is tagged, and there is no next development commit.
 

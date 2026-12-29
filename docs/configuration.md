@@ -22,7 +22,7 @@
 | [Notify](#callbacks) | `success-command`, `failure-command` |
 | [Publish builds of every commit](#prerelease-channels) | `channels` |
 | [Patch old versions](#maintenance-branches) | `branches` |
-| [Push no release commit to the branch](#tag-only-releases) | `branch-updates` |
+| [Release through a pull request](#releases-through-pull-requests), or [push no release commit to the branch](#tag-only-releases) | `branch-updates` |
 | [Everything else](#other-options) | `changelog`, `changelog-format`, `tag-prefix`, and more |
 
 ## References
@@ -313,7 +313,7 @@ The callbacks do not run when the release fails before `spr release` has read `s
 | `changelog-format` | `automatic` | `automatic`, `intridea`, `keep-a-changelog`, or `github-release-notes`. See [Changelog](changelog.md). |
 | `tag-prefix` | empty | Put before the version to make the tag, such as `v`. |
 | `floating-tags` | none | `["major"]`, `["minor"]`, or both. See [Floating Tags](commands.md#floating-tags). |
-| `branch-updates` | `push` | `push` pushes the release commit and the next version to the branch. `none` pushes [only the tag](#tag-only-releases). |
+| `branch-updates` | `push` | `push` pushes the release commit and the next version to the branch. `pull-request` brings them there with a [pull request](#releases-through-pull-requests). `none` pushes [only the tag](#tag-only-releases). |
 | `next-version` | `patch`, or `disabled` with the [semantic workflow](#semantic-workflow) or [tag-only releases](#tag-only-releases) | `patch` starts the next development version. `disabled` leaves the version as released and adds no changelog section, so add one, such as `## 1.3.1 (Next)` or `## [Unreleased]`, with the next entries. |
 | `remote` | `origin` | The remote that is checked and pushed to. |
 | `default-branch` | the remote's default | The main release branch. |
@@ -323,6 +323,24 @@ The callbacks do not run when the release fails before `spr release` has read `s
 | `verification-delay-seconds` | `5` | Seconds between those looks, 0 to 60. |
 | `timezone` | `UTC` | IANA time zone, such as `America/New_York`, of the date used without `--date`. |
 | `channels` | none | [Prerelease channels](#prerelease-channels). |
+
+## Releases Through Pull Requests
+
+```json
+{ "branch-updates": "pull-request" }
+```
+
+A [release through a pull request](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#releases-through-tags-and-pull-requests) pushes only its tag, and opens the pull request `Release X.Y.Z` with the release commit and the next version. Review and merge it like any other, with a merge commit, a squash, or a rebase. In GitHub Actions, it needs [a permission and a setting](../RELEASING.md#releasing-through-a-pull-request).
+
+- The pull request comes from the branch `release/<tag>`. `spr` never forces it, and no release runs from it. A branch named exactly `release` blocks it, because Git cannot have both.
+- **The branch has the old changelog until you merge.** The next release from the branch stops until then, also when the pull request is missing or was closed, or when you change the setting to `push`. The error names the pull request, or says how to open it. If you closed it, reopen and merge it, or merge the release tag into the branch.
+- A new [channel build](#prerelease-channels) that takes its version from the changelog heading stops while the pull request is open. A rerun still finishes an existing build.
+- The branch can move on during the release. If its changelog changed after the released commit, `spr` warns in the log and in the pull request, because a new entry can end up in the released section. Move the entry before you merge.
+- If the pull request conflicts with later changes, resolve the conflict in it.
+- If the pull request cannot be opened, the run fails after the release is published, and says what to change. [Run the release again](../RELEASING.md#recovery) to open it.
+- Without a release commit and a next version, no pull request is opened.
+- `spr` knows release pull requests by their title, and leaves them out of [generated notes](changelog.md#github-release-notes) and the [semantic workflow](#semantic-workflow). Keep the title when you squash.
+- The release commit has a `Branch-Updates: pull-request` trailer. A squash or rebase merge leaves that commit out of the branch, and the trailer tells `spr` that the release belongs there, so do not remove it.
 
 ## Tag-only Releases
 
@@ -360,6 +378,7 @@ A [tag-only release](https://github.com/dblock/releases-as-code/blob/master/DESI
 ```
 
 - Names are exact, not patterns. The list replaces the default, so include the main release branch.
+- Cut a branch from a release tag, or before the commit that the next line was released from. Otherwise, with [`branch-updates`](#releases-through-pull-requests) as `pull-request` or `none`, it also counts that release as its own.
 - `spr` reads `spr.json` from the checkout, so the maintenance branch needs the list in its own file.
 - On a listed branch other than the main one, the commit, tag, and next version go to that branch, as on any branch only tags in its history count (so `1.2.4` can follow `1.2.3` after `2.0.0`), and the GitHub Release is not marked latest.
 

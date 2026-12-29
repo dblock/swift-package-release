@@ -21,6 +21,9 @@ public protocol ReleaseHost: Sendable {
   func publishedReleases() throws -> [HostedRelease]
   /// Deletes a release and its tag, for removing old builds of a prerelease channel.
   func deleteRelease(tag: String) throws
+  /// The pull requests from a branch of this repository, never of a fork, in any state, newest first.
+  func pullRequests(from branch: String) throws -> [HostedPullRequest]
+  func createPullRequest(_ proposal: PullRequestProposal) throws -> HostedPullRequest
 }
 
 /// A published release, as a host lists it.
@@ -69,6 +72,14 @@ extension ReleaseHost {
 
   public func deleteRelease(tag: String) throws {
     throw ReleaseError("This release host cannot delete releases.")
+  }
+
+  public func pullRequests(from branch: String) throws -> [HostedPullRequest] {
+    throw ReleaseError("This release host cannot find pull requests, which branch-updates pull-request needs.")
+  }
+
+  public func createPullRequest(_ proposal: PullRequestProposal) throws -> HostedPullRequest {
+    throw ReleaseError("This release host cannot open pull requests, which branch-updates pull-request needs.")
   }
 }
 
@@ -158,6 +169,76 @@ public struct GitHubCLIHost: ReleaseHost {
 
   public func deleteRelease(tag: String) throws {
     try runner.output("gh", ["release", "delete", tag, "--cleanup-tag", "--yes"], in: root)
+  }
+
+  private struct PullRequestResponse: Decodable {
+    struct End: Decodable {
+      struct Repository: Decodable {
+        let fullName: String
+
+        private enum CodingKeys: String, CodingKey { case fullName = "full_name" }
+      }
+      let ref: String
+      /// Missing when a fork was deleted.
+      let repo: Repository?
+    }
+
+    let url: String
+    let state: String
+    let mergedAt: String?
+    let head: End
+    let base: End
+
+    private enum CodingKeys: String, CodingKey {
+      case url = "html_url"
+      case state
+      case mergedAt = "merged_at"
+      case head, base
+    }
+
+    var hosted: HostedPullRequest {
+      HostedPullRequest(url: url, base: base.ref, state: mergedAt != nil ? .merged : state == "open" ? .open : .closed)
+    }
+  }
+
+  public func pullRequests(from branch: String) throws -> [HostedPullRequest] {
+    let query = "state=all&head={owner}:\(Self.pathSegment(branch))&sort=created&direction=desc&per_page=100"
+    let output = try pullRequestOutput(["api", "repos/{owner}/{repo}/pulls?\(query)"])
+    // The query names an owner, who can have a fork of a repository too, so the repositories are compared.
+    return try decode([PullRequestResponse].self, output).filter {
+      $0.head.ref == branch && $0.head.repo != nil && $0.head.repo?.fullName == $0.base.repo?.fullName
+    }.map(\.hosted)
+  }
+
+  public func createPullRequest(_ proposal: PullRequestProposal) throws -> HostedPullRequest {
+    // Fields are sent raw, so a value can never be read as a file or a number.
+    let fields = [("title", proposal.title), ("head", proposal.branch), ("base", proposal.base), ("body", proposal.body)]
+    let output = try pullRequestOutput(
+      ["api", "--method", "POST", "repos/{owner}/{repo}/pulls"] + fields.flatMap { ["-f", "\($0.0)=\($0.1)"] })
+    return try decode(PullRequestResponse.self, output).hosted
+  }
+
+  /// Runs `gh`, and adds the setting that allows what GitHub refused.
+  private func pullRequestOutput(_ arguments: [String]) throws -> String {
+    let result = try runner.run("gh", arguments, in: root)
+    if result.status == 0 { return result.output }
+    let reason = "GitHub refused the pull request: \(result.error.trimmingCharacters(in: .whitespacesAndNewlines))"
+    if result.error.contains("not permitted to create") {
+      throw ReleaseError(
+        "\(reason). Allow GitHub Actions to create pull requests in the Actions settings of the repository.")
+    }
+    if result.error.contains("Resource not accessible") {
+      throw ReleaseError("\(reason). Grant pull-requests: write to the release job.")
+    }
+    throw ReleaseError("\(reason).")
+  }
+
+  private func decode<Value: Decodable>(_ type: Value.Type, _ output: String) throws -> Value {
+    do {
+      return try JSONDecoder().decode(type, from: Data(output.utf8))
+    } catch {
+      throw ReleaseError("Cannot read the pull request that GitHub returned: \(error.localizedDescription)")
+    }
   }
 
   public func attachAssets(tag: String, assets: [ReleaseAsset], from directory: URL) throws -> [String] {

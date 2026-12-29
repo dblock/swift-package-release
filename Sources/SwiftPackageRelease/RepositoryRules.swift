@@ -8,10 +8,15 @@ public protocol RepositoryRulesChecking: Sendable {
 
   /// Throws when a rule would reject creating or moving one of the floating tags, and otherwise returns what to report.
   func check(floatingTags: [String]) throws -> [String]
+
+  /// Throws when a rule or a setting would reject creating the branch of a release pull request, or the pull request itself, and
+  /// otherwise returns what to report.
+  func check(pullRequestBranch: String) throws -> [String]
 }
 
 extension RepositoryRulesChecking {
   public func check(floatingTags: [String]) throws -> [String] { [] }
+  public func check(pullRequestBranch: String) throws -> [String] { [] }
 }
 
 /// Reads the rulesets of a GitHub repository with the GitHub CLI. Rules that the token can always bypass are allowed. Classic
@@ -20,6 +25,10 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
   /// The branch rule types that reject a push of an unsigned commit without a pull request.
   private static let branchBlockers: Set<String> = [
     "pull_request", "required_status_checks", "required_signatures", "update", "required_deployments", "merge_queue",
+  ]
+  /// The branch rule types that reject creating a branch with unsigned commits.
+  private static let newBranchBlockers: Set<String> = [
+    "creation", "required_signatures", "required_status_checks", "required_deployments",
   ]
   /// The tag rule types that reject creating an unsigned release tag.
   private static let tagBlockers: Set<String> = ["creation", "required_signatures"]
@@ -65,7 +74,7 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
 
   public func check(branch: String?, tag: String?) throws -> [String] {
     var failures: [String] = []
-    if let branch { failures += try branchFailures(branch) }
+    if let branch { failures += try branchFailures(branch, blockers: Self.branchBlockers) }
     if let tag { failures += try tagFailures(tag, blockers: Self.tagBlockers, signingKey: "tag.gpgsign") }
     guard failures.isEmpty else {
       throw ReleaseError("GitHub rules would reject the release push: \(failures.joined(separator: "; ")).")
@@ -89,11 +98,40 @@ public struct GitHubRepositoryRules: RepositoryRulesChecking {
     return ["Verified that no GitHub rule blocks moving \(floatingTags.joined(separator: " and "))."]
   }
 
-  private func branchFailures(_ branch: String) throws -> [String] {
+  public func check(pullRequestBranch branch: String) throws -> [String] {
+    let failures = try branchFailures(branch, blockers: Self.newBranchBlockers, creating: true)
+    guard failures.isEmpty else {
+      throw ReleaseError(
+        "GitHub rules would reject the branch of the release pull request: \(failures.joined(separator: "; ")). \(ReleaseWorkflow.tagOnlyAdvice)"
+      )
+    }
+    var report = ["Verified that no GitHub rule blocks creating \(branch)."]
+    let endpoint = "repos/\(repository)/actions/permissions/workflow"
+    let setting = try runner.run("gh", ["api", endpoint, "--jq", ".can_approve_pull_request_reviews"], in: root)
+    switch (setting.status, setting.output.trimmingCharacters(in: .whitespacesAndNewlines)) {
+    case (0, "true"): report.append("Verified that GitHub Actions may create pull requests.")
+    case (0, "false"):
+      throw ReleaseError(
+        "GitHub Actions may not create pull requests in this repository. Allow it in the Actions settings of the repository. \(ReleaseWorkflow.tagOnlyAdvice)"
+      )
+    default:
+      report.append(
+        "Warning: the token cannot read whether GitHub Actions may create pull requests. Allow it in the Actions settings of the repository, or the pull request fails after the release is published. \(ReleaseWorkflow.tagOnlyAdvice)"
+      )
+    }
+    return report
+  }
+
+  private func branchFailures(_ branch: String, blockers: Set<String>, creating: Bool = false) throws -> [String] {
     var blocked: [Int: [String]] = [:]
-    for line in try list("rules/branches/\(Self.path(branch))?per_page=100", jq: ".[] | \"\\(.ruleset_id) \\(.type)\"") {
+    for line in try list(
+      "rules/branches/\(Self.path(branch))?per_page=100",
+      jq: ".[] | \"\\(.ruleset_id) \\(.type) \\(.parameters.do_not_enforce_on_create // false)\"")
+    {
       let parts = line.split(separator: " ").map(String.init)
-      guard parts.count == 2, let id = Int(parts[0]), Self.branchBlockers.contains(parts[1]) else { continue }
+      guard parts.count >= 2, let id = Int(parts[0]), blockers.contains(parts[1]) else { continue }
+      // A rule of status checks can let a new branch in without them.
+      if creating, parts.last == "true" { continue }
       if parts[1] == "required_signatures", try signs("commit.gpgsign") { continue }
       if blocked[id]?.contains(parts[1]) != true { blocked[id, default: []].append(parts[1]) }
     }

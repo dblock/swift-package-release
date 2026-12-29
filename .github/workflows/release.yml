@@ -58,9 +58,13 @@ on:
       container-token:
         description: A registry token, which spr sees as SPR_CONTAINER_TOKEN, for a containers entry with variables auth.
         required: false
+    outputs:
+      pull-request:
+        description: URL of the pull request that brings the release to its branch, with `pull-request` as branch-updates in spr.json.
+        value: ${{ jobs.release.outputs.pull-request }}
 
 # No permissions block, so the job has exactly what the caller grants: `contents: write` to push and create the GitHub Release,
-# `packages: write` for container images on ghcr.io, `actions: read` for `download` entries in spr.json, and `id-token: write` and `attestations: write` with `attestations`. A block
+# `packages: write` for container images on ghcr.io, `pull-requests: write` for release pull requests, `actions: read` for `download` entries in spr.json, and `id-token: write` and `attestations: write` with `attestations`. A block
 # here could not ask for the attestation permissions only when `attestations` is set, and would fail every caller that does not grant them.
 # Callers should grant only these, on the calling job.
 
@@ -82,6 +86,8 @@ jobs:
     container: ${{ inputs.container }}
     environment: release
     timeout-minutes: 60
+    outputs:
+      pull-request: ${{ steps.release.outputs.pull-request || steps.start.outputs.pull-request || steps.finish.outputs.pull-request }}
     env:
       GH_TOKEN: ${{ github.token }}
       SPR_VERSION_INPUT: ${{ inputs.version }}
@@ -182,6 +188,7 @@ jobs:
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
             "$RUNNER_TEMP/spr/.build/release/spr" release ${SPR_VERSION_INPUT:+"$SPR_VERSION_INPUT"} --phase preflight --root "$SPR_ROOT" ${SPR_DRY_RUN:+"$SPR_DRY_RUN"}
       - name: Release
+        id: release
         if: inputs.publish-containers == '' && (inputs.attestations == '' || inputs.dry-run)
         env:
           SPR_CONTAINER_USERNAME: ${{ secrets.container-username }}
@@ -213,10 +220,12 @@ jobs:
           handoff="$RUNNER_TEMP/spr-attest"
           mkdir "$handoff"
           spr="$RUNNER_TEMP/spr/.build/release/spr"
+          # A later step reads what spr reports, since the outputs of this one are taken when it ends.
+          touch "$handoff/output"
           # Only the attestation step needs an OIDC token, so spr and the project's commands cannot request one.
           (
             status=0
-            env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL GITHUB_OUTPUT="$handoff/output" \
               "$spr" release ${SPR_VERSION_INPUT:+"$SPR_VERSION_INPUT"} --root "$SPR_ROOT" --attestations "$SPR_ATTESTATIONS" \
               --attestation-directory "$handoff" --attestation-signer "$SPR_REPOSITORY" || status=$?
             echo "$status" > "$handoff/status"
@@ -227,7 +236,10 @@ jobs:
           printed=$(wc -c < "$handoff/log")
           echo "$printed" > "$handoff/printed"
           head -c "$printed" "$handoff/log"
-          if [ ! -e "$handoff/ready" ]; then exit "$(cat "$handoff/status")"; fi
+          if [ ! -e "$handoff/ready" ]; then
+            cat "$handoff/output" >> "$GITHUB_OUTPUT"
+            exit "$(cat "$handoff/status")"
+          fi
           {
             echo "subjects=$handoff/subjects"
             if grep -qx build-provenance "$handoff/kinds"; then echo 'build-provenance=true'; fi
@@ -250,6 +262,7 @@ jobs:
           subject-checksums: ${{ steps.start.outputs.subjects }}
           sbom-path: ${{ steps.start.outputs.sbom }}
       - name: Finish Release
+        id: finish
         if: ${{ always() && steps.start.outputs.ready == 'true' }}
         env:
           SPR_BUILD_PROVENANCE: ${{ steps.attest.outcome }}
@@ -265,5 +278,6 @@ jobs:
           touch "$handoff/$outcome"
           while [ ! -e "$handoff/status" ] && kill -0 "$(cat "$handoff/pid")" 2> /dev/null; do sleep 1; done
           tail -c "+$(($(cat "$handoff/printed") + 1))" "$handoff/log"
+          cat "$handoff/output" >> "$GITHUB_OUTPUT"
           if [ ! -e "$handoff/status" ]; then echo 'spr stopped without an exit status.' >&2; exit 1; fi
           exit "$(cat "$handoff/status")"

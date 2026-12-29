@@ -15,8 +15,45 @@ public final class SimulatedReleaseHost: ReleaseHost, @unchecked Sendable {
   private var releaseStorage: [Release] = []
   private var assetStorage: [String: [ReleaseAsset]] = [:]
   private var failureStorage: String?
+  private var proposalStorage: [PullRequestProposal] = []
+  private var pullRequestStorage: [HostedPullRequest] = []
+  private var pullRequestFailureStorage: String?
 
   public init() {}
+
+  /// The pull requests that releases opened, oldest first.
+  public var pullRequests: [PullRequestProposal] { lock.withLock { proposalStorage } }
+
+  /// When set, opening a pull request fails with this message, to test a release that is published without one.
+  public var pullRequestFailure: String? {
+    get { lock.withLock { pullRequestFailureStorage } }
+    set { lock.withLock { pullRequestFailureStorage = newValue } }
+  }
+
+  /// Merges, closes, or reopens the pull requests from a branch. It does not change the repository, so a test merges the commits.
+  public func setPullRequests(from branch: String, to state: HostedPullRequest.State) {
+    lock.withLock {
+      for index in proposalStorage.indices where proposalStorage[index].branch == branch {
+        let current = pullRequestStorage[index]
+        pullRequestStorage[index] = HostedPullRequest(url: current.url, base: current.base, state: state)
+      }
+    }
+  }
+
+  public func pullRequests(from branch: String) throws -> [HostedPullRequest] {
+    lock.withLock { zip(proposalStorage, pullRequestStorage).filter { $0.0.branch == branch }.map(\.1).reversed() }
+  }
+
+  public func createPullRequest(_ proposal: PullRequestProposal) throws -> HostedPullRequest {
+    try lock.withLock {
+      if let pullRequestFailureStorage { throw ReleaseError(pullRequestFailureStorage) }
+      proposalStorage.append(proposal)
+      let opened = HostedPullRequest(
+        url: "https://github.com/example/package/pull/\(proposalStorage.count)", base: proposal.base, state: .open)
+      pullRequestStorage.append(opened)
+      return opened
+    }
+  }
 
   /// The releases, oldest first.
   public var releases: [Release] { lock.withLock { releaseStorage } }

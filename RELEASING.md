@@ -50,11 +50,28 @@ The reusable workflow declares no permissions, so grant only these on the callin
 | Permission | Needed For |
 | ---------- | ---------- |
 | `contents: write` | Pushing and creating the GitHub Release. |
+| `pull-requests: write` | [Releasing through a pull request](#releasing-through-a-pull-request). |
 | `actions: read` | [Artifact downloads](docs/configuration.md#downloads). |
 | `packages: write` | [Container images](#publishing-container-images) on `ghcr.io`. |
 | `id-token: write`, `attestations: write` | [Attestations](#attesting-release-assets-and-images). |
 
 Pin both the workflow and `tool-ref` to a release tag of this repository. The job releases the branch it was dispatched on, and `spr` allows only the default branch unless [`branches`](docs/configuration.md#maintenance-branches) lists it.
+
+The workflow has one output, `pull-request`, the URL of the release pull request if there is one.
+
+### Releasing Through a Pull Request
+
+With [`branch-updates`](docs/configuration.md#releases-through-pull-requests) as `pull-request` in `spr.json`, the workflow pushes only the tag, and opens a pull request for the changelog.
+
+1. Grant `pull-requests: write` on the calling job, beside the other permissions.
+2. In **Settings > Actions > General**, turn on **Allow GitHub Actions to create and approve pull requests**. An organization can forbid it.
+3. Run the workflow as usual, then review and merge the pull request `Release X.Y.Z`.
+
+Your rules must still allow the workflow to create the tag and `release/` branches. When a rule requires status checks on `release/` branches, turn on **Do not require status checks on creation** in it.
+
+**GitHub holds the CI of this pull request**, because the job's token opens it, until someone approves its runs.
+
+If your organization does not let Actions create pull requests, use a [tag-only release](docs/configuration.md#tag-only-releases), which needs neither the permission nor the setting.
 
 ### Workflow Inputs
 
@@ -292,4 +309,6 @@ Read the last line `spr` printed, fix the cause, and run it again. [Safe Rerun](
 - **Commits landed after the failed release.** Run `spr release <version>` with the tag's version, or the workflow with it as `version`.
 - **An asset differs.** A package command that does not give the same bytes each time cannot complete a release with some assets attached. Compare `gh release view <tag> --json assets` to the inventory in the directory named after "The retained assets are in". In CI that directory is gone with the job, so run the command on a machine to get it. Upload only missing files with `gh release upload <tag> <file>...`, without `--clobber`, and the inventory last. Never replace an asset that differs, since someone may have downloaded it.
 - **Released, but container publication failed.** Read the registry tags it names, fix the cause, and run `spr containers <version>`, or the workflow with `publish-containers`. This also works if the release stopped after all assets were attached but before the images.
+- **Released, but its pull request cannot be opened.** Change the [permission or setting](#releasing-through-a-pull-request) that the error names, then run the release again with the same version. A `release/<tag>` branch with exactly the commits of the release is reused. `spr` stops if it has anything else, so look at the branch, delete it, and run again.
+- **The last release has an open pull request.** Merge it, then release again.
 - **Channel build stopped after its tag.** Rerun the workflow, or `spr release <channel>` on the same commit.

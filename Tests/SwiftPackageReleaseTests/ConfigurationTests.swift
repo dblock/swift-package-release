@@ -276,9 +276,11 @@ import Testing
     func decode(_ json: String) throws -> Configuration { try JSONDecoder().decode(Configuration.self, from: Data(json.utf8)) }
     #expect(try decode("{}").branchUpdates == .push)
     #expect(try decode(#"{ "branch-updates": "push" }"#).nextVersion == .patch)
+    #expect(try decode(#"{ "branch-updates": "pull-request" }"#).branchUpdates == .pullRequest)
+    #expect(try decode(#"{ "branch-updates": "pull-request" }"#).nextVersion == .patch)
     #expect(try decode(#"{ "branch-updates": "none" }"#).nextVersion == .disabled)
     #expect(try decode(#"{ "branch-updates": "none", "next-version": "disabled" }"#).branchUpdates == .none)
-    #expect(throws: ReleaseError("Invalid spr.json: unknown branch-updates \"no\". Use push, none.")) {
+    #expect(throws: ReleaseError("Invalid spr.json: unknown branch-updates \"no\". Use push, pull-request, none.")) {
       try decode(#"{ "branch-updates": "no" }"#)
     }
     #expect(

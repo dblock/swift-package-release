@@ -67,6 +67,8 @@ public struct Configuration: Equatable, Sendable {
   public enum BranchUpdates: String, CaseIterable, Sendable {
     /// The release commit and the next development version, straight to the release branch.
     case push
+    /// Nothing to the release branch, which gets the same commits through a pull request after the release.
+    case pullRequest = "pull-request"
     /// Nothing: a tag-only release, which leaves the branch as it is.
     case none
   }

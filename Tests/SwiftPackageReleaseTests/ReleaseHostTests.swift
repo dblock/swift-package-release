@@ -114,6 +114,21 @@ import Testing
     #expect(try host.releaseFlags(tag: "2.0.0") == nil)
   }
 
+  @Test func simulatesPullRequests() throws {
+    let host = SimulatedReleaseHost()
+    let proposal = PullRequestProposal(branch: "release/1.0.0", base: "master", title: "Release 1.0.0", body: "x")
+    let first = try host.createPullRequest(proposal)
+    host.setPullRequests(from: "release/1.0.0", to: .closed)
+    let second = try host.createPullRequest(proposal)
+
+    #expect(host.pullRequests == [proposal, proposal])
+    #expect(try host.pullRequests(from: "release/1.0.0").map(\.url) == [second.url, first.url])
+    #expect(try host.pullRequests(from: "release/1.0.0").map(\.state) == [.open, .closed])
+    #expect(try host.pullRequests(from: "release/1.1.0").isEmpty)
+    host.pullRequestFailure = "Refused."
+    #expect(throws: ReleaseError("Refused.")) { try host.createPullRequest(proposal) }
+  }
+
   @Test func keepsAMaintenanceReleaseFromBecomingTheLatest() throws {
     let runner = ScriptedRunner()
     let host = GitHubCLIHost(runner: runner, root: root)

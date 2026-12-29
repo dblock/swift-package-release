@@ -234,7 +234,9 @@ public enum CLI {
           }
         }
         let destinations = channel.flatMap { configuration.channels[$0]?.destinations } ?? configuration.destinations
-        let host = destinations.contains(.github) ? GitHubCLIHost(runner: runner, root: directory) : nil
+        // The last release can have a pull request that is not merged yet, also after the setting changes.
+        let host = GitHubCLIHost(runner: runner, root: directory)
+        let usesGitHub = destinations.contains(.github) || configuration.branchUpdates == .pullRequest
         let index =
           destinations.contains(.swiftPackageIndex)
           ? SwiftPackageIndexClient(runner: runner, root: directory, attempts: indexAttempts, interval: indexInterval) : nil
@@ -253,15 +255,24 @@ public enum CLI {
         }
         // Rules apply to the token of the workflow, so they are read there, for a GitHub remote.
         var rules: RepositoryRulesChecking?
-        if environment["GITHUB_ACTIONS"] == "true", host != nil,
+        if environment["GITHUB_ACTIONS"] == "true", usesGitHub,
           let repository = PackageRepository(remoteURL: try Git(runner: runner, root: directory).remoteURL(configuration.remote))
         {
           rules = GitHubRepositoryRules(runner: runner, root: directory, repository: "\(repository.owner)/\(repository.name)")
         }
-        let workflow = ReleaseWorkflow(
+        var workflow = ReleaseWorkflow(
           root: directory, configuration: configuration, runner: runner, host: host, index: index, releaseNotes: releaseNotes,
           fetcher: fetcher, attester: attester, containers: destinations.contains(.container) ? publisher() : nil, rules: rules,
           hooks: hooks, report: output)
+        if !dryRun, let path = environment["GITHUB_OUTPUT"], !path.isEmpty {
+          workflow.pullRequestReporter = { url in
+            do {
+              try writeOutput("pull-request", url, to: path)
+            } catch {
+              output("Warning: \((error as? ReleaseError)?.message ?? error.localizedDescription)")
+            }
+          }
+        }
         if command == "preflight" || phase == "preflight" {
           // A dry run runs no callbacks, and neither does preflight on its own.
           try workflow.preflight(
@@ -281,6 +292,14 @@ public enum CLI {
       errorOutput("\(error.localizedDescription)")
       return 1
     }
+  }
+
+  /// Adds an output of the step to the file that GitHub Actions reads.
+  private static func writeOutput(_ name: String, _ value: String, to path: String) throws {
+    guard let file = FileHandle(forWritingAtPath: path) else { throw ReleaseError("Cannot write the output \(name) to \(path).") }
+    defer { try? file.close() }
+    try file.seekToEnd()
+    try file.write(contentsOf: Data("\(name)=\(value)\n".utf8))
   }
 
   private static func usageError(_ message: String, _ errorOutput: Reporter) -> Int32 {

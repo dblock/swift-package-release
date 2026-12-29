@@ -31,13 +31,14 @@ This is the Swift form of the [release order](https://github.com/dblock/releases
 1. **Plan.** Run every check without side effects, including push access and repository rules. Generated notes are asked for here, once in each run. `spr preflight` is this step alone, plus a look for the version tag in each registry of the `container` destination.
 2. **Prepare and commit.** Date the changelog, set the references, run `validation`, and commit only the changed files. When nothing changed, the checked out commit is the release commit.
 3. **Assets.** Run `download`, then `package-command`, on the release commit. Copy the matching files with their inventory, check the copies, check the images against each registry, and attest the files and images when asked. A failure here undoes the release commit.
-4. **Tag and push.** The assets are checked and attested before the tag exists. The branch and tag go in one atomic push, or only the tag when `branch-updates` is `none`. A push that sends nothing undoes both.
+4. **Tag and push.** The assets are checked and attested before the tag exists. The branch and tag go in one atomic push, or only the tag when `branch-updates` is `pull-request` or `none`. A push that sends nothing undoes both.
 5. **GitHub Release.** Create it, attach the assets with the inventory last, and move the floating tags.
 6. **Next version.** Skipped without a changelog or version reference, or when `next-version` is `disabled`, as it is when `branch-updates` is `none`.
 7. **Verify.** Check the remote tag, the remote branch unless only the tag was pushed, and the GitHub Release.
 8. **Container images.** Publish them.
-9. **Package index.** Runs last, since the release is already public and its problems are only warnings.
-10. **Callbacks.** `success-command`, or `failure-command` when any step failed.
+9. **Release pull request.** Open it, with `branch-updates` as `pull-request`. The next version is committed but not pushed until then.
+10. **Package index.** Runs last, since the release is already public and its problems are only warnings.
+11. **Callbacks.** `success-command`, or `failure-command` when any step failed.
 
 A [prerelease channel](docs/commands.md#prerelease-channels) build has no next version, and pushes only its tag. A [dry run](docs/commands.md#dry-run) runs steps 2 and 3, without attesting, in a temporary worktree with an unsigned commit, since Swift projects build from the files of a checkout and nothing there may leak into a later release.
 
@@ -47,7 +48,7 @@ A [prerelease channel](docs/commands.md#prerelease-channels) build has no next v
 - **No trusted publishing and no registry credential.** The [Swift Package Index](docs/configuration.md#swift-package-index) only lists repositories and discovers versions from their tags. The equivalent step is a one-time request to list the package, then a status report. Listing is a public issue on another project's repository, so it is opt-in.
 - **No state and no recovery artifacts.** A [rerun](docs/commands.md#safe-rerun) reads the tags, the GitHub Release, and the files, and rebuilds assets from the tagged commit. It creates a missing GitHub Release, and corrects the prerelease and latest flags of an existing one. It never takes the latest mark from another package of the repository, and on a maintenance branch takes it away only for a later release. Every run downloads `download` files again, into empty directories.
 - **The tag always keeps the notes.** The annotated tag's message holds them for every release, not only generated ones, so a rerun on another runner publishes the same text.
-- **Tag-only releases.** The version is always an argument, since there is no version file. The release commit is made on a detached `HEAD`, and `spr` checks out the branch again.
+- **Releases through tags and pull requests.** The version of a tag-only release is always an argument, since there is no version file. The release commit is made on a detached `HEAD`, and `spr` checks out the branch again. The changelog section of the last release tells whether its pull request was merged, also after a squash.
 - **Queues.** A channel build after CI queues apart from releases, but a dispatched one shares the release queue. CI builds run on any release branch that `spr` accepts.
 - **Names.** There is no `prepare` or `verify` command and no `config` input.
 

@@ -92,6 +92,7 @@ Which release it finishes:
 - Without a version, or with `major`, `minor`, or `patch`: an unfinished release at the checked out commit, or just below it when the checkout is the next development commit.
 - With the version of the tag: that release, wherever it is in the history of the branch.
 - From the commit that the release was made from, once its release commit is pushed, without a version, with `major`, `minor`, or `patch`, or with the version of the tag: that release, and nothing else. `spr` fast-forwards the branch first. It refuses when a submodule changed on the branch since. Without assets, it names the command to run on the branch. With assets, make what the release lacks by hand. A preflight or dry run changes nothing. A release with nothing left is verified, and runs `success-command` again, so make that command safe to run twice. Container registries are not checked then, and the output names `spr containers <version>`.
+- With releases [through pull requests](configuration.md#releases-through-pull-requests): the release of the given version, or the one made from the checked out commit. The branch can have moved on. `spr` opens the pull request when it is missing, and leaves one that is open, merged, or closed as it is.
 - With [tag-only releases](configuration.md#tag-only-releases): the release of the given version. With the semantic workflow and no version, the highest stable release made from the checked out commit. The branch can have moved on.
 - With `major`, `minor`, `patch`, or a different version, wrong flags alone neither take over the run nor stop it.
 - With a different version: it stops until the unfinished release is done, unless other commits have landed since. Then it releases as usual and leaves the unfinished one as it is.
@@ -131,9 +132,12 @@ On GitHub Actions, `spr` reads the repository's [rulesets](https://docs.github.c
 | Push | Rules That Stop the Release |
 | ---- | --------------------------- |
 | Release branch, when a commit is pushed to it | Require pull requests, status checks, signed commits, deployments, or a merge queue, or restrict updates. |
+| `release/` branch of a [release pull request](configuration.md#releases-through-pull-requests) | Restrict creation, or require signed commits, deployments, or status checks also on creation. |
 | Release tag | Restrict creation or require signatures. |
 
 A rule that the token can always bypass is fine. Signature rules pass when Git is configured to sign commits, or tags. Other rules, such as commit message or author email rules, are not checked. Classic branch protection needs admin access to read, so it only warns. A channel build and a [tag-only release](configuration.md#tag-only-releases) push only their tag, so they skip the branch rules.
+
+With a release pull request, `spr` also stops when it cannot read pull requests, or when Actions may not create them. A token that cannot read that setting only gets a warning.
 
 ## Prereleases
 

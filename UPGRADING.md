@@ -28,6 +28,12 @@
 
 - A new version is compared with every release on the remote branch, also when the checkout lacks its tag. Before, only the tags in the checkout counted. Release a version higher than the latest release.
 
+### Releases Through Pull Requests
+
+- Generated notes and the semantic workflow leave out pull requests and commits with the title `Release X.Y.Z`, whatever `branch-updates` is.
+- `BranchUpdates` has the new case `pullRequest`, so an exhaustive `switch` handles it.
+- `ReleaseHost` has the new methods `pullRequests(from:)` and `createPullRequest(_:)`. A host of your own needs them only to release through a pull request, and without them such a release stops before it changes anything.
+
 ## Upgrading to 0.3.0
 
 ### Behavior Changes

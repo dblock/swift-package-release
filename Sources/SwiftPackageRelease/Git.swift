@@ -120,6 +120,17 @@ public struct Git: Sendable {
     return try run(["rev-parse", "FETCH_HEAD^{commit}"])
   }
 
+  /// Whether a file differs between two commits.
+  func differs(_ path: String, between first: String, and second: String) throws -> Bool {
+    try !run(["diff", "--name-only", first, second, "--", path]).isEmpty
+  }
+
+  /// Whether two commits have the same files, parents, and message, whoever made them and whenever.
+  func isSameChange(_ first: String, _ second: String) throws -> Bool {
+    let change = { try run(["log", "-1", "--format=%T%n%P%n%B", $0, "--"]) }
+    return try change(first) == change(second)
+  }
+
   /// Whether `commit` is `descendant` or in its history.
   public func isAncestor(_ commit: String, of descendant: String) throws -> Bool {
     let arguments = ["merge-base", "--is-ancestor", commit, descendant]

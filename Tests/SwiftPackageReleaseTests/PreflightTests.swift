@@ -243,18 +243,33 @@ import Testing
     ] {
       let handoff = try self.handoff(kinds: kinds, sbom: nil)
       defer { try? FileManager.default.removeItem(at: handoff.deletingLastPathComponent()) }
-      for (name, text) in [("status", "0\n"), ("printed", "0\n"), ("log", ""), ("pid", "0\n")] {
+      for (name, text) in [("status", "0\n"), ("printed", "0\n"), ("log", ""), ("pid", "0\n"), ("output", "pull-request=x\n")] {
         try text.write(to: handoff.appendingPathComponent(name), atomically: true, encoding: .utf8)
       }
       try ProcessRunner().output(
         "bash", ["-eo", "pipefail", "-c", finish], in: handoff,
         environment: [
           "SPR_HANDOFF": handoff.path, "RUNNER_TEMP": handoff.deletingLastPathComponent().path, "SPR_BUILD_PROVENANCE": provenance,
-          "SPR_SBOM": sbom,
+          "SPR_SBOM": sbom, "GITHUB_OUTPUT": handoff.appendingPathComponent("outputs").path,
         ])
+      #expect(try String(contentsOf: handoff.appendingPathComponent("outputs"), encoding: .utf8) == "pull-request=x\n")
       let outcomes = ["attested", "failed"].filter { FileManager.default.fileExists(atPath: handoff.appendingPathComponent($0).path) }
       #expect(outcomes == [expected], "\(kinds) \(provenance) \(sbom)")
     }
+  }
+
+  /// A step's outputs are taken when it ends, so a release that runs on in the background reports to a file for the last step.
+  @Test(arguments: [".github/workflows/release.yml", "action.yml"])
+  func hasThePullRequestAsAnOutput(_ path: String) throws {
+    let start = try step("Release Until Attestation", of: path)
+    #expect(start.contains(#"GITHUB_OUTPUT="$handoff/output" \"#))
+    #expect(start.contains(#"touch "$handoff/output""#))
+    #expect(try step("Release", of: path).contains("id: release\n"))
+    #expect(try step("Finish Release", of: path).contains("id: finish\n"))
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
+    #expect(
+      try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8).contains(
+        "steps.release.outputs.pull-request || steps.start.outputs.pull-request || steps.finish.outputs.pull-request }}"))
   }
 
   private func step(_ name: String, of path: String) throws -> String {

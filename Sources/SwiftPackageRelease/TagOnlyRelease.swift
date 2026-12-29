@@ -8,19 +8,15 @@ extension ReleaseWorkflow {
   func planTagOnly(bump: Bump?, date: String) throws -> ReleasePlan {
     let exact = try tagOnlyVersion(bump)
     let (branch, maintenance) = try releaseBranch()
-    guard try git.remoteBranchTip(remote: configuration.remote, branch: branch) != nil else {
-      throw ReleaseError("\(configuration.remote) has no branch \(branch).")
-    }
     let source = try git.head()
-    let tip = try git.fetchCommit(remote: configuration.remote, ref: "refs/heads/\(branch)")
-    guard try git.isAncestor(source, of: tip) else {
-      throw ReleaseError("The checkout is not in the history of \(configuration.remote)/\(branch). Push it first.")
-    }
+    let tip = try fetchTip(of: branch, containing: source)
     try requireHistory()
 
     let remoteTags = try git.remoteTags(remote: configuration.remote)
     let latest = try latestRelease(in: tip, remoteTags: remoteTags)
-    if let earlier = try earlierRelease(of: exact, source: source, tip: tip, remoteTags: remoteTags, maintenance: maintenance) {
+    if let earlier = try earlierRelease(
+      of: exact, source: source, tip: tip, remoteTags: remoteTags, branch: branch, maintenance: maintenance)
+    {
       guard let notes = try releaseTagNotes(tag: earlier.tag, version: earlier.version) else {
         throw ReleaseError("The tag \(earlier.tag) already exists, and was not made by spr, which cannot finish its release.")
       }
@@ -74,9 +70,11 @@ extension ReleaseWorkflow {
   }
 
   /// The release that this run finishes, or nil for a new one. Several versions can be released from one commit, so a given
-  /// version finds only its own tag. Without one, it is the highest stable release made from the checked out commit.
-  private func earlierRelease(
-    of version: Version?, source: String, tip: String, remoteTags: [String: String], maintenance: Bool
+  /// version finds only its own tag. Without one, it is the highest release made from the checked out commit, which is a stable one
+  /// unless prereleases count.
+  func earlierRelease(
+    of version: Version?, source: String, tip: String, remoteTags: [String: String], branch: String, maintenance: Bool,
+    prereleases: Bool = false
   ) throws -> TaggedRelease? {
     if let version {
       let tag = configuration.tagPrefix + version.description
@@ -84,12 +82,14 @@ extension ReleaseWorkflow {
       try fetchTags([release])
       if try wasReleased(release, from: source) { return release }
       // From another commit, a release is finished only when it lacks something. Otherwise this commit needs another version.
-      guard try belongs(release, to: tip), try missing((version, tag, commit), head: source, maintenance: maintenance) != nil else {
+      guard try belongs(release, to: tip),
+        try missing((version, tag, commit), head: source, maintenance: maintenance, branch: branch) != nil
+      else {
         return nil
       }
       return release
     }
-    let releases = remoteTags.compactMap { release(tag: $0.key, commit: $0.value) }.filter { !$0.version.isPrerelease }
+    let releases = remoteTags.compactMap { release(tag: $0.key, commit: $0.value) }.filter { prereleases || !$0.version.isPrerelease }
     try fetchTags(releases)
     return try releases.sorted { $0.version > $1.version }.first { try wasReleased($0, from: source) }
   }
