@@ -186,6 +186,7 @@ public struct GitHubCLIHost: ReleaseHost {
     let url: String
     let state: String
     let mergedAt: String?
+    let mergeCommit: String?
     let head: End
     let base: End
 
@@ -193,17 +194,22 @@ public struct GitHubCLIHost: ReleaseHost {
       case url = "html_url"
       case state
       case mergedAt = "merged_at"
+      case mergeCommit = "merge_commit_sha"
       case head, base
     }
 
     var hosted: HostedPullRequest {
-      HostedPullRequest(url: url, base: base.ref, state: mergedAt != nil ? .merged : state == "open" ? .open : .closed)
+      // Before a merge, GitHub names the commit of a trial merge.
+      HostedPullRequest(
+        url: url, base: base.ref, state: mergedAt != nil ? .merged : state == "open" ? .open : .closed,
+        mergeCommit: mergedAt != nil ? mergeCommit : nil)
     }
   }
 
   public func pullRequests(from branch: String) throws -> [HostedPullRequest] {
     let query = "state=all&head={owner}:\(Self.pathSegment(branch))&sort=created&direction=desc&per_page=100"
-    let output = try pullRequestOutput(["api", "repos/{owner}/{repo}/pulls?\(query)"])
+    // Later versions of the API leave out the merge commit.
+    let output = try pullRequestOutput(["api", "repos/{owner}/{repo}/pulls?\(query)", "-H", "X-GitHub-Api-Version: 2022-11-28"])
     // The query names an owner, who can have a fork of a repository too, so the repositories are compared.
     return try decode([PullRequestResponse].self, output).filter {
       $0.head.ref == branch && $0.head.repo != nil && $0.head.repo?.fullName == $0.base.repo?.fullName

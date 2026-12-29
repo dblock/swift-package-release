@@ -30,12 +30,14 @@ public final class SimulatedReleaseHost: ReleaseHost, @unchecked Sendable {
     set { lock.withLock { pullRequestFailureStorage = newValue } }
   }
 
-  /// Merges, closes, or reopens the pull requests from a branch. It does not change the repository, so a test merges the commits.
-  public func setPullRequests(from branch: String, to state: HostedPullRequest.State) {
+  /// Merges, closes, or reopens the pull requests from a branch. It does not change the repository, so a test merges the commits, and
+  /// can give the commit that merged them.
+  public func setPullRequests(from branch: String, to state: HostedPullRequest.State, mergeCommit: String? = nil) {
     lock.withLock {
       for index in proposalStorage.indices where proposalStorage[index].branch == branch {
         let current = pullRequestStorage[index]
-        pullRequestStorage[index] = HostedPullRequest(url: current.url, base: current.base, state: state)
+        pullRequestStorage[index] = HostedPullRequest(
+          url: current.url, base: current.base, state: state, mergeCommit: mergeCommit)
       }
     }
   }

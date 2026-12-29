@@ -334,7 +334,7 @@ struct TestRepository {
   func commit(_ message: String, push: Bool = true) throws {
     try git(in: work, "add", "--all")
     try git(in: work, "commit", "--quiet", "-m", message)
-    if push { try git(in: work, "push", "--quiet", "origin", "master") }
+    if push { try git(in: work, "push", "--quiet", "origin", "HEAD") }
   }
 
   /// Runs git in a directory, for set-up and for reading state the code under test must not be trusted to report.

@@ -23,6 +23,7 @@
 - [#68](https://github.com/dblock/swift-package-release/pull/68): `include` in a generated SBOM adds the components of your own CycloneDX files, for what `spr` does not find itself, such as npm packages - [@dblock](https://github.com/dblock).
 - [#69](https://github.com/dblock/swift-package-release/pull/69): A commit that a hook or a package command makes after the release commit stops the release before the push, and so does a tag that a hook moves or deletes. Before, the tag or the branch could get another commit - [@dblock](https://github.com/dblock).
 - [#70](https://github.com/dblock/swift-package-release/pull/70): With `"branch-updates": "none"`, a channel build of a commit older than the last stable release stops. Since [#65](https://github.com/dblock/swift-package-release/pull/65), it got a version after that release, without its code - [@dblock](https://github.com/dblock).
+- [#71](https://github.com/dblock/swift-package-release/pull/71): With `"branch-updates": "pull-request"`, a release works after the default branch is renamed, and from a maintenance branch that has a squashed or rebased release pull request. Since [#62](https://github.com/dblock/swift-package-release/pull/62), it stopped, because the merged pull request went to a branch with another name - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

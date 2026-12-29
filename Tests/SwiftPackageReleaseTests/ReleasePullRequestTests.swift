@@ -49,9 +49,15 @@ import Testing
   }
 
   /// Merges the branch of a release the way GitHub does, and pulls the result.
-  private func merge(_ repository: TestRepository, _ tag: String, host: FakeHost, squash: Bool = false) throws {
+  private func merge(
+    _ repository: TestRepository, _ tag: String, host: FakeHost, squash: Bool = false, rebase: Bool = false
+  ) throws {
     try repository.gitWork("fetch", "--quiet", "origin")
-    if squash {
+    if rebase {
+      // The branch has to move first, or the commits would stay as they are.
+      try repository.gitWork("commit", "--quiet", "--allow-empty", "-m", "Work")
+      try repository.gitWork("cherry-pick", "HEAD^..origin/release/\(tag)")
+    } else if squash {
       try repository.gitWork("merge", "--squash", "origin/release/\(tag)")
       try repository.gitWork("commit", "--quiet", "-m", "Release \(tag) (#1)")
     } else {
@@ -60,7 +66,8 @@ import Testing
     try repository.gitWork("push", "--quiet", "origin", "master")
     let index = try #require(host.pullRequests.lastIndex { $0.branch == "release/\(tag)" })
     let merged = host.pullRequests[index].pullRequest
-    host.pullRequests[index].pullRequest = HostedPullRequest(url: merged.url, base: merged.base, state: .merged)
+    host.pullRequests[index].pullRequest = HostedPullRequest(
+      url: merged.url, base: merged.base, state: .merged, mergeCommit: try repository.git.head())
   }
 
   private func contribute(_ repository: TestRepository, _ entry: String) throws {
@@ -209,6 +216,53 @@ import Testing
         == "The last release, 1.3.0, has no pull request from release/1.3.0 into master. Run spr release 1.3.0 to open it, and merge it before the next release."
     )
     #expect(try repository.gitRemote("tag", "--list") == "1.2.0\n1.3.0")
+  }
+
+  @Test(arguments: [false, true])
+  func acceptsAMergedPullRequestAfterTheDefaultBranchIsRenamed(rebase: Bool) throws {
+    let repository = try fixture()
+    defer { repository.remove() }
+    let host = FakeHost()
+    try release(repository, host: host)
+    try merge(repository, "1.3.0", host: host, squash: !rebase, rebase: rebase)
+    try repository.gitWork("branch", "--move", "main")
+    try repository.gitWork("push", "--quiet", "--set-upstream", "origin", "main")
+    try repository.gitRemote("symbolic-ref", "HEAD", "refs/heads/main")
+    try repository.gitWork("push", "--quiet", "origin", "--delete", "master")
+    try contribute(repository, "Another thing.")
+
+    try release(repository, "1.4.0", host: host)
+
+    #expect(host.releases.last?.tag == "1.4.0")
+    #expect(host.proposals.last?.base == "main")
+  }
+
+  @Test(arguments: [false, true])
+  func acceptsAMergedPullRequestOnABranchCutAfterIt(rebase: Bool) throws {
+    let repository = try fixture(#"{"branch-updates": "pull-request", "branches": ["master", "1-3-stable"]}"#)
+    defer { repository.remove() }
+    let source = try repository.git.head()
+    let host = FakeHost()
+    try release(repository, host: host)
+    try merge(repository, "1.3.0", host: host, squash: !rebase, rebase: rebase)
+    try repository.gitWork("switch", "--quiet", "--create", "1-3-stable")
+    try repository.gitWork("push", "--quiet", "--set-upstream", "origin", "1-3-stable")
+    try contribute(repository, "A fix.")
+
+    try release(repository, "1.3.1", host: host)
+
+    #expect(host.releases.last?.tag == "1.3.1")
+    #expect(host.proposals.last?.base == "1-3-stable")
+
+    // A branch cut before the merge does not have the changelog of the release.
+    try repository.gitWork("tag", "--delete", "1.3.1")
+    try repository.gitRemote("tag", "--delete", "1.3.1")
+    try repository.gitWork("reset", "--quiet", "--hard", source)
+    try repository.gitWork("push", "--quiet", "--force", "origin", "1-3-stable")
+    #expect(
+      thrownError { try release(repository, "1.3.1", host: host) }?.message
+        == "The pull request of the last release, 1.3.0, did not go to 1-3-stable: https://github.com/test/package/pull/1. To continue, merge the tag 1.3.0 into 1-3-stable, before the next release."
+    )
   }
 
   @Test func mergingTheTagIsEnough() throws {
@@ -536,6 +590,7 @@ import Testing
     let head = repository == "null" ? "null" : "{\"full_name\": \(repository)}"
     return """
       {"html_url": "https://github.com/owner/name/pull/\(number)", "state": "\(state)", "merged_at": \(merged),
+       "merge_commit_sha": "c\(number)",
        "head": {"ref": "release/v1.3.0", "repo": \(head)}, "base": {"ref": "main", "repo": {"full_name": "owner/name"}}}
       """
   }
@@ -554,8 +609,11 @@ import Testing
     let (host, runner) = gitHub(CommandResult(status: 0, output: "[\(list)]", error: ""))
     let found = try host.pullRequests(from: "release/v1.3.0")
     #expect(found.map(\.state) == [.open, .merged, .closed])
+    // GitHub also names the commit of a trial merge, for a pull request that is not merged.
+    #expect(found.map(\.mergeCommit) == [nil, "c1", nil])
     #expect(found.first == HostedPullRequest(url: "https://github.com/owner/name/pull/4", base: "main", state: .open))
     #expect(runner.calls.first?.arguments[1].hasPrefix("repos/{owner}/{repo}/pulls?state=all&head={owner}:release") == true)
+    #expect(runner.calls.first?.arguments.suffix(2) == ["-H", "X-GitHub-Api-Version: 2022-11-28"])
   }
 
   @Test func createsPullRequestsOnGitHub() throws {

@@ -13,11 +13,15 @@ public struct HostedPullRequest: Equatable, Sendable {
   /// The branch it goes to.
   public let base: String
   public let state: State
+  /// The commit that merged it: the merge commit, the commit of a squash, or the last one of a rebase. Nil when it is not merged, or
+  /// when the host does not say.
+  public let mergeCommit: String?
 
-  public init(url: String, base: String, state: State) {
+  public init(url: String, base: String, state: State, mergeCommit: String? = nil) {
     self.url = url
     self.base = base
     self.state = state
+    self.mergeCommit = mergeCommit
   }
 }
 
@@ -109,6 +113,9 @@ extension ReleaseWorkflow {
     let found = try pullRequestHost().pullRequests(from: Self.pullRequestBranch(tag: last.tag))
     let into = found.filter { $0.base == branch }
     if into.contains(where: { $0.state == .merged }) { return }
+    // The branch can have another name since then, or be cut from the one that the pull request went to.
+    let merges = found.filter { $0.state == .merged }.compactMap(\.mergeCommit)
+    if try merges.contains(where: { try git.hasCommit($0) && git.isAncestor($0, of: tip) }) { return }
     let otherwise = "merge the tag \(last.tag) into \(branch), before the next release."
     if let open = into.first(where: { $0.state == .open }) {
       throw ReleaseError(

@@ -125,6 +125,8 @@ import Testing
     #expect(try host.pullRequests(from: "release/1.0.0").map(\.url) == [second.url, first.url])
     #expect(try host.pullRequests(from: "release/1.0.0").map(\.state) == [.open, .closed])
     #expect(try host.pullRequests(from: "release/1.1.0").isEmpty)
+    host.setPullRequests(from: "release/1.0.0", to: .merged, mergeCommit: "abc")
+    #expect(try host.pullRequests(from: "release/1.0.0").map(\.mergeCommit) == ["abc", "abc"])
     host.pullRequestFailure = "Refused."
     #expect(throws: ReleaseError("Refused.")) { try host.createPullRequest(proposal) }
   }
