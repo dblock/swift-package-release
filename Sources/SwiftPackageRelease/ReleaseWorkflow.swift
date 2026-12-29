@@ -702,7 +702,7 @@ public struct ReleaseWorkflow: Sendable {
         do {
           try retained.verify()
           try step(.publish, plan: plan, dryRun: false) {
-            try containers.publish(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
+            try containers.publish(plan.version, directory: retained.directory, assets: imageCandidates(retained))
           }
         } catch {
           failures.append(Self.unpublished(error, version: plan.version))
@@ -1043,7 +1043,7 @@ public struct ReleaseWorkflow: Sendable {
       do {
         try retained.verify()
         try step(.publish, plan: plan, dryRun: false) {
-          try containers.publish(plan.version, directory: retained.directory, assets: retained.inventory.assets.map(\.name))
+          try containers.publish(plan.version, directory: retained.directory, assets: imageCandidates(retained))
         }
       } catch {
         failures.append(Self.unpublished(error, version: plan.version))
@@ -1132,8 +1132,9 @@ public struct ReleaseWorkflow: Sendable {
     guard sbomName != nil || attestations?.kinds.contains(.sbom) != true else {
       throw ReleaseError("\(Configuration.fileName) at the tag \(tag) has no sbom, so \(version) has no SBOM attestation to check.")
     }
-    let (images, sbom) = try releasedImages(
+    let (matching, sbom) = try releasedImages(
       version: version, tag: tag, commit: commit, sbom: sbomName, fetcher: fetcher, attestations: attestations, into: directory)
+    let images = released.withoutSBOM(matching)
     if let attestations {
       let subjects = try containers.attestationSubjects(version, directory: directory, assets: images)
       try attestations.verify(subjects, sbom: sbom)
@@ -1414,7 +1415,7 @@ public struct ReleaseWorkflow: Sendable {
     let name = try assetInventoryName()
     let generated = FileManager.default.temporaryDirectory.appendingPathComponent("spr-generated-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: generated) }
-    let sbom = try prepareSBOM(name: name, version: plan.version, date: date, into: generated)
+    let sbom = try prepareSBOM(name: name, version: plan.version, date: date, assets: paths, into: generated)
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spr-assets-\(UUID().uuidString)")
     do {
       let retained = try ReleaseAssets.retain(
@@ -1435,7 +1436,7 @@ public struct ReleaseWorkflow: Sendable {
 
   /// Finds the SBOM that the project built, or generates one into the directory.
   private func prepareSBOM(
-    name: String, version: Version, date: [String: String], into directory: URL
+    name: String, version: Version, date: [String: String], assets: [String], into directory: URL
   ) throws -> (path: String, file: URL)? {
     switch configuration.sbom {
     case nil: return nil
@@ -1447,7 +1448,7 @@ public struct ReleaseWorkflow: Sendable {
       let subject = SBOMGenerator.Subject(
         name: name, version: version.description, remoteURL: try git.remoteURL(configuration.remote),
         date: date[Self.sourceDateVariable].flatMap(Int.init) ?? 0)
-      let data = try SBOMGenerator(runner: runner, root: root).generate(subject)
+      let data = try SBOMGenerator(runner: runner, root: root).generate(subject, images: try describeImages(assets, version: version))
       let changes = try git.changes()
       guard changes.isEmpty else {
         throw ReleaseError(CleanCheckout.message("Generating the SBOM changed the checkout", changes: changes))
@@ -1460,12 +1461,40 @@ public struct ReleaseWorkflow: Sendable {
     }
   }
 
+  /// The names of the assets that can be images.
+  private func imageCandidates(_ retained: RetainedAssets) -> [String] {
+    configuration.withoutSBOM(retained.inventory.assets.map(\.name))
+  }
+
+  /// The images among the assets, with their operating systems, as the generated SBOM lists them. A file that several registries get
+  /// is an image of each. A prerelease or a channel build publishes no images.
+  private func describeImages(_ paths: [String], version: Version) throws -> [SBOMGenerator.Image] {
+    guard !isPrerelease(version) else { return [] }
+    let files = Dictionary(paths.map { (($0 as NSString).lastPathComponent, $0) }) { first, _ in first }
+    let reader = ContainerArchiveReader(runner: runner)
+    // An image can be large, so only its description is kept.
+    var described: [String: SBOMGenerator.Image] = [:]
+    return try configuration.containers.flatMap { target in
+      try target.assets(among: configuration.withoutSBOM(files.keys.sorted())).compactMap { name in
+        if described[name] == nil {
+          let (image, system) = try ContainerImage.naming(name) {
+            try reader.readWithOperatingSystem(root.appendingPathComponent(files[name] ?? name))
+          }
+          described[name] = SBOMGenerator.Image(name: target.name, image: image, system: system)
+        }
+        var image = described[name]
+        image?.name = target.name
+        return image
+      }
+    }
+  }
+
   /// Checks the images among the retained files, and attests the files and the images, while nothing is tagged or pushed. A version
   /// tag that a registry holds with another image stops the release before anything is signed. A channel build has no images.
   private func checkAndAttest(_ retained: RetainedAssets, plan: ReleasePlan, dryRun: Bool) throws {
     var images: [AttestationSubject] = []
     if configuration.publishes(to: .container), let containers {
-      let assets = retained.inventory.assets.map(\.name)
+      let assets = imageCandidates(retained)
       try containers.check(plan.version, directory: retained.directory, assets: assets)
       if attester != nil {
         images = try containers.attestationSubjects(plan.version, directory: retained.directory, assets: assets)

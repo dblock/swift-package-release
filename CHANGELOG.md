@@ -17,6 +17,8 @@
 - [#65](https://github.com/dblock/swift-package-release/pull/65): Building a channel again on the same commit finishes its build after a newer stable release too - [@dblock](https://github.com/dblock).
 - [#66](https://github.com/dblock/swift-package-release/pull/66): `"tag-updates": "none"` in `spr.json` puts the tag of a tag-only release or a channel build on the source commit, and stops a release that would change a file - [@dblock](https://github.com/dblock).
 - [#66](https://github.com/dblock/swift-package-release/pull/66): `validation` commands get the version in `SPR_RELEASE_VERSION` - [@dblock](https://github.com/dblock).
+- [#67](https://github.com/dblock/swift-package-release/pull/67): A generated SBOM also lists the container images of a release, with the `apk` or `dpkg` packages of their operating system. An image of another system, such as Fedora, stops the release before anything is published - [@dblock](https://github.com/dblock).
+- [#67](https://github.com/dblock/swift-package-release/pull/67): A pattern in `images` no longer matches the SBOM of the release - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

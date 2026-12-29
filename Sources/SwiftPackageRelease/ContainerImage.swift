@@ -71,6 +71,15 @@ struct ContainerImage: Sendable {
 
   var platform: String { [os, architecture, variant].compactMap { $0 }.joined(separator: "/") }
 
+  /// Adds the name of the image's file to an error.
+  static func naming<Result>(_ name: String, _ body: () throws -> Result) throws -> Result {
+    do {
+      return try body()
+    } catch {
+      throw ReleaseError("Cannot read the image \(name). \((error as? ReleaseError)?.message ?? error.localizedDescription)")
+    }
+  }
+
   /// The blobs the registry must hold before it accepts the manifest.
   var blobs: [ContainerBlob] { [config] + layers }
 
@@ -150,7 +159,15 @@ struct ContainerArchiveReader {
     let rootfs: RootFS?
   }
 
-  func read(_ file: URL) throws -> ContainerImage {
+  /// Reads the image, and the operating system that its layers hold.
+  func readWithOperatingSystem(_ file: URL) throws -> (ContainerImage, OperatingSystem?) {
+    var reader = OperatingSystemReader()
+    let image = try read(file) { try reader.add($0, limit: limit) }
+    return (image, try reader.operatingSystem(os: image.os))
+  }
+
+  /// Reads the image. `eachLayer` gets the tar archive of each layer, from the lowest to the highest.
+  func read(_ file: URL, eachLayer: (Data) throws -> Void = { _ in }) throws -> ContainerImage {
     let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("spr-image-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: scratch) }
@@ -158,13 +175,13 @@ struct ContainerArchiveReader {
     try refuseZstd(archive, "The archive")
     if Gzip.isCompressed(archive) { archive = try decompress(file, in: scratch) }
     let files = try Tar.files(archive, limit: limit)
-    if files["manifest.json"] != nil { return try savedImage(files, in: scratch) }
-    if files["index.json"] != nil { return try layoutImage(files, in: scratch) }
+    if files["manifest.json"] != nil { return try savedImage(files, in: scratch, eachLayer: eachLayer) }
+    if files["index.json"] != nil { return try layoutImage(files, in: scratch, eachLayer: eachLayer) }
     throw ReleaseError("It holds no manifest.json or index.json.")
   }
 
   /// The image of a `docker save` archive, whose `manifest.json` names the files.
-  private func savedImage(_ files: [String: Data], in scratch: URL) throws -> ContainerImage {
+  private func savedImage(_ files: [String: Data], in scratch: URL, eachLayer: (Data) throws -> Void) throws -> ContainerImage {
     let listed = try decode([SavedImage].self, try file("manifest.json", in: files), "manifest.json")
     guard listed.count == 1, let saved = listed.first else { throw ReleaseError("manifest.json does not list exactly one image.") }
     let config = try file(saved.config, in: files)
@@ -174,11 +191,11 @@ struct ContainerArchiveReader {
     if SHA256.isDigest(String(named)), named.lowercased() != SHA256.hex(config) {
       throw ReleaseError("The configuration \(saved.config) has another digest than its name.")
     }
-    return try image(config: config, layers: saved.layers.map { ($0, try file($0, in: files)) }, in: scratch)
+    return try image(config: config, layers: saved.layers.map { ($0, try file($0, in: files)) }, in: scratch, eachLayer: eachLayer)
   }
 
   /// The image of an OCI layout, which `index.json` leads to.
-  private func layoutImage(_ files: [String: Data], in scratch: URL) throws -> ContainerImage {
+  private func layoutImage(_ files: [String: Data], in scratch: URL, eachLayer: (Data) throws -> Void) throws -> ContainerImage {
     var manifest = try decode(Manifest.self, try file("index.json", in: files), "index.json")
     // A build that attaches provenance puts an index with the attestations beside the image.
     for _ in 0..<2 {
@@ -189,10 +206,10 @@ struct ContainerArchiveReader {
     }
     guard let config = manifest.config, let layers = manifest.layers else { throw ReleaseError("index.json leads to no image manifest.") }
     return try image(
-      config: try blob(config, in: files), layers: layers.map { ($0.digest, try blob($0, in: files)) }, in: scratch)
+      config: try blob(config, in: files), layers: layers.map { ($0.digest, try blob($0, in: files)) }, in: scratch, eachLayer: eachLayer)
   }
 
-  private func image(config: Data, layers: [(String, Data)], in scratch: URL) throws -> ContainerImage {
+  private func image(config: Data, layers: [(String, Data)], in scratch: URL, eachLayer: (Data) throws -> Void) throws -> ContainerImage {
     let parsed = try decode(ImageConfig.self, config, "The configuration")
     guard let os = parsed.os, !os.isEmpty, let architecture = parsed.architecture, !architecture.isEmpty else {
       throw ReleaseError("The configuration names no operating system or architecture.")
@@ -215,6 +232,7 @@ struct ContainerArchiveReader {
       guard "sha256:\(SHA256.hex(tar))" == diffID else {
         throw ReleaseError("The layer \(name) has another digest than the configuration lists.")
       }
+      try eachLayer(tar)
       return ContainerBlob(mediaType: ContainerImage.layerType, data: compressed ? stored : Gzip.compress(stored))
     }
     return ContainerImage(

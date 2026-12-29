@@ -97,7 +97,7 @@ Build each image as a `docker save` or OCI layout archive, one per file, such as
 | ------------------ | ------- |
 | `registry`         | Host, with a port when needed, without a scheme or path. Always HTTPS. |
 | `repository`       | Repository in the registry, in lowercase. |
-| `images`           | Patterns for asset file names. Each must match an asset. `*` matches any characters. |
+| `images`           | Patterns for asset file names. Each must match an asset. The SBOM is never an image. `*` matches any characters. |
 | `auth`             | `github-token` (default, only for `ghcr.io`) or `variables`. |
 | `username-variable` | With `variables`, the environment variable with the user name. |
 | `token-variable`    | With `variables`, the environment variable with the token. |
@@ -156,7 +156,7 @@ The GitHub Release also gets an inventory, `<name>-<version>.assets.json`, with 
 
 ## SBOM
 
-Attach a software bill of materials (SBOM), which lists what a release is made of. `spr` can [generate](#generated-sbom) one that lists Swift packages, or attach one that the project builds.
+Attach a software bill of materials (SBOM), which lists what a release is made of. `spr` can [generate](#generated-sbom) one that lists Swift packages and [container images](#images-in-a-generated-sbom), or attach one that the project builds.
 
 - The SBOM is a release asset, also without attestations: the inventory lists it, and it is never replaced. `sbom` needs `assets`.
 - To sign it for every asset and image, use the `sbom` kind of [attestation](../RELEASING.md#attesting-an-sbom).
@@ -182,12 +182,27 @@ Attach a software bill of materials (SBOM), which lists what a release is made o
 - The user and password in the URL of a dependency are removed. Only an SSH user, such as `git`, stays. A URL that can still hold a secret stops the release before anything is published: one with a query or a fragment, or with a password whose `/`, `?`, `#` or `@` is not percent-encoded.
 - A dry run generates and checks it too. The checkout does not change.
 
-It lists only Swift packages:
+Except for container images, it lists only Swift packages:
 
 - It does not list system libraries, the Swift runtime, the contents of binary targets, or other files that you attach. For those, build your own SBOM.
-- It cannot be used with [container images](#container-images), because it does not list the packages of their operating system.
 - Swift Package Manager counts every executable target and snippet as a product, and a build plugin as part of each product. So the SBOM can list a package that only those use.
 - A dependency in a directory is listed without a version or its path.
+
+### Images in a Generated SBOM
+
+A generated SBOM of a release with [container images](#container-images) also lists the image of each platform, by its own digest and not the one of the tag, and the packages of its operating system. `spr` reads them from the image files, without Docker or a scanner.
+
+| Image | In the SBOM |
+| --- | --- |
+| Alpine, Wolfi, and others with `apk` | The image, the system, and its packages. |
+| Debian, Ubuntu, distroless, and others with `dpkg` | The image, the system, and its packages. |
+| `FROM scratch`, and others without system files | Only the image. |
+| Fedora, Red Hat, Arch, and other systems, and Windows | Not supported: the release stops before anything is published. Use an [SBOM of the project](#sbom-of-the-project). |
+
+- A prerelease or a channel build publishes no images, so its SBOM lists none.
+- It does not list what a `Dockerfile` adds without the package manager of the system, such as a copied program or npm packages. For those, build your own SBOM.
+- An image with neither a package database nor an `os-release` file, such as `busybox`, is listed without packages.
+- A [rerun](commands.md#safe-rerun) makes the same SBOM only from the same images, so build them reproducibly.
 
 ### SBOM of the Project
 

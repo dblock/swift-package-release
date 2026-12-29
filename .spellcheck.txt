@@ -13,3 +13,5 @@ UTF
 lifecycle
 Lifecycle
 SBOMs
+Wolfi
+distroless

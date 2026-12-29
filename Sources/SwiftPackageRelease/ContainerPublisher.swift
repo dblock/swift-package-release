@@ -42,6 +42,17 @@ public struct ContainerTarget: Equatable, Sendable {
     return matchers.contains { $0(asset) }
   }
 
+  /// The names of the assets that are its images. Fails when a pattern matches none.
+  func assets(among names: [String]) throws -> [String] {
+    var matching: Set<String> = []
+    for pattern in images {
+      let matched = names.filter(try DownloadEntry.matcher(pattern))
+      guard !matched.isEmpty else { throw ReleaseError("The images pattern \"\(pattern)\" of \(name) matches no asset.") }
+      matching.formUnion(matched)
+    }
+    return matching.sorted()
+  }
+
   /// The login to publish with. Fails when a variable that the entry names is not set, because a registry such as Docker Hub lets
   /// anyone read a public repository, and would refuse only the images, after the release is published.
   func login(_ environment: [String: String]) throws -> RegistryCredentials? {
@@ -198,22 +209,9 @@ public struct ContainerPublisher: ContainerPublishing {
 
   /// The images of the assets an entry names, and their index.
   private func read(_ target: ContainerTarget, directory: URL, assets: [String]) throws -> ([ContainerImage], ContainerBlob) {
-    var names: Set<String> = []
-    for pattern in target.images {
-      let matcher = try DownloadEntry.matcher(pattern)
-      let matched = assets.filter(matcher)
-      guard !matched.isEmpty else {
-        throw ReleaseError("The images pattern \"\(pattern)\" of \(target.name) matches no asset.")
-      }
-      names.formUnion(matched)
-    }
     let reader = ContainerArchiveReader(runner: runner)
-    let images = try names.sorted().map { name in
-      do {
-        return try reader.read(directory.appendingPathComponent(name))
-      } catch {
-        throw ReleaseError("Cannot read the image \(name). \((error as? ReleaseError)?.message ?? error.localizedDescription)")
-      }
+    let images = try target.assets(among: assets).map { name in
+      try ContainerImage.naming(name) { try reader.read(directory.appendingPathComponent(name)) }
     }
     return (images, try ContainerImage.index(images))
   }

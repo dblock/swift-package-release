@@ -4,9 +4,12 @@ import Foundation
 
 /// Writes tar archives, and the `docker save` and OCI layout archives that a build attaches.
 enum ImageArchive {
-  static func tar(_ entries: [(String, Data)]) -> Data {
+  static func tar(_ entries: [(String, Data)]) -> Data { tar(entries.map { (name: $0.0, type: "0", data: $0.1) }) }
+
+  /// Entries with their types, such as 5 for a directory and 2 for a symbolic link.
+  static func tar(_ entries: [(name: String, type: String, data: Data)]) -> Data {
     var output = Data()
-    for (name, data) in entries {
+    for (name, type, data) in entries {
       var header = [UInt8](repeating: 0, count: 512)
       func field(_ value: String, _ offset: Int) { for (index, byte) in value.utf8.enumerated() { header[offset + index] = byte } }
       func octal(_ value: Int, _ width: Int) -> String {
@@ -20,7 +23,7 @@ enum ImageArchive {
       field(octal(data.count, 11), 124)
       field(octal(0, 11), 136)
       field("        ", 148)
-      field("0", 156)
+      field(type, 156)
       field("ustar", 257)
       field("00", 263)
       field(octal(header.reduce(0) { $0 + Int($1) }, 6), 148)
@@ -46,6 +49,14 @@ enum ImageArchive {
     return tar([
       ("manifest.json", Data(#"[{"Config":"\#(name)","Layers":["layer.tar"]}]"#.utf8)), (name, config), ("layer.tar", layer),
     ])
+  }
+
+  /// A `docker save` archive of one image with these layers.
+  static func saved(_ architecture: String = "amd64", layers: [Data]) -> Data {
+    let config = config(architecture: architecture, layers: layers)
+    let names = layers.indices.map { "\($0)/layer.tar" }
+    let list = names.map { "\"\($0)\"" }.joined(separator: ",")
+    return tar([("manifest.json", Data(#"[{"Config":"config","Layers":[\#(list)]}]"#.utf8)), ("config", config)] + zip(names, layers))
   }
 
   /// An OCI layout archive, with the layer as it is given, compressed or not.

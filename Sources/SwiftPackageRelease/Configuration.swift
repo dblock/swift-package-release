@@ -27,7 +27,7 @@ public struct Configuration: Equatable, Sendable {
   public enum SBOMSource: Equatable, Sendable {
     /// The path, relative to the root, of the SBOM that the project builds.
     case path(String)
-    /// An SBOM that `spr` generates, which lists the Swift packages that the release depends on.
+    /// An SBOM that `spr` generates, which lists the Swift packages that the release depends on, and its container images.
     case generate(SBOMFormat)
 
     static let generatedName = "sbom.cdx.json"
@@ -40,6 +40,9 @@ public struct Configuration: Equatable, Sendable {
       }
     }
   }
+
+  /// The names of assets without the SBOM, which is never an image, whatever a pattern of `images` matches.
+  func withoutSBOM(_ assets: [String]) -> [String] { assets.filter { $0 != sbom?.fileName } }
 
   /// A format of a generated SBOM.
   public enum SBOMFormat: String, CaseIterable, Sendable {
@@ -426,11 +429,6 @@ extension Configuration: Decodable {
     }
     guard publishes(to: .github) else { throw invalid("the container destination needs the github destination.") }
     guard !assets.isEmpty else { throw invalid("the container destination needs assets, which hold the images.") }
-    if case .generate = sbom {
-      throw invalid(
-        "sbom with generate lists only Swift packages, so a release of container images needs the path of an SBOM that the project builds."
-      )
-    }
     guard container.contains(key("containers")) else { throw invalid("the container destination needs containers.") }
     var list = try container.nestedUnkeyedContainer(forKey: key("containers"))
     var seen: Set<String> = []

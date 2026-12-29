@@ -104,12 +104,13 @@ private struct Document: Decodable {
     let type: String
     let scope: String?
     let version: String?
-    let purl: String
+    let description: String?
+    let purl: String?
     let pedigree: Pedigree?
 
     enum CodingKeys: String, CodingKey {
       case reference = "bom-ref"
-      case name, type, scope, version, purl, pedigree
+      case name, type, scope, version, description, purl, pedigree
     }
   }
   struct Metadata: Decodable {
@@ -153,11 +154,13 @@ private struct Document: Decodable {
   }
 
   /// Generates in a directory with a name of its own, as each checkout can have.
-  private func generate(_ generator: FakeGenerator = FakeGenerator(), subject: SBOMGenerator.Subject = subject()) throws -> Data {
+  private func generate(
+    _ generator: FakeGenerator = FakeGenerator(), subject: SBOMGenerator.Subject = subject(), images: [SBOMGenerator.Image] = []
+  ) throws -> Data {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("spr-generate-test-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    return try SBOMGenerator(runner: generator, root: root).generate(subject)
+    return try SBOMGenerator(runner: generator, root: root).generate(subject, images: images)
   }
 
   // MARK: Configuration
@@ -184,13 +187,11 @@ private struct Document: Decodable {
       thrownError { _ = try decode(#"{ "sbom": \#(Self.generated) }"#) }?.message == "Invalid spr.json: sbom needs assets.")
   }
 
-  @Test func refusesContainerImages() {
+  @Test func acceptsContainerImages() throws {
     let json = Self.json(
-      extra: #" "destinations": ["github", "container"], "containers": [{ "image": "ghcr.io/example/widget", "archive": "a.tar" }],"#)
-    #expect(
-      thrownError { _ = try decode(json) }?.message
-        == "Invalid spr.json: sbom with generate lists only Swift packages, so a release of container images needs the path of an SBOM that the project builds."
-    )
+      extra:
+        #" "destinations": ["github", "container"], "containers": [{ "registry": "ghcr.io", "repository": "a/b", "images": ["*.tar"] }],"#)
+    #expect(try decode(json).sbom == .generate(.cyclonedx))
   }
 
   // MARK: Documents
@@ -625,6 +626,180 @@ private struct Document: Decodable {
     defer { repository.remove() }
     #expect(
       try failure(FakeGenerator(), in: repository) == "Two assets are named sbom.cdx.json. Each attached file needs a distinct name.")
+  }
+
+  // MARK: Container Images
+
+  private static func image(_ name: String, _ architecture: String, _ system: OperatingSystem?) throws -> SBOMGenerator.Image {
+    let layer = ImageArchive.tar([("app", Data("\(architecture) \(system?.id ?? "")".utf8))])
+    let config = ContainerBlob(mediaType: ContainerImage.configType, data: ImageArchive.config(architecture: architecture, layers: [layer]))
+    let blob = ContainerBlob(mediaType: ContainerImage.layerType, data: Gzip.compress(layer))
+    let image = ContainerImage(config: config, layers: [blob], os: "linux", architecture: architecture, variant: nil)
+    return SBOMGenerator.Image(name: name, image: image, system: system)
+  }
+
+  @Test func describesImagesWithThePackagesOfTheirOperatingSystem() throws {
+    func debian(_ architecture: String) -> OperatingSystem {
+      func package(_ name: String, _ version: String, _ architecture: String, source: String?) -> OperatingSystem.Package {
+        OperatingSystem.Package(kind: .deb, name: name, version: version, architecture: architecture, source: source, license: nil)
+      }
+      return OperatingSystem(
+        id: "debian", version: "13",
+        packages: [
+          package("tzdata", "1:2026c-0+deb13u1", "all", source: nil),
+          package("libc6", "2.41-12+b1", architecture, source: "glibc@2.41-12"),
+        ])
+    }
+    let wolfi = OperatingSystem(
+      id: "wolfi", version: nil,
+      packages: [.init(kind: .apk, name: "PQC-musl", version: "1-r0", architecture: "x86_64", source: nil, license: "MIT")])
+    let images = [
+      try Self.image("ghcr.io/example/widget", "amd64", debian("amd64")),
+      try Self.image("ghcr.io/example/widget", "arm64", debian("arm64")),
+      try Self.image("docker.io/example/scratch", "amd64", nil), try Self.image("docker.io/example/wolfi", "amd64", wolfi),
+    ]
+    let data = try generate(images: images)
+    #expect(try generate(images: images.reversed()) == data)
+    let (document, plain) = (try Document(data), try Document(generate()))
+    #expect(document.serialNumber != plain.serialNumber)
+
+    let urls = zip(images, ["ghcr.io", "ghcr.io", "docker.io", "docker.io"]).map { image, registry in
+      let name = image.name.split(separator: "/").last ?? ""
+      return "pkg:oci/\(name)@\(image.digest)?arch=\(image.architecture)&repository_url=\(registry)%2Fexample%2F\(name)"
+    }
+    let zone = "pkg:deb/debian/tzdata@1:2026c-0%2Bdeb13u1?arch=all&distro=debian-13"
+    func libc(_ architecture: String) -> String {
+      "pkg:deb/debian/libc6@2.41-12%2Bb1?arch=\(architecture)&distro=debian-13&upstream=glibc%402.41-12"
+    }
+    let musl = "pkg:apk/wolfi/pqc-musl@1-r0?arch=x86_64&distro=wolfi"
+    #expect(document.graph[urls[0]] == ["os/debian-13", libc("amd64"), zone])
+    #expect(document.graph[urls[1]] == ["os/debian-13", libc("arm64"), zone])
+    #expect(document.graph[urls[2]] == [])
+    #expect(document.graph[urls[3]] == ["os/wolfi", musl])
+    // The package keeps its own dependencies.
+    let main = document.metadata.component.reference
+    #expect(document.graph[main] == ((plain.graph[main] ?? []) + urls).sorted())
+
+    // A package of two images is one component, and each reference has one.
+    let references = document.components.map(\.reference)
+    #expect(references == references.sorted())
+    #expect(Set(references).count == references.count)
+    #expect(Set(references).union([main]) == Set(document.graph.keys))
+    #expect(references.count == plain.components.count + 4 + 2 + 4)
+    let widget = try #require(document.components.first { $0.reference == urls[1] })
+    #expect([widget.type, widget.name, widget.version, widget.purl] == ["container", "ghcr.io/example/widget", "1.3.0", urls[1]])
+    #expect(widget.description == "Container image for linux/arm64")
+    let system = try #require(document.components.first { $0.reference == "os/debian-13" })
+    #expect([system.type, system.name, system.version, system.purl] == ["operating-system", "debian", "13", nil])
+    let package = try #require(document.components.first { $0.reference == musl })
+    #expect([package.type, package.name, package.version, package.purl] == ["library", "PQC-musl", "1-r0", musl])
+    #expect(String(decoding: data, as: UTF8.self).contains(#""name" : "MIT""#))
+  }
+
+  /// A repository whose release has one image for two registries, one of them with a pattern that matches each file.
+  private func imageRepository(_ layer: Data) throws -> TestRepository {
+    let copy = "mkdir -p .build && cp $(git rev-parse --git-common-dir)/../../image.tar .build/image.tar"
+    let repository = try TestRepository(
+      files: [".gitignore": ".build/\n"],
+      configuration: """
+        { "sbom": \(Self.generated), "assets": [".build/*.tar"], "artifact-check-command": ["true"],
+          "package-command": ["sh", "-c", "\(copy)"], "destinations": ["github", "container"],
+          "channels": { "next": {} },
+          "containers": [{ "registry": "ghcr.io", "repository": "me/tool", "images": ["*.tar"] },
+                         { "registry": "ghcr.io", "repository": "me/other", "images": ["*"] }] }
+        """)
+    try ImageArchive.saved(layers: [layer]).write(to: repository.directory.appendingPathComponent("image.tar"))
+    return repository
+  }
+
+  private static let alpineLayer = ImageArchive.tar([
+    ("etc/os-release", Data("ID=alpine\nVERSION_ID=3.25.1\n".utf8)),
+    ("lib/apk/db/installed", Data("P:musl\nV:1.2.6-r2\nA:x86_64\n\n".utf8)),
+  ])
+
+  private func workflow(
+    _ repository: TestRepository, host: FakeHost, attester: FakeAttester?, registry: FakeRegistry, fetcher: Fetcher? = nil
+  ) throws -> ReleaseWorkflow {
+    let configuration = try Configuration.load(from: repository.work)
+    let containers = ContainerPublisher(
+      targets: configuration.containers, runner: ProcessRunner(), registry: { _ in registry }, report: { _ in })
+    return ReleaseWorkflow(
+      root: repository.work, configuration: configuration, runner: FakeGenerator(), host: host, fetcher: fetcher, attester: attester,
+      containers: containers, report: { _ in })
+  }
+
+  @Test(arguments: [false, true])
+  func listsTheImagesOfARelease(_ rerun: Bool) throws {
+    let repository = try imageRepository(Self.alpineLayer)
+    defer { repository.remove() }
+    let (host, attester, registry) = (FakeHost(), FakeAttester(), FakeRegistry())
+    attester.kinds = [.sbom]
+    let version = try #require(Version("1.3.0"))
+    let workflow = try workflow(repository, host: host, attester: attester, registry: registry)
+    if rerun {
+      host.failToCreate = true
+      #expect(thrownError { try workflow.run(bump: nil, date: date, dryRun: false) } != nil)
+      #expect(registry.writes.isEmpty)
+      host.failToCreate = false
+    }
+    try workflow.run(bump: rerun ? .exact(version) : nil, date: date, dryRun: false)
+    #expect(registry.digest("1.3.0") != nil)
+    let document = try Document(#require(attester.sboms.compactMap { $0 }.first))
+    let images = document.components.filter { $0.type == "container" }
+    #expect(Set(images.map(\.name)) == ["ghcr.io/me/tool", "ghcr.io/me/other"])
+    let musl = "pkg:apk/alpine/musl@1.2.6-r2?arch=x86_64&distro=alpine-3.25.1"
+    for image in images { #expect(document.graph[image.reference] == ["os/alpine-3.25.1", musl]) }
+
+    // The pattern that matches each file does not take the SBOM for an image in a later push either.
+    let fetcher = FakeFetcher()
+    let files = [
+      ("image.tar", ImageArchive.saved(layers: [Self.alpineLayer])),
+      ("sbom.cdx.json", try #require(attester.sboms.compactMap { $0 }.first)),
+    ]
+    let inventory = AssetInventory(
+      name: "remote", version: "1.3.0", commit: try #require(try repository.git.remoteTag(remote: "origin", tag: "1.3.0")),
+      assets: files.map { ReleaseAsset(name: $0.0, size: $0.1.count, sha256: SHA256.hex($0.1)) })
+    fetcher.releaseFiles =
+      files.map { FetchedFile(name: $0.0, data: $0.1) }
+      + [FetchedFile(name: "remote-1.3.0.assets.json", data: try JSONEncoder().encode(inventory))]
+    let later = FakeRegistry()
+    try self.workflow(repository, host: host, attester: nil, registry: later, fetcher: fetcher)
+      .publishContainers(version: version, dryRun: false)
+    #expect(later.digest("1.3.0") == registry.digest("1.3.0"))
+  }
+
+  @Test(arguments: ["1.4.0-rc.1", nil])
+  func listsNoImagesInAPrereleaseOrAChannelBuild(_ version: String?) throws {
+    // An image that cannot be listed does not stop them, because it is not published.
+    let repository = try imageRepository(ImageArchive.tar([("var/lib/rpm/rpmdb.sqlite", Data("rpm".utf8))]))
+    defer { repository.remove() }
+    try repository.pretendToBeOnGitHub()
+    let (attester, registry) = (FakeAttester(), FakeRegistry())
+    attester.kinds = [.sbom]
+    try workflow(repository, host: FakeHost(), attester: attester, registry: registry).run(
+      bump: version.flatMap { Version($0) }.map { .exact($0) }, date: date, dryRun: false, channel: version == nil ? "next" : nil)
+    let document = try Document(#require(attester.sboms.compactMap { $0 }.first))
+    #expect(!document.components.contains { $0.type == "container" })
+    #expect(registry.writes.isEmpty)
+  }
+
+  @Test(arguments: [true, false])
+  func stopsAReleaseOfAnImageThatItCannotList(_ dryRun: Bool) throws {
+    let repository = try imageRepository(ImageArchive.tar([("var/lib/rpm/rpmdb.sqlite", Data("rpm".utf8))]))
+    defer { repository.remove() }
+    let (host, registry) = (FakeHost(), FakeRegistry())
+    let before = try repository.gitRemote("show-ref")
+    let message =
+      thrownError {
+        try workflow(repository, host: host, attester: FakeAttester(), registry: registry).run(bump: nil, date: date, dryRun: dryRun)
+      }?.message ?? ""
+    #expect(
+      message.hasPrefix(
+        "Cannot read the image image.tar. Its operating system packages cannot be listed, because spr cannot read var/lib/rpm/rpmdb.sqlite. Set sbom to the path of an SBOM that the project builds."
+      ), "\(message)")
+    #expect(try repository.gitRemote("show-ref") == before)
+    #expect(host.uploads.isEmpty)
+    #expect(registry.writes.isEmpty)
   }
 
   // MARK: The Real Command

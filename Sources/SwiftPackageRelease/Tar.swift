@@ -1,12 +1,34 @@
 import Foundation
 
-/// Reads the regular files of a tar archive held in memory: ustar, with the PAX and GNU extensions for long names.
+/// Reads a tar archive held in memory: ustar, with the PAX and GNU extensions for long names.
 enum Tar {
+  struct Entry {
+    enum Kind {
+      case file, directory
+      /// A link, a device, or another entry without contents.
+      case other
+    }
+    let path: String
+    let kind: Kind
+    let data: Data
+  }
+
   /// Every regular file by its path, without a leading `./`. The contents of all entries together stay within the limit.
   static func files(_ archive: Data, limit: Int) throws -> [String: Data] {
+    var files: [String: Data] = [:]
+    try read(archive, limit: limit) { entry in
+      guard entry.kind == .file else { return }
+      var path = entry.path
+      while path.hasPrefix("./") { path.removeFirst(2) }
+      guard files.updateValue(entry.data, forKey: path) == nil else { throw ReleaseError("It holds \(path) twice.") }
+    }
+    return files
+  }
+
+  /// Passes every entry on, in the order of the archive. The contents of all entries together stay within the limit.
+  static func read(_ archive: Data, limit: Int, each: (Entry) throws -> Void) throws {
     let notTar = ReleaseError("It is not a tar archive.")
     guard archive.count >= 512 else { throw notTar }
-    var files: [String: Data] = [:]
     var remaining = limit
     var offset = archive.startIndex
     var longName: String?
@@ -44,12 +66,12 @@ enum Tar {
         }
         longName = nil
         paxSize = nil
-        guard type == 0 || type == UInt8(ascii: "0") || type == UInt8(ascii: "7"), !path.hasSuffix("/") else { continue }
-        while path.hasPrefix("./") { path.removeFirst(2) }
-        guard files.updateValue(data, forKey: path) == nil else { throw ReleaseError("It holds \(path) twice.") }
+        let isFile = type == 0 || type == UInt8(ascii: "0") || type == UInt8(ascii: "7")
+        // Old archives mark a directory only with the slash.
+        let isDirectory = type == UInt8(ascii: "5") || isFile && path.hasSuffix("/")
+        try each(Entry(path: path, kind: isDirectory ? .directory : isFile ? .file : .other, data: data))
       }
     }
-    return files
   }
 
   private static func text<Bytes: Sequence>(_ bytes: Bytes) -> String where Bytes.Element == UInt8 {

@@ -1,6 +1,7 @@
 import Foundation
 
-/// Lists the packages that a release depends on as CycloneDX JSON, with the `generate-sbom` command of Swift Package Manager.
+/// Lists the packages that a release depends on as CycloneDX JSON, with the `generate-sbom` command of Swift Package Manager, and the
+/// container images of the release with the packages of their operating systems.
 struct SBOMGenerator {
   let runner: CommandRunner
   let root: URL
@@ -13,6 +14,26 @@ struct SBOMGenerator {
     let remoteURL: String
     /// `SOURCE_DATE_EPOCH` of the release.
     let date: Int
+  }
+
+  /// A container image of the release, for one platform.
+  struct Image {
+    /// The registry and the repository that get the image.
+    var name: String
+    let platform: String
+    let architecture: String
+    /// The digest of its manifest.
+    let digest: String
+    /// Nil for an image without one, such as `FROM scratch`.
+    let system: OperatingSystem?
+
+    init(name: String, image: ContainerImage, system: OperatingSystem?) {
+      self.name = name
+      platform = image.platform
+      architecture = image.architecture
+      digest = image.manifest.digest
+      self.system = system
+    }
   }
 
   /// Checks that the toolchain has the command, before anything changes.
@@ -35,7 +56,7 @@ struct SBOMGenerator {
 
   /// Generates the document from the versions in `Package.resolved`. The same commit and versions give the same bytes, also in
   /// another directory.
-  func generate(_ subject: Subject) throws -> Data {
+  func generate(_ subject: Subject, images: [Image] = []) throws -> Data {
     try inTemporaryDirectory { directory in
       let output = directory.appendingPathComponent("sbom")
       // Without new resolved versions, and with the build in another directory, nothing is written into the checkout.
@@ -55,7 +76,7 @@ struct SBOMGenerator {
       guard files.count == 1, let file = files.first else {
         throw ReleaseError("\(Self.command.joined(separator: " ")) wrote \(files.count) files instead of one SBOM.")
       }
-      return try Self.normalize(try Data(contentsOf: file), subject)
+      return try Self.normalize(try Data(contentsOf: file), subject, images: images)
     }
   }
 
@@ -91,7 +112,7 @@ struct SBOMGenerator {
 
   /// Names the released package instead of the checkout, keeps only the packages that its users get, and replaces what comes from
   /// the clock, chance, or the machine.
-  static func normalize(_ data: Data, _ subject: Subject) throws -> Data {
+  static func normalize(_ data: Data, _ subject: Subject, images: [Image] = []) throws -> Data {
     guard var document = try? JSONSerialization.jsonObject(with: data) as? [String: Any], document["bomFormat"] as? String == "CycloneDX",
       var metadata = document["metadata"] as? [String: Any], var main = metadata["component"] as? [String: Any],
       let root = main["bom-ref"] as? String, let components = document["components"] as? [[String: Any]],
@@ -114,14 +135,15 @@ struct SBOMGenerator {
 
     let graph = try packages(root: root, components: components, dependencies: dependencies)
     func reference(_ identity: String) -> String { identity == root ? url : identity }
-    document["components"] =
+    var listed =
       try components
       .filter { ($0["bom-ref"] as? String).map { $0 != root && graph[$0] != nil } == true }
       .map(withoutLocalPaths)
-      .sorted { ($0["bom-ref"] as? String ?? "") < ($1["bom-ref"] as? String ?? "") }
-    document["dependencies"] = graph.map { (ref: reference($0.key), dependsOn: $0.value.map(reference).sorted()) }
-      .sorted { $0.ref < $1.ref }
-      .map { ["ref": $0.ref, "dependsOn": $0.dependsOn] as [String: Any] }
+    var edges = Dictionary(uniqueKeysWithValues: graph.map { (reference($0.key), Set($0.value.map(reference))) })
+    add(images, of: subject, to: &listed, &edges)
+    document["components"] = listed.sorted { ($0["bom-ref"] as? String ?? "") < ($1["bom-ref"] as? String ?? "") }
+    document["dependencies"] = edges.sorted { $0.key < $1.key }
+      .map { ["ref": $0.key, "dependsOn": $0.value.sorted()] as [String: Any] }
 
     document["serialNumber"] = nil
     document = document.mapValues(withoutCredentials)
@@ -166,6 +188,60 @@ struct SBOMGenerator {
       }
     }
     return graph
+  }
+
+  /// Adds the images, which the released package depends on, and what they contain. Images with the same package share its component.
+  private static func add(
+    _ images: [Image], of subject: Subject, to components: inout [[String: Any]], _ edges: inout [String: Set<String>]
+  ) {
+    var added: [String: [String: Any]] = [:]
+    func add(_ component: [String: Any], _ reference: String) -> String {
+      added[reference] = component.merging(["bom-ref": reference]) { _, new in new }
+      return reference
+    }
+    for image in images {
+      let repository = image.name.split(separator: "/").last.map(String.init) ?? image.name
+      let url =
+        "pkg:oci/\(encode(repository))@\(image.digest)?arch=\(encode(image.architecture))&repository_url=\(encode(image.name))"
+      let reference = add(
+        [
+          "type": "container", "name": image.name, "version": subject.version, "purl": url,
+          "description": "Container image for \(image.platform)",
+        ], url)
+      edges[packageURL(subject), default: []].insert(reference)
+      var contents: Set<String> = []
+      if let system = image.system {
+        // Scanners choose their list of vulnerabilities by this name and version.
+        let distribution = ([system.id] + [system.version].compactMap { $0 }).joined(separator: "-")
+        var component: [String: Any] = ["type": "operating-system", "name": system.id]
+        component["version"] = system.version
+        contents.insert(add(component, "os/\(distribution)"))
+        for package in system.packages {
+          let url = packageURL(package, of: system.id, distribution: distribution)
+          var component: [String: Any] = ["type": "library", "name": package.name, "version": package.version, "purl": url]
+          // A distribution does not promise a valid SPDX expression.
+          if let license = package.license { component["licenses"] = [["license": ["name": license]]] }
+          contents.insert(add(component, url))
+        }
+      }
+      edges[reference] = contents
+      for content in contents { edges[content] = edges[content] ?? [] }
+    }
+    components += added.values
+  }
+
+  /// `pkg:deb/debian/libc6@2.41-12?arch=amd64&distro=debian-13&upstream=glibc`.
+  private static func packageURL(_ package: OperatingSystem.Package, of system: String, distribution: String) -> String {
+    // Package URLs of both kinds have lowercase names.
+    let name = "\(encode(system))/\(encode(package.name.lowercased()))@\(encode(package.version))"
+    let url = "pkg:\(package.kind.rawValue)/\(name)?arch=\(encode(package.architecture))&distro=\(encode(distribution))"
+    return package.source.map { "\(url)&upstream=\(encode($0))" } ?? url
+  }
+
+  /// Encodes a part of a package URL.
+  private static func encode(_ text: String) -> String {
+    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_~:")
+    return text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text
   }
 
   private static func isPackage(_ component: [String: Any]) -> Bool {
@@ -257,8 +333,6 @@ struct SBOMGenerator {
       let host = remote[..<colon].split(separator: "@").last.map { $0.lowercased() } ?? ""
       namespace = [host] + remote[remote.index(after: colon)...].split(separator: "/").dropLast().map(String.init)
     }
-    let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_~")
-    func encode(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text }
     return "pkg:swift/\((namespace + [subject.name]).map(encode).joined(separator: "/"))@\(encode(subject.version))"
   }
 
