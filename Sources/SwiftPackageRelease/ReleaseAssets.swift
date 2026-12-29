@@ -84,9 +84,43 @@ enum ReleaseAssets {
     }
   }
 
+  /// What a search finds, for its errors.
+  enum Selection {
+    case assets
+    /// Files that a generated SBOM includes. An entry is also the file with exactly that name.
+    case included
+
+    func matches(_ glob: Glob, _ path: String) -> Bool {
+      glob.matches(path) || (self == .included && glob.pattern == path)
+    }
+
+    func mayMatch(_ glob: Glob, below directory: String) -> Bool {
+      glob.mayMatch(below: directory) || (self == .included && glob.pattern.hasPrefix(directory + "/"))
+    }
+
+    /// Checks that an error can show the path.
+    func checkPath(_ path: String) throws { if self == .included { try IncludedSBOM.checkPath(path) } }
+
+    func subject(_ path: String) -> String { self == .assets ? "The asset \(path)" : "The file \(path) that sbom includes" }
+
+    var linkAdvice: String { self == .assets ? "Assets must be regular files." : "It must be a regular file." }
+
+    func missing(_ pattern: String, isDirectory: Bool) -> ReleaseError {
+      switch (self, isDirectory) {
+      case (.assets, true):
+        ReleaseError(
+          "The assets pattern \"\(pattern)\" matches only directories. Archive them in the package-command and attach the archives.")
+      case (.assets, false): ReleaseError("The assets pattern \"\(pattern)\" matches no file.")
+      case (.included, true): ReleaseError("sbom includes \"\(pattern)\", which matches only directories.")
+      case (.included, false):
+        ReleaseError("sbom includes \"\(pattern)\", which matches no file. Build it in the package-command, or download it.")
+      }
+    }
+  }
+
   /// The files under the root that the patterns match, by path relative to the root. Every pattern must match a regular file, a match
   /// that is a symbolic link is an error, and `.git` and directories that are symbolic links are never searched.
-  static func select(patterns: [String], in root: URL) throws -> [String] {
+  static func select(patterns: [String], in root: URL, as selection: Selection = .assets) throws -> [String] {
     let globs = try patterns.map(Glob.init)
     var matched = Set<String>()
     var directories = Set<String>()
@@ -97,35 +131,50 @@ enum ReleaseAssets {
       do {
         names = try FileManager.default.contentsOfDirectory(atPath: url.path).sorted()
       } catch {
+        try selection.checkPath(relative)
         throw ReleaseError("Cannot read \(relative.isEmpty ? "the package root" : relative): \(error.localizedDescription)")
       }
       for name in names where !(relative.isEmpty && name == ".git") {
         let path = relative.isEmpty ? name : "\(relative)/\(name)"
-        let type = try fileType(url.appendingPathComponent(name))
-        let matching = globs.filter { $0.matches(path) }
+        let type: FileAttributeType?
+        do {
+          type = try fileType(url.appendingPathComponent(name))
+        } catch {
+          try selection.checkPath(path)
+          throw error
+        }
+        let matching = globs.filter { selection.matches($0, path) }
+        if type != .typeDirectory, !matching.isEmpty { try selection.checkPath(path) }
         switch type {
         case .typeDirectory:
           for glob in matching { directories.insert(glob.pattern) }
-          if globs.contains(where: { $0.mayMatch(below: path) }) { try walk(path) }
+          if globs.contains(where: { selection.mayMatch($0, below: path) }) { try walk(path) }
         case .typeRegular where !matching.isEmpty:
           found.append(path)
           for glob in matching { matched.insert(glob.pattern) }
         case .typeSymbolicLink where !matching.isEmpty:
-          throw ReleaseError("The asset \(path) is a symbolic link. Assets must be regular files.")
+          throw ReleaseError("\(selection.subject(path)) is a symbolic link. \(selection.linkAdvice)")
         default:
-          if !matching.isEmpty { throw ReleaseError("The asset \(path) is not a regular file.") }
+          if !matching.isEmpty { throw ReleaseError("\(selection.subject(path)) is not a regular file.") }
         }
       }
     }
     try walk("")
     for pattern in patterns where !matched.contains(pattern) {
-      if directories.contains(pattern) {
+      if selection == .included, let link = linkedDirectory(of: pattern, in: root) {
         throw ReleaseError(
-          "The assets pattern \"\(pattern)\" matches only directories. Archive them in the package-command and attach the archives.")
+          "sbom includes \"\(pattern)\", but \(link) is a symbolic link, which spr does not follow. Name the real directory.")
       }
-      throw ReleaseError("The assets pattern \"\(pattern)\" matches no file.")
+      throw selection.missing(pattern, isDirectory: directories.contains(pattern))
     }
     return found
+  }
+
+  /// The first directory in the path of the pattern that is a symbolic link.
+  private static func linkedDirectory(of pattern: String, in root: URL) -> String? {
+    let segments = pattern.split(separator: "/")
+    return (1..<max(segments.count, 1)).map { segments.prefix($0).joined(separator: "/") }
+      .first { (try? fileType(root.appendingPathComponent($0))) == .typeSymbolicLink }
   }
 
   /// Copies the selected files and the SBOM, a file with the path to name in errors, unchanged into a new directory, and writes their

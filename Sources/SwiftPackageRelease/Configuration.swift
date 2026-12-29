@@ -27,8 +27,9 @@ public struct Configuration: Equatable, Sendable {
   public enum SBOMSource: Equatable, Sendable {
     /// The path, relative to the root, of the SBOM that the project builds.
     case path(String)
-    /// An SBOM that `spr` generates, which lists the Swift packages that the release depends on, and its container images.
-    case generate(SBOMFormat)
+    /// An SBOM that `spr` generates, which lists the Swift packages that the release depends on, and its container images. The
+    /// paths or globs in `include` name CycloneDX files of the project, whose components it lists too.
+    case generate(SBOMFormat, include: [String] = [])
 
     static let generatedName = "sbom.cdx.json"
 
@@ -36,7 +37,7 @@ public struct Configuration: Equatable, Sendable {
     var fileName: String {
       switch self {
       case .path(let path): return (path as NSString).lastPathComponent
-      case .generate(.cyclonedx): return Self.generatedName
+      case .generate(.cyclonedx, _): return Self.generatedName
       }
     }
   }
@@ -529,13 +530,24 @@ extension Configuration: Decodable {
   private static func sbom(_ container: KeyedDecodingContainer<AnyKey>, _ key: AnyKey) throws -> SBOMSource? {
     guard container.contains(key), try !container.decodeNil(forKey: key) else { return nil }
     if let path = try? container.decode(String.self, forKey: key) { return .path(try SBOM.path(path)) }
-    if let object = try? container.nestedContainer(keyedBy: AnyKey.self, forKey: key), object.allKeys.map(\.stringValue) == ["generate"],
-      let format = (try? object.decode(String.self, forKey: AnyKey(stringValue: "generate")!)).flatMap(SBOMFormat.init)
+    let generate = AnyKey(stringValue: "generate")!
+    let include = AnyKey(stringValue: "include")!
+    if let object = try? container.nestedContainer(keyedBy: AnyKey.self, forKey: key),
+      object.allKeys.allSatisfy({ [generate.stringValue, include.stringValue].contains($0.stringValue) }),
+      let format = (try? object.decode(String.self, forKey: generate)).flatMap(SBOMFormat.init),
+      let entries = try? object.decodeIfPresent([String].self, forKey: include) ?? []
     {
-      return .generate(format)
+      let entries = try entries.map(IncludedSBOM.entry)
+      do {
+        try IncludedSBOM.checkNames(entries.filter { !Glob.isPattern($0) })
+      } catch let error as ReleaseError {
+        throw ReleaseError("Invalid \(fileName): \(error.message)")
+      }
+      return .generate(format, include: entries)
     }
     throw ReleaseError(
-      "Invalid \(fileName): sbom must be a path, such as .build/release.spdx.json, or { \"generate\": \"cyclonedx\" }.")
+      "Invalid \(fileName): sbom must be a path, such as .build/release.spdx.json, or { \"generate\": \"cyclonedx\" }, which can have \"include\": [\".build/portal.cdx.json\"]."
+    )
   }
 
   private mutating func decodeAssets(_ container: KeyedDecodingContainer<AnyKey>, _ key: (String) -> AnyKey) throws {

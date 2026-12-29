@@ -1444,11 +1444,13 @@ public struct ReleaseWorkflow: Sendable {
       let path = try SBOM.path(configured)
       try SBOM.check(path, in: root)
       return (path, root.appendingPathComponent(path))
-    case .generate:
+    case .generate(_, let entries):
+      let included = entries.isEmpty ? [] : try IncludedSBOM.select(entries, in: root).map { try IncludedSBOM($0, in: root) }
       let subject = SBOMGenerator.Subject(
         name: name, version: version.description, remoteURL: try git.remoteURL(configuration.remote),
         date: date[Self.sourceDateVariable].flatMap(Int.init) ?? 0)
-      let data = try SBOMGenerator(runner: runner, root: root).generate(subject, images: try describeImages(assets, version: version))
+      let data = try SBOMGenerator(runner: runner, root: root).generate(
+        subject, images: try describeImages(assets, version: version), included: included)
       let changes = try git.changes()
       guard changes.isEmpty else {
         throw ReleaseError(CleanCheckout.message("Generating the SBOM changed the checkout", changes: changes))

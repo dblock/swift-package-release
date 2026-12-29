@@ -19,6 +19,7 @@
 - [#66](https://github.com/dblock/swift-package-release/pull/66): `validation` commands get the version in `SPR_RELEASE_VERSION` - [@dblock](https://github.com/dblock).
 - [#67](https://github.com/dblock/swift-package-release/pull/67): A generated SBOM also lists the container images of a release, with the `apk` or `dpkg` packages of their operating system. An image of another system, such as Fedora, stops the release before anything is published - [@dblock](https://github.com/dblock).
 - [#67](https://github.com/dblock/swift-package-release/pull/67): A pattern in `images` no longer matches the SBOM of the release - [@dblock](https://github.com/dblock).
+- [#68](https://github.com/dblock/swift-package-release/pull/68): `include` in a generated SBOM adds the components of your own CycloneDX files, for what `spr` does not find itself, such as npm packages - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

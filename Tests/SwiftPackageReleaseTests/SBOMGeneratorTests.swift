@@ -6,7 +6,7 @@ import Testing
 /// Answers `swift package generate-sbom` as Swift 6.4 does, and runs every other program. As with the real command, the released
 /// package has the name of the directory and the commit as its version, and the time, the serial number, the reference of the tool, and
 /// here the order too, are new each time.
-private final class FakeGenerator: CommandRunner, @unchecked Sendable {
+final class FakeGenerator: CommandRunner, @unchecked Sendable {
   /// The answer to `--help`, and to the command itself.
   var help = CommandResult(status: 0, output: "", error: "")
   var result = CommandResult(status: 0, output: "", error: "")
@@ -90,7 +90,7 @@ private final class FakeGenerator: CommandRunner, @unchecked Sendable {
 }
 
 /// A generated document, as a reader sees it.
-private struct Document: Decodable {
+struct Document: Decodable {
   struct Component: Decodable {
     struct Pedigree: Decodable {
       struct Commit: Decodable {
@@ -175,11 +175,13 @@ private struct Document: Decodable {
   @Test(arguments: [
     "{}", "true", "1", "[]", #"["cyclonedx"]"#, #"{ "generate": "spdx" }"#, #"{ "generate": "CycloneDX" }"#, #"{ "generate": true }"#,
     #"{ "generate": null }"#, #"{ "path": "a.json" }"#, #"{ "generate": "cyclonedx", "path": "a.json" }"#,
+    #"{ "include": ["a.json"] }"#, #"{ "generate": "cyclonedx", "include": "a.json" }"#, #"{ "generate": "cyclonedx", "include": [1] }"#,
   ])
   func refusesAnotherValue(_ value: String) {
     #expect(
       thrownError { _ = try decode(Self.json(value)) }?.message
-        == #"Invalid spr.json: sbom must be a path, such as .build/release.spdx.json, or { "generate": "cyclonedx" }."#)
+        == #"Invalid spr.json: sbom must be a path, such as .build/release.spdx.json, or { "generate": "cyclonedx" }, which can have "include": [".build/portal.cdx.json"]."#
+    )
   }
 
   @Test func needsAssets() {

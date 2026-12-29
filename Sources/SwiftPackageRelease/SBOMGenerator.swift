@@ -56,7 +56,7 @@ struct SBOMGenerator {
 
   /// Generates the document from the versions in `Package.resolved`. The same commit and versions give the same bytes, also in
   /// another directory.
-  func generate(_ subject: Subject, images: [Image] = []) throws -> Data {
+  func generate(_ subject: Subject, images: [Image] = [], included: [IncludedSBOM] = []) throws -> Data {
     try inTemporaryDirectory { directory in
       let output = directory.appendingPathComponent("sbom")
       // Without new resolved versions, and with the build in another directory, nothing is written into the checkout.
@@ -76,7 +76,7 @@ struct SBOMGenerator {
       guard files.count == 1, let file = files.first else {
         throw ReleaseError("\(Self.command.joined(separator: " ")) wrote \(files.count) files instead of one SBOM.")
       }
-      return try Self.normalize(try Data(contentsOf: file), subject, images: images)
+      return try Self.normalize(try Data(contentsOf: file), subject, images: images, included: included)
     }
   }
 
@@ -112,7 +112,7 @@ struct SBOMGenerator {
 
   /// Names the released package instead of the checkout, keeps only the packages that its users get, and replaces what comes from
   /// the clock, chance, or the machine.
-  static func normalize(_ data: Data, _ subject: Subject, images: [Image] = []) throws -> Data {
+  static func normalize(_ data: Data, _ subject: Subject, images: [Image] = [], included: [IncludedSBOM] = []) throws -> Data {
     guard var document = try? JSONSerialization.jsonObject(with: data) as? [String: Any], document["bomFormat"] as? String == "CycloneDX",
       var metadata = document["metadata"] as? [String: Any], var main = metadata["component"] as? [String: Any],
       let root = main["bom-ref"] as? String, let components = document["components"] as? [[String: Any]],
@@ -141,12 +141,20 @@ struct SBOMGenerator {
       .map(withoutLocalPaths)
     var edges = Dictionary(uniqueKeysWithValues: graph.map { (reference($0.key), Set($0.value.map(reference))) })
     add(images, of: subject, to: &listed, &edges)
+    document = document.mapValues(withoutCredentials)
+    listed = listed.map { $0.mapValues(withoutCredentials) }
+    edges = Dictionary(edges.map { (withoutCredentials($0.key), Set($0.value.map(withoutCredentials))) }) { $0.union($1) }
+    // The files of the project come without credentials.
+    for file in included {
+      listed += file.components
+      edges[url, default: []].formUnion(file.roots)
+      edges.merge(file.dependencies) { $0.union($1) }
+    }
     document["components"] = listed.sorted { ($0["bom-ref"] as? String ?? "") < ($1["bom-ref"] as? String ?? "") }
     document["dependencies"] = edges.sorted { $0.key < $1.key }
       .map { ["ref": $0.key, "dependsOn": $0.value.sorted()] as [String: Any] }
 
     document["serialNumber"] = nil
-    document = document.mapValues(withoutCredentials)
     let options: JSONSerialization.WritingOptions = [.sortedKeys, .withoutEscapingSlashes]
     document["serialNumber"] = serialNumber(try JSONSerialization.data(withJSONObject: document, options: options))
     return try JSONSerialization.data(withJSONObject: document, options: options.union(.prettyPrinted)) + Data("\n".utf8)

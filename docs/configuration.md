@@ -130,7 +130,7 @@ Attach files that the project builds, such as an XCFramework archive for a `bina
 | `package-command` | Builds the files, on the release commit, before the tag. Optional with [`download`](#downloads). |
 | `assets` | Globs for the files to attach, relative to the package root. |
 | `artifact-check-command` | Checks copies of the files, such as by unpacking one and comparing its checksum. |
-| `sbom` | An [SBOM](#sbom) to attach too: the path of one that the project builds, or `{ "generate": "cyclonedx" }`. Optional. |
+| `sbom` | An [SBOM](#sbom) to attach too: the path of one that the project builds, or `{ "generate": "cyclonedx" }`, which can [`include`](#include-your-own-files) files of yours. Optional. |
 
 `assets` and `artifact-check-command` go together with `package-command` or `download`, and need the `github` destination. Both commands run in the package root and must not change the checkout.
 
@@ -182,9 +182,9 @@ Attach a software bill of materials (SBOM), which lists what a release is made o
 - The user and password in the URL of a dependency are removed. Only an SSH user, such as `git`, stays. A URL that can still hold a secret stops the release before anything is published: one with a query or a fragment, or with a password whose `/`, `?`, `#` or `@` is not percent-encoded.
 - A dry run generates and checks it too. The checkout does not change.
 
-Except for container images, it lists only Swift packages:
+Except for container images and [files that you include](#include-your-own-files), it lists only Swift packages:
 
-- It does not list system libraries, the Swift runtime, the contents of binary targets, or other files that you attach. For those, build your own SBOM.
+- It does not list system libraries, the Swift runtime, the contents of binary targets, or other files that you attach. [Include a list](#include-your-own-files) of those.
 - Swift Package Manager counts every executable target and snippet as a product, and a build plugin as part of each product. So the SBOM can list a package that only those use.
 - A dependency in a directory is listed without a version or its path.
 
@@ -200,9 +200,56 @@ A generated SBOM of a release with [container images](#container-images) also li
 | Fedora, Red Hat, Arch, and other systems, and Windows | Not supported: the release stops before anything is published. Use an [SBOM of the project](#sbom-of-the-project). |
 
 - A prerelease or a channel build publishes no images, so its SBOM lists none.
-- It does not list what a `Dockerfile` adds without the package manager of the system, such as a copied program or npm packages. For those, build your own SBOM.
+- It does not list what a `Dockerfile` adds without the package manager of the system, such as a copied program or npm packages. [Include a list](#include-your-own-files) of those.
 - An image with neither a package database nor an `os-release` file, such as `busybox`, is listed without packages.
 - A [rerun](commands.md#safe-rerun) makes the same SBOM only from the same images, so build them reproducibly.
+
+### Include Your Own Files
+
+`spr` does not find everything that a release can hold, such as the npm packages of a web application, or a C library that is linked into a program. List them in CycloneDX files, and `spr` adds them to the SBOM that it generates:
+
+```json
+{
+  "package-command": ["scripts/build-release", "{release-version}"],
+  "artifact-check-command": ["scripts/check-release", "{artifact-directory}"],
+  "assets": [".build/dist/*.tar.gz"],
+  "sbom": { "generate": "cyclonedx", "include": [".build/portal.cdx.json", "linked.cdx.json"] }
+}
+```
+
+A tool can write such a file in the package command, for example npm, here for the application in `portal/`:
+
+```sh
+(cd portal && npm sbom --sbom-format cyclonedx --omit dev --package-lock-only) > .build/portal.cdx.json
+```
+
+The `package.json` needs a `version`, such as `0.0.0`. Without one, npm fails with `EINVALIDPURLTYPE`.
+
+You can also write one yourself and commit it:
+
+```json
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "components": [{ "type": "library", "name": "musl", "version": "1.2.5" }]
+}
+```
+
+- Each entry is a path relative to the package root, or a glob with the same syntax as for [references](#references). An entry that matches no file, or a symbolic link, stops the release. `spr` does not follow linked directories such as `.build/release`, so write the file elsewhere. No two files can have the same name.
+- Each file is CycloneDX JSON of a version from 1.4 to 1.6, of at most 16 MiB. Many tools write another version unless you ask for one of these. A missing file, or one that `spr` cannot include, stops the release before anything is published, also in a dry run. `spr` checks the references and the main fields of each component, such as `type` and `version`, but not every rule of the format.
+- `spr` takes the components and their dependencies, with the component that the file describes. It leaves out the annotations and the other metadata, such as the serial number, time and tools, so a tool that changes them with each run still gives the same SBOM. npm names the application after its directory, so keep that name the same.
+- It also leaves out the `evidence` and `signature` of a component, and users and passwords in URLs, also an SSH user such as `git`. A URL whose password can have a raw `/`, `?` or `#` is an error, so percent-encode every special character of a password. A URL with a port or a password and a later `@`, such as `https://host:8443/a.git@main`, is an error too, because `8443/a.git` can be a password. An `@` that starts a part of the path, such as `/@scope/a`, or that comes before a version such as `1.2.3` or `1.0.0-rc.1`, a commit or a digest, is fine. In text without spaces between a URL and a later `@`, what is between them can be removed too.
+- Everything else is published, so check the file for paths of your machine and for other secrets. Errors have the same limits, so they can show what `spr` does not remove. For example, `spr` does not remove:
+  - A token in the path or the query of a URL, such as `https://host/secret/a.tgz` or `?token=secret`.
+  - A user and password without `://` before them, such as the qualifier `repository_url=user:secret@host` of a package URL, or `https:\\user:secret@host`.
+  - A URL that is percent-encoded twice, such as `https%253A%252F%252Fuser%253Asecret%2540host`.
+  - A password with a raw special character that looks like the rest of a valid URL, such as `12/` in `https://user:12/@host`, `a@b/` in `https://user:a@b/@host`, `12/secret` in `https://user:12/secret@1.2.3`, or `12&a=b` in a package URL.
+  - A user or a token with a `/`, `?` or `#`, or in a package URL with a raw `&` and `=`, such as `https://to/ken@host` or `https://to&k=en@host`. They look like the rest of a valid URL too.
+  - A user and password after another user and a slash, such as `https://a@/user:secret@host`.
+  - A password with a raw space in a text such as a description.
+- A package that npm marks as private, because its `package.json` has `"private": true`, keeps its name and version but not its package URL. That URL would mean the package with the same name in the npm registry, which can be another one. With `--package-lock-only`, npm does not mark a private package that you install from a tarball. A file that lists the same name and version both as a private and as a public package is an error. Rename the private one.
+- Each `bom-ref` gets the name of its file in front, such as `portal.cdx.json#ms@2.1.3`, so files cannot conflict. A component that `spr` also finds itself is then listed twice.
+- A file with anything else, such as `services`, `vulnerabilities`, `compositions` or cryptographic assets, is an error, because `spr` would have to leave it out.
 
 ### SBOM of the Project
 
