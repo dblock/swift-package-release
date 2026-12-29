@@ -203,6 +203,23 @@ import Testing
     #expect(capture.text.contains("Corrected the flags of the GitHub Release 1.3.0."))
   }
 
+  /// Someone edited the notes on GitHub after the release or the build.
+  @Test(arguments: [nil, "next"])
+  func keepsTheEditedNotesOfAnExistingGitHubRelease(_ channel: String?) throws {
+    let host = FakeHost()
+    let repository = try TestRepository(configuration: #"{ "channels": { "next": {} } }"#)
+    defer { repository.remove() }
+    let tag = try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false, channel: channel).tag
+    let isBuild = channel != nil
+    host.removeReleases()
+    try host.createRelease(tag: tag, title: tag, notes: "Edited.", latest: isBuild, prerelease: !isBuild)
+
+    try repository.workflow(host: host).run(bump: nil, date: date, dryRun: false, channel: channel)
+
+    #expect(host.updated == [tag])
+    #expect(host.releases == [FakeHost.Release(tag: tag, title: tag, notes: "Edited.", latest: !isBuild, prerelease: isBuild)])
+  }
+
   @Test func namesTheFlagsItWouldCorrectInADryRun() throws {
     let host = FakeHost()
     let repository = try marked(latest: false, prerelease: true, host: host)

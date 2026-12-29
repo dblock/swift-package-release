@@ -85,7 +85,7 @@ with:
 
 ### Safe Rerun
 
-If a release stops after its tag is pushed, run it again. `spr` creates only what is missing: the GitHub Release with the notes of the tag, tried up to six times, five seconds apart, while GitHub does not see the pushed tag yet, the assets rebuilt from the tagged commit, floating tags, and the next version. It also corrects a GitHub Release that is wrongly marked, or not marked, as a prerelease or as the latest release. It does not run `validation` again. With the `container` destination, rebuilt assets are published as images, and otherwise the output names `spr containers <version>`. A dry run names what is missing.
+If a release stops after its tag is pushed, run it again. `spr` creates only what is missing: the GitHub Release with the notes of the tag, tried up to six times, five seconds apart, while GitHub does not see the pushed tag yet, the assets rebuilt from the tagged commit, floating tags, and the next version. It also corrects a GitHub Release that is wrongly marked, or not marked, as a prerelease or as the latest release. It keeps the notes of a GitHub Release that exists, also when someone edited them. It does not run `validation` again. With the `container` destination, rebuilt assets are published as images, and otherwise the output names `spr containers <version>`. A dry run names what is missing.
 
 Which release it finishes:
 
@@ -172,7 +172,7 @@ See [Prerelease Channels](https://github.com/dblock/releases-as-code/blob/master
 - `spr release` and `spr version` ignore the tags of declared channels.
 - The exact version of a build, such as `spr release 1.3.0-next.14`, releases that build, with the settings of its channel. It must be the next build, or the one that the commit already has. With `branch-updates` set to `none`, a version that an earlier job chose stays valid when a stable release is published in between. A prerelease of no declared channel, such as `1.3.0-rc.1`, is an [ordinary prerelease](#prereleases).
 - If another build pushes the same tag first, the push fails. Run one channel's builds one at a time, in a concurrency group.
-- A rerun for a commit that already has a build of the channel finishes it, also after a newer release, with the same tag and notes, without running `validation`, and marks its GitHub Release as a prerelease that is not the latest. A hosted asset with the same SHA-256 is kept, and one that differs stops the build.
+- A rerun for a commit that already has a build of the channel finishes it, also after a newer release, with the same tag and notes, without running `validation`, and marks its GitHub Release as a prerelease that is not the latest. It keeps edited notes of the GitHub Release. A hosted asset with the same SHA-256 is kept, and one that differs stops the build.
 - With [`keep`](configuration.md#prerelease-channels), older builds are deleted last. A dry run names them. If that fails, the build is still released, the command fails, `failure-command` runs and `success-command` does not, and the next build deletes the rest.
 
 ### Using Prerelease Builds
