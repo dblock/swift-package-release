@@ -2027,12 +2027,13 @@ extension ReleaseWorkflow {
   }
 
   /// The release that a build leads to when releases change no branch: the version on the branch if it is higher than its newest
-  /// stable release, or else the next patch after that, which only a commit with that release in its history can lead to. The section
-  /// with a date is given when it names the version, since such a release needs its section on the branch first.
+  /// stable release, or else the next patch after that. Either way, the commit must have that stable release in its history. The
+  /// section with a date is given when it names the version, since such a release needs its section on the branch first.
   private func nextTagOnlyRelease(
     section: Changelog.Section?, latest: Version?, latestFinal: Version?, semantic: (baseline: String?, commits: [ParsedCommit])?,
     newest: TaggedRelease?, source: String
   ) throws -> (Version, Changelog.Section?) {
+    if let newest { try requireRelease(newest, inHistoryOf: source) }
     var named = section?.version?.final
     var dated: Changelog.Section?
     if semantic != nil {
@@ -2045,10 +2046,7 @@ extension ReleaseWorkflow {
       }
     }
     if let named, newest.map({ named > $0.version }) ?? true { return (named, dated) }
-    if let newest {
-      try requireRelease(newest, inHistoryOf: source)
-      return (newest.version.bumped(.patch), nil)
-    }
+    if let newest { return (newest.version.bumped(.patch), nil) }
     return (try nextRelease(section: section, latest: latest, latestFinal: latestFinal, semantic: semantic), nil)
   }
 

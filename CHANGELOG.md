@@ -25,6 +25,7 @@
 - [#70](https://github.com/dblock/swift-package-release/pull/70): With `"branch-updates": "none"`, a channel build of a commit older than the last stable release stops. Since [#65](https://github.com/dblock/swift-package-release/pull/65), it got a version after that release, without its code - [@dblock](https://github.com/dblock).
 - [#71](https://github.com/dblock/swift-package-release/pull/71): With `"branch-updates": "pull-request"`, a release works after the default branch is renamed, and from a maintenance branch that has a squashed or rebased release pull request. Since [#62](https://github.com/dblock/swift-package-release/pull/62), it stopped, because the merged pull request went to a branch with another name - [@dblock](https://github.com/dblock).
 - [#72](https://github.com/dblock/swift-package-release/pull/72): A generated SBOM reads package databases of at most 64 MiB each and 256 MiB together from an image. Since [#67](https://github.com/dblock/swift-package-release/pull/67), only the size of a layer was limited, to 2 GiB - [@dblock](https://github.com/dblock).
+- [#74](https://github.com/dblock/swift-package-release/pull/74): With `"branch-updates": "none"`, a new channel build of a commit older than the last stable release also stops when the commit names a higher version. Before, it got that version without the code of the release - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

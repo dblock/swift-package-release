@@ -187,14 +187,26 @@ import Testing
     #expect(host.releases.map(\.tag) == ["1.4.0", "1.4.1-next.1"])
   }
 
-  @Test func buildsAnOlderCommitThatNamesAHigherVersion() throws {
+  @Test func refusesAnOlderCommitThatNamesAHigherVersion() throws {
     let repository = try fixture("2.0.0 (Next)")
     defer { repository.remove() }
     let source = try repository.git.head()
-    try work(on: repository, "// Newer.\n")
+    let host = FakeHost()
+    let first = try build(repository, host: host)
+    let released = try work(on: repository, "// Newer.\n")
     try tag(repository, "1.3.0")
+
+    // The commit that was released has the release.
+    #expect(try plan(repository).tag == "2.0.0-next.2")
+
+    // The commit before it does not, so it only finishes the build that it has.
     try repository.gitWork("reset", "--quiet", "--hard", source)
-    #expect(try plan(repository).version.description == "2.0.0-next.1")
+    #expect(try build(repository, host: host).tag == first.tag)
+    try repository.gitWork("push", "--quiet", "origin", "--delete", first.tag)
+    try repository.gitWork("tag", "--delete", first.tag)
+    #expect(thrownError { try build(repository, host: host) }?.message == older(than: "1.3.0"))
+    try repository.gitWork("reset", "--quiet", "--hard", released)
+    #expect(try plan(repository).tag == "2.0.0-next.1")
   }
 
   @Test(arguments: [
