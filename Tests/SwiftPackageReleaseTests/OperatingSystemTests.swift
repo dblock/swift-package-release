@@ -146,7 +146,7 @@ struct OperatingSystemTests {
   }
 
   @Test func refusesAFileThatIsTooLarge() throws {
-    #expect(OperatingSystemReader().fileLimit == 16 * 1024 * 1024)
+    #expect(OperatingSystemReader().fileLimit == 64 * 1024 * 1024)
     let release = file("usr/lib/os-release", Self.debian)
     let large = package("large", size: (1 << 20) + 1)
     #expect(try limited([release, package("full", size: 1 << 20)])?.packages.map(\.name) == ["full"])
@@ -167,7 +167,7 @@ struct OperatingSystemTests {
   }
 
   @Test func refusesFilesThatAreTooLargeTogether() throws {
-    #expect(OperatingSystemReader().totalLimit == 64 * 1024 * 1024)
+    #expect(OperatingSystemReader().totalLimit == 256 * 1024 * 1024)
     let release = file("usr/lib/os-release", Self.debian)
     let (one, two, three) = (package("a", size: 1 << 20), package("b", size: 1000 << 10), package("c", size: 100 << 10))
     #expect(try limited([release, one], [two])?.packages.count == 2)

@@ -53,8 +53,8 @@ struct OperatingSystemReader {
 
   /// The most bytes that one file can have, and that all files can have together at any point while the layers are read, since they
   /// are held in memory.
-  var fileLimit = 16 << 20
-  var totalLimit = 64 << 20
+  var fileLimit = 64 << 20
+  var totalLimit = 256 << 20
 
   /// Adds the tar archive of the next layer, which replaces and removes files of the earlier ones.
   mutating func add(_ layer: Data, limit: Int) throws {

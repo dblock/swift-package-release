@@ -201,7 +201,7 @@ A generated SBOM of a release with [container images](#container-images) also li
 
 - A prerelease or a channel build publishes no images, so its SBOM lists none.
 - It does not list what a `Dockerfile` adds without the package manager of the system, such as a copied program or npm packages. [Include a list](#include-your-own-files) of those.
-- Each `os-release` file and package database can have up to 16 MiB. A larger one stops the release, unless a later layer replaces or removes it. `spr` holds up to 64 MiB of them at a time while it reads the layers, and an image that needs more stops the release too.
+- Each `os-release` file and package database can have up to 64 MiB. A larger one stops the release, unless a later layer replaces or removes it. `spr` holds up to 256 MiB of them at a time while it reads the layers, and an image that needs more stops the release too.
 - An image with neither a package database nor an `os-release` file, such as `busybox`, is listed without packages.
 - A [rerun](commands.md#safe-rerun) makes the same SBOM only from the same images, so build them reproducibly.
 
