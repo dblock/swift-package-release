@@ -158,14 +158,43 @@ import Testing
     #expect(try build(repository).tag == "1.3.1-next.2")
   }
 
-  @Test func anOlderCommitFollowsAReleaseMadeAfterIt() throws {
-    let repository = try fixture("0.0.0 (Next)")
+  /// The error for a commit that is older than the last release.
+  private func older(than tag: String) -> String {
+    "The latest release, \(tag), is not in the history of this commit, which is older. Builds follow releases, so build a newer commit."
+  }
+
+  @Test(arguments: ["", "version-references", #", "tag-updates": "none""#])
+  func refusesACommitOlderThanTheLastRelease(_ setting: String) throws {
+    let repository = try fixture("0.0.0 (Next)", settings: setting == "version-references" ? versionReference : setting)
+    defer { repository.remove() }
+    let source = try repository.git.head()
+    let changelog = try repository.read("CHANGELOG.md")
+    try repository.write("CHANGELOG.md", changelog + "\n## 1.4.0 (2026/12/15)\n\n- Added a thing.\n")
+    try repository.commit("Date the section", push: true)
+    let released = try repository.git.head()
+    let host = FakeHost()
+    try repository.workflow(host: host).run(bump: .exact(#require(Version("1.4.0"))), date: date, dryRun: false)
+
+    // The builds of the commit that was released lead to the next release, also after the branch moved on.
+    try work(on: repository, "// Newer.\n")
+    try repository.gitWork("reset", "--quiet", "--hard", released)
+    #expect(try build(repository, host: host).tag == "1.4.1-next.1")
+
+    // CI can finish for the commit before it only now. Its build would have a higher version without the code of the release.
+    try repository.gitWork("reset", "--quiet", "--hard", source)
+    #expect(thrownError { try build(repository, host: host) }?.message == older(than: "1.4.0"))
+    #expect(try repository.gitRemote("tag", "--list") == "1.2.0\n1.4.0\n1.4.1-next.1")
+    #expect(host.releases.map(\.tag) == ["1.4.0", "1.4.1-next.1"])
+  }
+
+  @Test func buildsAnOlderCommitThatNamesAHigherVersion() throws {
+    let repository = try fixture("2.0.0 (Next)")
     defer { repository.remove() }
     let source = try repository.git.head()
     try work(on: repository, "// Newer.\n")
     try tag(repository, "1.3.0")
     try repository.gitWork("reset", "--quiet", "--hard", source)
-    #expect(try plan(repository).version.description == "1.3.1-next.1")
+    #expect(try plan(repository).version.description == "2.0.0-next.1")
   }
 
   @Test(arguments: [
@@ -193,8 +222,9 @@ import Testing
     try repository.commit("feat: Add a thing")
     #expect(try plan(repository).version.description == "1.3.0-next.1")
     try tag(repository, "1.3.0")
-    try repository.gitWork("reset", "--quiet", "--hard", source)
     #expect(try plan(repository).version.description == "1.3.1-next.1")
+    try repository.gitWork("reset", "--quiet", "--hard", source)
+    #expect(thrownError { _ = try plan(repository) }?.message == older(than: "1.3.0"))
   }
 
   // MARK: Reruns

@@ -1924,7 +1924,7 @@ extension ReleaseWorkflow {
       release = earlier.version.final
     } else if configuration.branchUpdates == .none {
       (release, datedSection) = try nextTagOnlyRelease(
-        section: section, latest: latest, latestFinal: latestFinal?.version, semantic: semantic, newest: newest?.version)
+        section: section, latest: latest, latestFinal: latestFinal?.version, semantic: semantic, newest: newest, source: source)
       guard remoteTags[configuration.tagPrefix + release.description] == nil else {
         let readsChangelog = semantic == nil && configuration.changelogFormat != .githubReleaseNotes
         throw ReleaseError(
@@ -1938,11 +1938,7 @@ extension ReleaseWorkflow {
       try checkNoOpenPullRequest(self.latestRelease(in: tip, remoteTags: remoteTags), into: branch, tip: tip, channel: channel)
     }
     if earlier == nil, let newest, release <= newest.version {
-      guard try belongs(newest, to: source) else {
-        throw ReleaseError(
-          "The latest release, \(newest.tag), is not in the history of this commit, which is older. Builds follow releases, so build a newer commit."
-        )
-      }
+      try requireRelease(newest, inHistoryOf: source)
       throw ReleaseError("The next release, \(release), must be greater than the latest release, \(newest.version).")
     }
 
@@ -2021,12 +2017,21 @@ extension ReleaseWorkflow {
     return found.max { $0.version < $1.version }
   }
 
+  /// Refuses a build of a commit that lacks a release of its branch, since its version would say that it has the release.
+  private func requireRelease(_ release: TaggedRelease, inHistoryOf source: String) throws {
+    guard try belongs(release, to: source) else {
+      throw ReleaseError(
+        "The latest release, \(release.tag), is not in the history of this commit, which is older. Builds follow releases, so build a newer commit."
+      )
+    }
+  }
+
   /// The release that a build leads to when releases change no branch: the version on the branch if it is higher than its newest
-  /// stable release, or else the next patch after that. The section with a date is given when it names the version, since such a
-  /// release needs its section on the branch first.
+  /// stable release, or else the next patch after that, which only a commit with that release in its history can lead to. The section
+  /// with a date is given when it names the version, since such a release needs its section on the branch first.
   private func nextTagOnlyRelease(
     section: Changelog.Section?, latest: Version?, latestFinal: Version?, semantic: (baseline: String?, commits: [ParsedCommit])?,
-    newest: Version?
+    newest: TaggedRelease?, source: String
   ) throws -> (Version, Changelog.Section?) {
     var named = section?.version?.final
     var dated: Changelog.Section?
@@ -2039,8 +2044,11 @@ extension ReleaseWorkflow {
         dated = try changelog.releasedSection(of: version)
       }
     }
-    if let named, newest.map({ named > $0 }) ?? true { return (named, dated) }
-    if let newest { return (newest.bumped(.patch), nil) }
+    if let named, newest.map({ named > $0.version }) ?? true { return (named, dated) }
+    if let newest {
+      try requireRelease(newest, inHistoryOf: source)
+      return (newest.version.bumped(.patch), nil)
+    }
     return (try nextRelease(section: section, latest: latest, latestFinal: latestFinal, semantic: semantic), nil)
   }
 
