@@ -44,8 +44,10 @@ extension ReleaseWorkflow {
     guard let glob = try referenceGlob(reference.file) else {
       let text = try read(reference.file)
       let edit = ReferenceEdit(file: reference.file, text: text, updated: try References.updated(text, for: reference, version: version))
-      // Also when the file has the version already, since the next one would change it after the release is public.
-      guard try firstWorkflow(in: [reference.file]) == nil else {
+      // Also when the file has the version already, since the next one would change it after the release is public. A tag-only
+      // release starts no next version, so there a workflow that has the version already is never pushed.
+      let unchanged = configuration.branchUpdates == .none && edit.updated == edit.text
+      guard try unchanged || firstWorkflow(in: [reference.file]) == nil else {
         throw ReleaseError(
           "The reference file \(reference.file) is a workflow, which the token of a workflow cannot push. Remove the reference.")
       }
@@ -81,7 +83,8 @@ extension ReleaseWorkflow {
           ? "The reference file \(reference.file) matches no file that Git tracks."
           : "The pattern for \(reference.file) does not match in any file: \(reference.pattern)")
     }
-    if let workflow = try firstWorkflow(in: edits.map(\.file)) {
+    let pushed = configuration.branchUpdates == .none ? edits.filter { $0.updated != $0.text } : edits
+    if let workflow = try firstWorkflow(in: pushed.map(\.file)) {
       throw ReleaseError(
         "The reference file \(reference.file) sets a version in \(workflow), which the token of a workflow cannot push. Use a glob that does not match it."
       )

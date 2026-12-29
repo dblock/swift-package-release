@@ -24,6 +24,10 @@
 
 - A reference whose pattern matches in a file in `.github/workflows` stops the release, also when you release with your own credentials. Remove it from `spr.json`, and change the workflow yourself.
 
+### Releases of a Branch
+
+- A new version is compared with every release on the remote branch, also when the checkout lacks its tag. Before, only the tags in the checkout counted. Release a version higher than the latest release.
+
 ## Upgrading to 0.3.0
 
 ### Behavior Changes

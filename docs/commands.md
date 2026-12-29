@@ -28,16 +28,17 @@ The exit status is 0 on success, 1 when a check or a step failed, and 64 for a u
 - With the [semantic workflow](configuration.md#semantic-workflow), the commits choose the version unless you give one.
 - The latest release is the highest `MAJOR.MINOR.PATCH` or `MAJOR.MINOR.PATCH-PRERELEASE` tag, after the `tag-prefix`, in [SemVer](https://semver.org) order. Other tags, including ones with build metadata, are ignored. For a release, only tags in the history of the checked out branch count, so that a [maintenance branch](configuration.md#maintenance-branches) can release an older line. A shallow clone is refused.
 - The first release needs an exact version, except with the semantic workflow, which releases `1.0.0`.
+- A [tag-only release](configuration.md#tag-only-releases) needs an exact version, except with the semantic workflow. It counts as a release of the branch that has the commit it was made from.
 
 ### Checks
 
 `spr release` stops before it changes anything unless all of these hold.
 
-- The changelog has an unreleased section with at least one entry besides the placeholder. With GitHub Release Notes, the generated notes have at least one entry. With the semantic workflow, a commit since the last release calls for a release, or you give the version.
+- The changelog has an unreleased section with at least one entry besides the placeholder, or a dated section of the version for a [tag-only release](configuration.md#tag-only-releases). With GitHub Release Notes, the generated notes have at least one entry. With the semantic workflow, a commit since the last release calls for a release, or you give the version.
 - The checkout has no uncommitted or untracked files. `spr` lists them. For `.build/`, `.swiftpm/`, and `Package.resolved`, it also names the lines to add to the `.gitignore` at the root of the repository, such as `/.build/`.
-- The checkout is on the release branch, which is the remote's default branch unless `default-branch` says otherwise, or on a branch listed in `branches`, and at the tip of that branch on the remote. A [rerun](#safe-rerun) from the source commit of a release is the exception.
+- The checkout is on the release branch, which is the remote's default branch unless `default-branch` says otherwise, or on a branch listed in `branches`, and at the tip of that branch on the remote. A [rerun](#safe-rerun) from the source commit of a release is an exception, and a [tag-only release](configuration.md#tag-only-releases) only needs a commit in the history of the branch.
 - The new version is greater than every release in the history of the branch, and its tag does not exist locally or on the remote.
-- Every reference pattern in `spr.json` matches its file, or a file of its glob, and none in `.github/workflows`.
+- Every reference pattern in `spr.json` matches its file, or a file of its glob, and none in `.github/workflows`, unless it is a tag-only release and the file has the version already.
 - The remote accepts a push, checked with `git push --dry-run`, which sends nothing. A read-only token fails here.
 - On GitHub Actions with the `github` destination, no [repository rule](#repository-rules) rejects the push.
 
@@ -91,6 +92,7 @@ Which release it finishes:
 - Without a version, or with `major`, `minor`, or `patch`: an unfinished release at the checked out commit, or just below it when the checkout is the next development commit.
 - With the version of the tag: that release, wherever it is in the history of the branch.
 - From the commit that the release was made from, once its release commit is pushed, without a version, with `major`, `minor`, or `patch`, or with the version of the tag: that release, and nothing else. `spr` fast-forwards the branch first. It refuses when a submodule changed on the branch since. Without assets, it names the command to run on the branch. With assets, make what the release lacks by hand. A preflight or dry run changes nothing. A release with nothing left is verified, and runs `success-command` again, so make that command safe to run twice. Container registries are not checked then, and the output names `spr containers <version>`.
+- With [tag-only releases](configuration.md#tag-only-releases): the release of the given version. With the semantic workflow and no version, the highest stable release made from the checked out commit. The branch can have moved on.
 - With `major`, `minor`, `patch`, or a different version, wrong flags alone neither take over the run nor stop it.
 - With a different version: it stops until the unfinished release is done, unless other commits have landed since. Then it releases as usual and leaves the unfinished one as it is.
 
@@ -131,7 +133,7 @@ On GitHub Actions, `spr` reads the repository's [rulesets](https://docs.github.c
 | Release branch, when a commit is pushed to it | Require pull requests, status checks, signed commits, deployments, or a merge queue, or restrict updates. |
 | Release tag | Restrict creation or require signatures. |
 
-A rule that the token can always bypass is fine. Signature rules pass when Git is configured to sign commits, or tags. Other rules, such as commit message or author email rules, are not checked. Classic branch protection needs admin access to read, so it only warns. A channel build pushes only its tag, so it skips the branch rules.
+A rule that the token can always bypass is fine. Signature rules pass when Git is configured to sign commits, or tags. Other rules, such as commit message or author email rules, are not checked. Classic branch protection needs admin access to read, so it only warns. A channel build and a [tag-only release](configuration.md#tag-only-releases) push only their tag, so they skip the branch rules.
 
 ## Prereleases
 

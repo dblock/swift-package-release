@@ -271,4 +271,19 @@ import Testing
       try JSONDecoder().decode(Configuration.self, from: Data(#"{ "floating-tags": \#(value) }"#.utf8))
     }
   }
+
+  @Test func readsHowTheBranchIsUpdated() throws {
+    func decode(_ json: String) throws -> Configuration { try JSONDecoder().decode(Configuration.self, from: Data(json.utf8)) }
+    #expect(try decode("{}").branchUpdates == .push)
+    #expect(try decode(#"{ "branch-updates": "push" }"#).nextVersion == .patch)
+    #expect(try decode(#"{ "branch-updates": "none" }"#).nextVersion == .disabled)
+    #expect(try decode(#"{ "branch-updates": "none", "next-version": "disabled" }"#).branchUpdates == .none)
+    #expect(throws: ReleaseError("Invalid spr.json: unknown branch-updates \"no\". Use push, none.")) {
+      try decode(#"{ "branch-updates": "no" }"#)
+    }
+    #expect(
+      throws: ReleaseError(
+        "Invalid spr.json: next-version must be \"disabled\" when branch-updates is \"none\", since such a release changes no branch.")
+    ) { try decode(#"{ "branch-updates": "none", "next-version": "patch" }"#) }
+  }
 }

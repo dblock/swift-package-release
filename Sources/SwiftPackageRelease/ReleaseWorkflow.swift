@@ -70,23 +70,13 @@ public struct ReleaseWorkflow: Sendable {
   /// Checks the checkout and decides the release, or the build of a prerelease channel, without changing anything.
   public func plan(bump: Bump?, date: String, channel: String? = nil) throws -> ReleasePlan {
     if let channel { return try planBuild(channel: channel, bump: bump, date: date) }
+    if configuration.branchUpdates == .none { return try planTagOnly(bump: bump, date: date) }
     if let unfinished = try unfinishedRelease(bump: bump, date: date) { return unfinished }
     let section = try nextSection()
     if let section, section.entries.isEmpty {
       throw ReleaseError("The next section of \(configuration.changelog) has no entries.")
     }
-    let changes = try git.changes()
-    guard changes.isEmpty else {
-      throw ReleaseError(CleanCheckout.message("The checkout has uncommitted changes", changes: changes))
-    }
-
-    let main = try configuration.defaultBranch ?? git.defaultBranch(remote: configuration.remote)
-    let allowed = configuration.branches ?? [main]
-    let branch = try git.currentBranch()
-    guard allowed.contains(branch) else {
-      throw ReleaseError("Releases are made from \(allowed.joined(separator: ", ")), but the checkout is on \(branch).")
-    }
-    let maintenance = branch != main
+    let (branch, maintenance) = try releaseBranch()
     guard let tip = try git.remoteBranchTip(remote: configuration.remote, branch: branch) else {
       throw ReleaseError("\(configuration.remote) has no branch \(branch).")
     }
@@ -97,20 +87,17 @@ public struct ReleaseWorkflow: Sendable {
 
     // A new version follows the releases in the history of the branch, so that a maintenance branch can release an older line.
     try requireHistory()
-    let latest = try latestVersion(mergedInto: "HEAD")
+    let remoteTags = try git.remoteTags(remote: configuration.remote)
+    let latestRelease = try latestRelease(in: tip, remoteTags: remoteTags)
+    let latest = latestRelease?.version
     // Bumps and the semantic baseline start from the highest final release, so major, minor, and patch never skip the version a
     // prerelease leads to, while the new version must still be greater than every release in the history, prereleases included.
-    let latestFinal = latest?.isPrerelease == true ? try latestVersion(mergedInto: "HEAD", includingPrereleases: false) : latest
+    let latestFinal =
+      latest?.isPrerelease == true ? try self.latestRelease(in: tip, remoteTags: remoteTags) { !$0.version.isPrerelease } : latestRelease
     let semantic = try semanticCommits(after: latestFinal, upTo: tip)
     let version = try chooseVersion(
-      bump: bump, section: section, latest: latestFinal, prereleased: latest != nil && latestFinal == nil, semantic: semantic)
-    if let latest, version <= latest {
-      throw ReleaseError("Version \(version) must be greater than the latest release, \(latest).")
-    }
-    let tag = configuration.tagPrefix + version.description
-    if try git.localTagExists(tag) || git.remoteTag(remote: configuration.remote, tag: tag) != nil {
-      throw ReleaseError("The tag \(tag) already exists.")
-    }
+      bump: bump, section: section, latest: latestFinal?.version, prereleased: latest != nil && latestFinal == nil, semantic: semantic)
+    let tag = try newTag(for: version, after: latest, remoteTags: remoteTags)
     if section?.style == .unreleased, try readChangelog().hasRelease(of: version) {
       throw ReleaseError("\(configuration.changelog) already has a released \(version) section.")
     }
@@ -127,25 +114,48 @@ public struct ReleaseWorkflow: Sendable {
     if let section {
       notes = Changelog.notes(for: section)
     } else if let semantic {
-      let written = ConventionalCommits.notes(for: semantic.commits)
-      // An explicit version can release history without changes, which still needs notes.
-      notes = written.isEmpty ? "No changes since \(semantic.baseline ?? "the start of the history")." : written
+      notes = semanticNotes(semantic)
     } else {
       // Asked once, after every check passed, so that the release and its recovery use exactly this text.
-      guard let releaseNotes else {
-        throw ReleaseError(
-          "The \(configuration.changelogFormat.rawValue) changelog format is configured but there is nothing to generate the notes.")
-      }
-      let previous = latest.map { configuration.tagPrefix + $0.description }
-      notes = try releaseNotes.notes(for: ReleaseNotesRequest(version: version, tag: tag, commit: tip, previousTag: previous))
-      guard !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        throw ReleaseError("The generated release notes for \(tag) are empty.")
-      }
+      notes = try generatedNotes(version: version, tag: tag, commit: tip, previousTag: latestRelease?.tag)
     }
 
     return ReleasePlan(
       branch: branch, maintenance: maintenance, latest: latest, version: version, next: version.nextDevelopment, tag: tag, date: date,
       notes: notes)
+  }
+
+  /// The branch of the checkout, which must be clean and on a release branch, and whether it is one other than the main one.
+  func releaseBranch() throws -> (branch: String, maintenance: Bool) {
+    let changes = try git.changes()
+    guard changes.isEmpty else {
+      throw ReleaseError(CleanCheckout.message("The checkout has uncommitted changes", changes: changes))
+    }
+    let main = try configuration.defaultBranch ?? git.defaultBranch(remote: configuration.remote)
+    let allowed = configuration.branches ?? [main]
+    let branch = try git.currentBranch()
+    guard allowed.contains(branch) else {
+      throw ReleaseError("Releases are made from \(allowed.joined(separator: ", ")), but the checkout is on \(branch).")
+    }
+    return (branch, branch != main)
+  }
+
+  func semanticNotes(_ semantic: (baseline: String?, commits: [ParsedCommit])) -> String {
+    let written = ConventionalCommits.notes(for: semantic.commits)
+    // An explicit version can release history without changes, which still needs notes.
+    return written.isEmpty ? "No changes since \(semantic.baseline ?? "the start of the history")." : written
+  }
+
+  func generatedNotes(version: Version, tag: String, commit: String, previousTag: String?) throws -> String {
+    guard let releaseNotes else {
+      throw ReleaseError(
+        "The \(configuration.changelogFormat.rawValue) changelog format is configured but there is nothing to generate the notes.")
+    }
+    let notes = try releaseNotes.notes(for: ReleaseNotesRequest(version: version, tag: tag, commit: commit, previousTag: previousTag))
+    guard !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw ReleaseError("The generated release notes for \(tag) are empty.")
+    }
+    return notes
   }
 
   /// Checks everything a release needs that can be checked before preparing it, without changing anything: what `plan` checks,
@@ -180,6 +190,8 @@ public struct ReleaseWorkflow: Sendable {
     } else if let commit = plan.unfinished {
       pushesBranch =
         try missing((plan.version, plan.tag, commit), head: try git.head(), maintenance: plan.maintenance)?.nextVersion ?? false
+    } else if configuration.branchUpdates == .none {
+      pushesBranch = false
     } else {
       pushesBranch = try nextSection() != nil || !releasedReferences(for: plan.version).isEmpty
     }
@@ -210,7 +222,7 @@ public struct ReleaseWorkflow: Sendable {
 
   /// The floating tags that a release has to create or move, and why others are left alone. Without a commit, the release is
   /// still to be made. A tag never moves backwards, past a later release of its line.
-  private func floatingTagMoves(
+  func floatingTagMoves(
     _ version: Version, commit: String?
   ) throws -> (moves: [(name: String, expected: String)], skipped: [String]) {
     guard !configuration.floatingTags.isEmpty, !version.isPrerelease else { return ([], []) }
@@ -308,8 +320,10 @@ public struct ReleaseWorkflow: Sendable {
         }
         return nil
       }
-      // Only a commit that is here and in the history of the checkout can be finished from it.
-      guard try git.hasCommit(named.commit), try git.isAncestor(named.commit, of: head),
+      // Only a release of the branch can be finished from it. The commit of a tag-only release is not in the history.
+      let tagged = TaggedRelease(version: named.version, tag: named.tag, commit: named.commit)
+      try fetchTags([tagged])
+      guard try belongs(tagged, to: head),
         let notes = try releaseTagNotes(tag: named.tag, version: named.version)
       else { return nil }
       candidate = (named, notes)
@@ -394,6 +408,11 @@ public struct ReleaseWorkflow: Sendable {
     if try missing((plan.version, plan.tag, commit), head: tip, maintenance: plan.maintenance) != nil {
       return try performFinish(plan: plan, commit: commit, dryRun: dryRun, progress: progress)
     }
+    return try reportFinished(plan, commit: commit, dryRun: dryRun, progress: progress)
+  }
+
+  /// Verifies a release that a rerun found complete.
+  private func reportFinished(_ plan: ReleasePlan, commit: String, dryRun: Bool, progress: Progress) throws -> ReleasePlan {
     progress.releaseCommit = commit
     if !dryRun { try step(.verify, plan: plan, dryRun: false) { try verify(plan: plan, releaseCommit: commit) } }
     report("Released \(plan.version), and nothing of it is left to finish.")
@@ -405,7 +424,7 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// What a tagged release still lacks.
-  private struct Missing: Equatable {
+  struct Missing: Equatable {
     var release = false
     /// The GitHub Release is marked wrongly as a prerelease, or as the latest release.
     var flags = false
@@ -418,7 +437,7 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// What the release at a tag lacks, or nil when it has everything that can be checked.
-  private func missing(_ release: (version: Version, tag: String, commit: String), head: String, maintenance: Bool) throws -> Missing? {
+  func missing(_ release: (version: Version, tag: String, commit: String), head: String, maintenance: Bool) throws -> Missing? {
     var missing = Missing()
     if configuration.publishes(to: .github), let host {
       missing.release = try !host.releaseExists(tag: release.tag)
@@ -509,6 +528,8 @@ public struct ReleaseWorkflow: Sendable {
   private func lacksNextVersion(_ version: Version, commit: String, head: String) throws -> Bool {
     // Only a release that committed something is followed by a commit.
     guard configuration.nextVersion != .disabled, try git.subject(of: commit) == "Release \(version)" else { return false }
+    // A tag-only release starts none, also after the setting changes.
+    guard try git.trailer(Self.branchUpdatesTrailer, of: commit) == nil else { return false }
     // Whether each reference has the released version, and whether any of them would change for the next one.
     let released = try !referencesChange(configuration.versionReferences, to: version)
     let behind = try referencesChange(configuration.versionReferences, to: version.nextDevelopment)
@@ -529,7 +550,7 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// The notes in the annotated tag of a release, or nil when the tag is not one that `spr` made.
-  private func releaseTagNotes(tag: String, version: Version) throws -> String? {
+  func releaseTagNotes(tag: String, version: Version) throws -> String? {
     var object = "refs/tags/\(tag)"
     if try !git.localTagExists(tag) {
       try git.run(["fetch", "--quiet", "--no-tags", "--refmap=", configuration.remote, object])
@@ -543,7 +564,10 @@ public struct ReleaseWorkflow: Sendable {
   /// Finishes a release whose tag is pushed: the assets are built again from the tagged commit, and only what is missing is made.
   private func performFinish(plan: ReleasePlan, commit: String, dryRun: Bool, progress: Progress) throws -> ReleasePlan {
     let head = try git.head()
-    guard let missing = try missing((plan.version, plan.tag, commit), head: head, maintenance: plan.maintenance) else { return plan }
+    guard let missing = try missing((plan.version, plan.tag, commit), head: head, maintenance: plan.maintenance) else {
+      report("This commit was already released as \(plan.tag).")
+      return try reportFinished(plan, commit: commit, dryRun: dryRun, progress: progress)
+    }
     report(
       "An earlier run tagged \(plan.tag) at \(commit.prefix(7)) and did not finish its release, so this run finishes it.")
     if dryRun {
@@ -646,7 +670,7 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// The checks of what a release or a channel build needs to tag and publish, which change nothing.
-  private func checkPublishing(_ destinations: [Configuration.Destination]) throws {
+  func checkPublishing(_ destinations: [Configuration.Destination]) throws {
     // The release commit and the annotated tag both record who made them.
     guard try git.hasIdentity() else {
       throw ReleaseError("Git does not know who is releasing. Set user.name and user.email.")
@@ -802,8 +826,10 @@ public struct ReleaseWorkflow: Sendable {
     if plan.version.isPrerelease, configuration.publishes(to: .github) {
       report("\(plan.version) is a prerelease, so its GitHub Release is marked as one, and not as the latest release.")
     }
-    let section = try nextSection()
-    if section == nil, !dryRun {
+    let tagOnly = configuration.branchUpdates == .none
+    if tagOnly { report("Only the tag is pushed, and \(plan.branch) stays as it is.") }
+    let section = tagOnly ? nil : try nextSection()
+    if section == nil, !dryRun, !tagOnly || configuration.workflow == .semantic || configuration.changelogFormat == .githubReleaseNotes {
       // Printed before anything changes, so a release that stops later can be finished with the same notes.
       report("Generated the release notes:")
       report(plan.notes)
@@ -813,6 +839,9 @@ public struct ReleaseWorkflow: Sendable {
     var changed = section == nil ? [] : [configuration.changelog]
     let before = hooks.isEmpty ? nil : try git.changes()
     let start = try git.head()
+    // The commit of a tag-only release is on no branch, so checking out the branch again puts its files back as they were.
+    if tagOnly, !dryRun { try git.detach() }
+    defer { if tagOnly, !dryRun { checkOutAgain(plan.branch) } }
     do {
       try step(.prepare, plan: plan, dryRun: dryRun, source: start) {
         if let section {
@@ -824,6 +853,8 @@ public struct ReleaseWorkflow: Sendable {
         try setReferences(releasedReferences(for: plan.version), to: plan.version, changed: &changed)
       }
       if let before, hooks.surrounds(.prepare) { changed += try hookEdits(since: before, besides: changed) }
+      // The files can have the version already, and then the source commit itself is the release.
+      if tagOnly { changed = try changed.filter { try git.hasChanges($0) } }
       if !changed.isEmpty { report("Updated \(changed.joined(separator: ", ")).") }
       try step(.validate, plan: plan, dryRun: dryRun, source: start) { try runValidate(changed: changed) }
       if !changed.isEmpty { try runHooks(hooks.before(.commit), .commit, plan: plan, dryRun: dryRun, source: start) }
@@ -835,7 +866,7 @@ public struct ReleaseWorkflow: Sendable {
 
     // Without a changelog or references, nothing changes, so the checked out commit is the release.
     do {
-      if !changed.isEmpty { try commitRelease(changed, version: plan.version, dryRun: dryRun) }
+      if !changed.isEmpty { try commitRelease(changed, version: plan.version, dryRun: dryRun, branchUpdates: configuration.branchUpdates) }
     } catch {
       undoEdits(changed, since: before)
       throw error
@@ -892,7 +923,10 @@ public struct ReleaseWorkflow: Sendable {
 
     // From here on the release is public, so failures say what already happened.
     do {
-      report("Pushed \(plan.branch) and \(plan.tag) to \(configuration.remote).")
+      report(
+        tagOnly
+          ? "Pushed \(plan.tag) to \(configuration.remote), and no branch."
+          : "Pushed \(plan.branch) and \(plan.tag) to \(configuration.remote).")
       try runHooks(hooks.after(.push), .push, plan: plan, dryRun: false)
       if configuration.publishes(to: .github), let host {
         try runHooks(hooks.before(.host), .host, plan: plan, dryRun: false)
@@ -944,8 +978,9 @@ public struct ReleaseWorkflow: Sendable {
   /// Pushes the release commit and its tag together. When nothing arrived, the tag and the commit that this run made are undone,
   /// so that the release can be run again.
   private func push(plan: ReleasePlan, releaseCommit: String, start: String) throws {
+    let branch = configuration.branchUpdates == .none ? [] : ["HEAD:refs/heads/\(plan.branch)"]
     do {
-      try git.pushAtomically(remote: configuration.remote, refspecs: ["HEAD:refs/heads/\(plan.branch)", "refs/tags/\(plan.tag)"])
+      try git.pushAtomically(remote: configuration.remote, refspecs: branch + ["refs/tags/\(plan.tag)"])
     } catch {
       let message = (error as? ReleaseError)?.message ?? error.localizedDescription
       let pushed: String?
@@ -988,6 +1023,8 @@ public struct ReleaseWorkflow: Sendable {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent("spr-containers-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
+    // The commit of a tag-only release is on no branch, so a checkout can lack it.
+    if try !git.hasCommit(commit) { _ = try git.fetchCommit(remote: configuration.remote, ref: "refs/tags/\(tag)") }
     let released = try releasedConfiguration(commit)
     try checkImagePatterns(of: released, tag: tag)
     // The release attached the SBOM that its own configuration names, which can have changed since.
@@ -1192,20 +1229,34 @@ public struct ReleaseWorkflow: Sendable {
     guard try git.subject(of: releaseCommit) == "Release \(version)", let parent = try git.parent(of: releaseCommit) else {
       return releaseCommit
     }
+    // A pull request that prepares a tag-only release can have the same subject, but only the commit of `spr` has the trailer.
+    if (try? releasedConfiguration(releaseCommit))?.branchUpdates == Configuration.BranchUpdates.none,
+      try git.trailer(Self.branchUpdatesTrailer, of: releaseCommit) == nil
+    {
+      return releaseCommit
+    }
     return parent
   }
 
   /// The commit of a dry run is thrown away, so it is not signed, asks for no passphrase, and runs no hook.
-  private func commitRelease(_ paths: [String], version: Version, dryRun: Bool) throws {
+  ///
+  /// A release that does not push its commit to the branch records the setting in a trailer, so that later runs know that the
+  /// release belongs to the branch, also after the setting changes.
+  private func commitRelease(
+    _ paths: [String], version: Version, dryRun: Bool, branchUpdates: Configuration.BranchUpdates = .push
+  ) throws {
+    var message = "Release \(version)"
+    if branchUpdates != .push { message += "\n\n\(Self.branchUpdatesTrailer): \(branchUpdates.rawValue)" }
     if dryRun {
-      try git.commitUnsigned(paths: paths, message: "Release \(version)")
+      try git.commitUnsigned(paths: paths, message: message)
     } else {
-      try git.commit(paths: paths, message: "Release \(version)")
+      try git.commit(paths: paths, message: message)
     }
   }
 
   /// What a release would still do, after a dry run has prepared and checked it.
   private func describeRelease(_ plan: ReleasePlan, assets: [String]) throws {
+    if configuration.branchUpdates == .none { report("Only the tag \(plan.tag) would be pushed, and no branch.") }
     try describeFloatingTags(plan.version, commit: nil)
     if !assets.isEmpty, configuration.publishes(to: .github) {
       report("\(assets.joined(separator: ", ")) would be attached to the GitHub Release \(plan.tag).")
@@ -1489,18 +1540,24 @@ public struct ReleaseWorkflow: Sendable {
     guard try git.remoteTag(remote: configuration.remote, tag: plan.tag) == releaseCommit else {
       throw ReleaseError("The tag \(plan.tag) on \(configuration.remote) does not point at the release commit.")
     }
-    guard try git.remoteBranchTip(remote: configuration.remote, branch: plan.branch) == git.head() else {
+    // Other work can land on the branch during a tag-only release, which does not touch it.
+    let branch = configuration.branchUpdates != .none
+    guard try !branch || git.remoteBranchTip(remote: configuration.remote, branch: plan.branch) == git.head() else {
       throw ReleaseError("\(configuration.remote)/\(plan.branch) does not point at the last commit of the release.")
     }
     if configuration.publishes(to: .github), let host, try !host.releaseExists(tag: plan.tag) {
       throw ReleaseError("The GitHub Release \(plan.tag) does not exist.")
     }
-    report(
-      configuration.publishes(to: .github) ? "Verified the tag, the branch, and the GitHub Release." : "Verified the tag and the branch.")
+    switch (branch, configuration.publishes(to: .github)) {
+    case (true, true): report("Verified the tag, the branch, and the GitHub Release.")
+    case (true, false): report("Verified the tag and the branch.")
+    case (false, true): report("Verified the tag and the GitHub Release.")
+    case (false, false): report("Verified the tag.")
+    }
   }
 
   /// A shallow clone lacks releases of its history, and would let an older version through.
-  private func requireHistory() throws {
+  func requireHistory() throws {
     // The semantic workflow checks this itself.
     guard configuration.workflow != .semantic else { return }
     guard try git.run(["rev-parse", "--is-shallow-repository"]) != "true" else {
@@ -1521,30 +1578,29 @@ public struct ReleaseWorkflow: Sendable {
   }
 
   /// Whether a version is a build of the configured prerelease channel.
-  private func isChannelBuild(_ version: Version) -> Bool {
+  func isChannelBuild(_ version: Version) -> Bool {
     configuration.channels.keys.contains { PrereleaseChannel.build(of: version, channel: $0) != nil }
   }
 
   /// The commits since the highest release tag in the history of the source commit, for the semantic workflow, or nil for another.
-  private func semanticCommits(after latest: Version?, upTo tip: String) throws -> (baseline: String?, commits: [ParsedCommit])? {
+  func semanticCommits(after latest: TaggedRelease?, upTo tip: String) throws -> (baseline: String?, commits: [ParsedCommit])? {
     guard configuration.workflow == .semantic else { return nil }
     guard try !git.isShallow() else {
       throw ReleaseError("The semantic workflow reads the history since the last release, so fetch all of it, not a shallow clone.")
     }
-    let baseline = latest.map { configuration.tagPrefix + $0.description }
-    let commits = try git.commits(after: baseline.map { "refs/tags/\($0)" }, upTo: tip)
-    return (baseline, try ConventionalCommits.parse(commits))
+    let commits = try git.commits(after: latest?.commit, upTo: tip)
+    return (latest?.tag, try ConventionalCommits.parse(commits))
   }
 
   /// The references a release sets: the version references, and the release references unless it is a prerelease, since they point
   /// at the latest release, which a prerelease is not.
-  private func releasedReferences(for version: Version) -> [Configuration.Reference] {
+  func releasedReferences(for version: Version) -> [Configuration.Reference] {
     configuration.versionReferences + (version.isPrerelease ? [] : configuration.releaseReferences)
   }
 
   /// Chooses the version from the bump, the changelog heading, or the commits. `latest` is the highest final release, and
   /// `prereleased` says that there are only prereleases.
-  private func chooseVersion(
+  func chooseVersion(
     bump: Bump?, section: Changelog.Section?, latest: Version?, prereleased: Bool,
     semantic: (baseline: String?, commits: [ParsedCommit])?
   ) throws -> Version {
@@ -1555,8 +1611,9 @@ public struct ReleaseWorkflow: Sendable {
     }
     if bump == nil, let semantic {
       guard let type = ConventionalCommits.releaseType(of: semantic.commits) else {
+        let bumps = configuration.branchUpdates == .none ? "" : "major, minor, patch, or "
         throw ReleaseError(
-          "No commit since \(semantic.baseline ?? "the start of the history") is a feat, a fix, a perf, a revert, or a breaking change, so there is nothing to release. Give major, minor, patch, or a version to release anyway."
+          "No commit since \(semantic.baseline ?? "the start of the history") is a feat, a fix, a perf, a revert, or a breaking change, so there is nothing to release. Give \(bumps)a version to release anyway."
         )
       }
       // The first release of a package is 1.0.0, as in the semantic workflows of the sibling projects.
@@ -1596,7 +1653,7 @@ public struct ReleaseWorkflow: Sendable {
     }
   }
 
-  private func readChangelog() throws -> Changelog {
+  func readChangelog() throws -> Changelog {
     Changelog(try read(configuration.changelog), format: configuration.changelogFormat)
   }
 
@@ -1661,21 +1718,23 @@ extension ReleaseWorkflow {
     }
 
     try requireHistory()
-    let latest = try latestVersion(mergedInto: "HEAD")
-    let latestFinal = latest?.isPrerelease == true ? try latestVersion(mergedInto: "HEAD", includingPrereleases: false) : latest
+    let remoteTags = try git.remoteTags(remote: configuration.remote)
+    let latestRelease = try latestRelease(in: source, remoteTags: remoteTags)
+    let latest = latestRelease?.version
+    let latestFinal =
+      latest?.isPrerelease == true ? try self.latestRelease(in: source, remoteTags: remoteTags) { !$0.version.isPrerelease } : latestRelease
     // Without a next development version, the changelog has no unreleased section until someone adds one.
     let section = configuration.nextVersion == .disabled ? try? nextSection() : try nextSection()
     let semantic = try semanticCommits(after: latestFinal, upTo: source)
-    let release = try nextRelease(section: section, latest: latest, latestFinal: latestFinal, semantic: semantic)
+    let release = try nextRelease(section: section, latest: latest, latestFinal: latestFinal?.version, semantic: semantic)
     // Only stable releases count, so that a manual prerelease does not block the builds, which sort beside or below it. CI can
     // finish for a commit after a release was made from a newer one on its branch, so this looks at the whole branch. Releases from
     // other branches, such as a maintenance patch, do not count.
-    let remoteTags = try git.remoteTags(remote: configuration.remote)
-    if let newest = try latestStableRelease(in: tip, remoteTags: remoteTags), release <= newest.version {
-      let newestTag = configuration.tagPrefix + newest.version.description
-      guard try git.isAncestor(newest.ref, of: source) else {
+    if let newest = try self.latestRelease(in: tip, remoteTags: remoteTags, where: { !$0.version.isPrerelease }), release <= newest.version
+    {
+      guard try belongs(newest, to: source) else {
         throw ReleaseError(
-          "The latest release, \(newestTag), is not in the history of this commit, which is older. Builds follow releases, so build a newer commit."
+          "The latest release, \(newest.tag), is not in the history of this commit, which is older. Builds follow releases, so build a newer commit."
         )
       }
       throw ReleaseError("The next release, \(release), must be greater than the latest release, \(newest.version).")
@@ -1751,26 +1810,6 @@ extension ReleaseWorkflow {
     return ReleasePlan(
       branch: branch, maintenance: maintenance, latest: latest, version: version, next: release, tag: tag, date: date, notes: notes,
       channel: channel, earlierBuild: earlier?.commit)
-  }
-
-  /// The highest stable release tagged in the history of a commit, with the ref or commit of its tag. The remote tags count too,
-  /// since a release can be made after the checkout fetched its tags.
-  private func latestStableRelease(in tip: String, remoteTags: [String: String]) throws -> (version: Version, ref: String)? {
-    let local = try git.tags(mergedInto: tip).map { (name: $0, ref: "refs/tags/\($0)", merged: true) }
-    let remote = remoteTags.map { (name: $0.key, ref: $0.value, merged: false) }
-    let stable = (local + remote).compactMap { tag -> (version: Version, ref: String, merged: Bool)? in
-      guard tag.name.hasPrefix(configuration.tagPrefix), let version = Version(String(tag.name.dropFirst(configuration.tagPrefix.count))),
-        !version.isPrerelease, !isChannelBuild(version)
-      else { return nil }
-      return (version, tag.ref, tag.merged)
-    }
-    // From the highest, to check as few commits as needed. A commit that is not here is not in the fetched history of the tip.
-    for tag in stable.sorted(by: { $0.version > $1.version }) {
-      if tag.merged { return (tag.version, tag.ref) }
-      guard try git.hasCommit(tag.ref) else { continue }
-      if try git.isAncestor(tag.ref, of: tip) { return (tag.version, tag.ref) }
-    }
-    return nil
   }
 
   /// The release that a build of a channel leads to: the version the next release would have.

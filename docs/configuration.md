@@ -22,6 +22,7 @@
 | [Notify](#callbacks) | `success-command`, `failure-command` |
 | [Publish builds of every commit](#prerelease-channels) | `channels` |
 | [Patch old versions](#maintenance-branches) | `branches` |
+| [Push no release commit to the branch](#tag-only-releases) | `branch-updates` |
 | [Everything else](#other-options) | `changelog`, `changelog-format`, `tag-prefix`, and more |
 
 ## References
@@ -312,7 +313,8 @@ The callbacks do not run when the release fails before `spr release` has read `s
 | `changelog-format` | `automatic` | `automatic`, `intridea`, `keep-a-changelog`, or `github-release-notes`. See [Changelog](changelog.md). |
 | `tag-prefix` | empty | Put before the version to make the tag, such as `v`. |
 | `floating-tags` | none | `["major"]`, `["minor"]`, or both. See [Floating Tags](commands.md#floating-tags). |
-| `next-version` | `patch`, or `disabled` with the [semantic workflow](#semantic-workflow) | `patch` starts the next development version. `disabled` leaves the version as released and adds no changelog section, so add one, such as `## 1.3.1 (Next)` or `## [Unreleased]`, with the next entries. |
+| `branch-updates` | `push` | `push` pushes the release commit and the next version to the branch. `none` pushes [only the tag](#tag-only-releases). |
+| `next-version` | `patch`, or `disabled` with the [semantic workflow](#semantic-workflow) or [tag-only releases](#tag-only-releases) | `patch` starts the next development version. `disabled` leaves the version as released and adds no changelog section, so add one, such as `## 1.3.1 (Next)` or `## [Unreleased]`, with the next entries. |
 | `remote` | `origin` | The remote that is checked and pushed to. |
 | `default-branch` | the remote's default | The main release branch. |
 | `branches` | only `default-branch` | [Branches a release may be made from](#maintenance-branches). |
@@ -321,6 +323,23 @@ The callbacks do not run when the release fails before `spr release` has read `s
 | `verification-delay-seconds` | `5` | Seconds between those looks, 0 to 60. |
 | `timezone` | `UTC` | IANA time zone, such as `America/New_York`, of the date used without `--date`. |
 | `channels` | none | [Prerelease channels](#prerelease-channels). |
+
+## Tag-only Releases
+
+```json
+{ "branch-updates": "none" }
+```
+
+A [tag-only release](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#tag-only-releases) pushes only its tag, so it needs no permission to push to the branch.
+
+- Give the exact version, such as `spr release 1.3.0`, whatever the branch says. `major`, `minor`, and `patch` stop the release, since another run would release another version. The [semantic workflow](#semantic-workflow) still chooses the version from the commits.
+- The version must be higher than every release of the branch, also one made from a later commit.
+- The changelog must already have a section with the version and a date, such as `## 1.3.0 (2026/12/15)`. [GitHub Release Notes](changelog.md#github-release-notes) and the semantic workflow need none.
+- `spr` commits the [references](#references) it sets on top of the checked out commit, and only the tag points at that commit. When no file changes, the tag points at the checked out commit itself.
+- The branch keeps its files, and no next version starts. `next-version` can only be `disabled`.
+- The checked out commit only has to be in the history of the branch, which can move on before and during the release. You can release several versions from one commit.
+- A reference to a file in `.github/workflows` is accepted when the file already has the version.
+- The release commit has a `Branch-Updates: none` trailer. With it, `spr` knows that the release belongs to the branch, also after you change the setting, so do not remove it.
 
 ## Prerelease Channels
 

@@ -61,6 +61,25 @@ public struct Changelog: Equatable, Sendable {
     }
   }
 
+  /// The section that is already released as the version, with its date, or nil when there is none. The links at the bottom of the
+  /// file are not part of it.
+  public func releasedSection(of version: Version) throws -> Section? {
+    let headings = headings()
+    let style: Style
+    let found: Int?
+    if try resolvedFormat() == .keepAChangelog {
+      style = .unreleased
+      found = headings.first { Changelog.isKeepRelease(lines[$0]) && lines[$0].hasPrefix("## [\(version)]") }
+    } else {
+      style = .versioned
+      found = headings.first { Changelog.isDatedRelease(lines[$0]) && lines[$0].hasPrefix("## \(version) ") }
+    }
+    guard let index = found else { return nil }
+    var end = headings.first { $0 > index } ?? lines.count
+    if end == lines.count { end = withoutLinks(end, after: index) }
+    return section(style, version: version, from: index, to: end)
+  }
+
   /// Whether a Keep a Changelog section was already released as the version.
   func hasRelease(of version: Version) -> Bool {
     headings().contains { lines[$0] == "## [\(version)]" || lines[$0].hasPrefix("## [\(version)] ") }
@@ -165,17 +184,23 @@ public struct Changelog: Equatable, Sendable {
     guard pending.count == 1 else { throw ReleaseError("The changelog has more than one \"## [Unreleased]\" section.") }
     var end = headings.first { $0 > index } ?? lines.count
     if end == lines.count {
-      // The links at the bottom belong to the whole file, not to the notes of the last section.
-      while end > index + 1,
-        lines[end - 1].trimmingCharacters(in: .whitespaces).isEmpty || Changelog.isLinkDefinition(lines[end - 1])
-      {
-        end -= 1
-      }
+      end = withoutLinks(end, after: index)
     }
     try checkLinks()
     let found = section(.unreleased, version: nil, from: index, to: end)
     guard found.entries.allSatisfy({ $0.isEmpty || $0.hasPrefix("#") }) else { return found }
     return Section(style: .unreleased, version: nil, entries: [], placeholder: found.placeholder, headingIndex: index, endIndex: end)
+  }
+
+  /// The end of the last section without the links at the bottom, which belong to the whole file and not to its notes.
+  private func withoutLinks(_ end: Int, after index: Int) -> Int {
+    var end = end
+    while end > index + 1,
+      lines[end - 1].trimmingCharacters(in: .whitespaces).isEmpty || Changelog.isLinkDefinition(lines[end - 1])
+    {
+      end -= 1
+    }
+    return end
   }
 
   private func section(_ style: Style, version: Version?, from index: Int, to end: Int) -> Section {
@@ -286,6 +311,11 @@ public struct Changelog: Equatable, Sendable {
     let words = line.split(separator: " ")
     return words.count == 3 && words[0] == "##" && Version(String(words[1])) != nil && words[2].hasPrefix("(")
       && words[2].hasSuffix(")")
+  }
+
+  /// A release heading with a date, unlike `## 1.2.3 (Next)`.
+  private static func isDatedRelease(_ line: String) -> Bool {
+    isIntrideaRelease(line) && line.range(of: #"\([0-9]{4}[/-][0-9]{1,2}[/-][0-9]{1,2}\)$"#, options: .regularExpression) != nil
   }
 
   private static func isUnreleasedHeading(_ line: String) -> Bool {

@@ -10,6 +10,7 @@
 - [#57](https://github.com/dblock/swift-package-release/pull/57): The README lists the features, with links to their documentation - [@dblock](https://github.com/dblock).
 - [#58](https://github.com/dblock/swift-package-release/pull/58): A glob in the `file` of a reference, new in [#56](https://github.com/dblock/swift-package-release/pull/56), no longer matches a file that a hook deleted. The missing file stopped the release, even after it was published - [@dblock](https://github.com/dblock).
 - [#59](https://github.com/dblock/swift-package-release/pull/59): Document that a glob in the `file` of a reference does not match a file that a hook adds or renames without staging it, so the hook must set the version in it - [@dblock](https://github.com/dblock).
+- [#61](https://github.com/dblock/swift-package-release/pull/61): `"branch-updates": "none"` in `spr.json` releases an exact version by pushing only its tag, and leaves the branch as it is - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

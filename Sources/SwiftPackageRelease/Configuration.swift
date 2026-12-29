@@ -63,6 +63,14 @@ public struct Configuration: Equatable, Sendable {
     case disabled
   }
 
+  /// What a release pushes besides its tag.
+  public enum BranchUpdates: String, CaseIterable, Sendable {
+    /// The release commit and the next development version, straight to the release branch.
+    case push
+    /// Nothing: a tag-only release, which leaves the branch as it is.
+    case none
+  }
+
   /// Where the notes of a release come from.
   public enum ChangelogFormat: String, CaseIterable, Sendable {
     /// Detects `intridea` or `keep-a-changelog` from the release headings of the changelog file.
@@ -107,10 +115,12 @@ public struct Configuration: Equatable, Sendable {
   public var changelogFormat = ChangelogFormat.automatic
   /// How the version and the notes of a release are chosen.
   public var workflow = Workflow.numeric
+  /// What a release pushes besides its tag.
+  public var branchUpdates = BranchUpdates.push
   /// What follows a release: the next patch version by default, and nothing with the semantic workflow, which takes its versions
-  /// from the commits.
+  /// from the commits, or for a tag-only release, which has no branch to put it on.
   public var nextVersion: NextVersion {
-    get { chosenNextVersion ?? (workflow == .semantic ? .disabled : .patch) }
+    get { branchUpdates == .none ? .disabled : chosenNextVersion ?? (workflow == .semantic ? .disabled : .patch) }
     set { chosenNextVersion = newValue }
   }
   private var chosenNextVersion: NextVersion?
@@ -185,7 +195,7 @@ public struct Configuration: Equatable, Sendable {
       && lhs.workflow == rhs.workflow && lhs.channels == rhs.channels && lhs.containers == rhs.containers
       && lhs.verificationAttempts == rhs.verificationAttempts && lhs.verificationDelaySeconds == rhs.verificationDelaySeconds
       && lhs.timezone == rhs.timezone
-      && lhs.nextVersion == rhs.nextVersion && lhs.floatingTags == rhs.floatingTags
+      && lhs.branchUpdates == rhs.branchUpdates && lhs.nextVersion == rhs.nextVersion && lhs.floatingTags == rhs.floatingTags
   }
 
   /// Reads `spr.json` from the root, or returns the defaults when there is none.
@@ -226,7 +236,7 @@ extension Configuration: Decodable {
     "destinations", "assets", "sbom", "package-command", "artifact-check-command", "download", "success-command", "failure-command",
     "workflow",
     "channels", "containers", "verification-attempts", "verification-delay-seconds", "timezone",
-    "next-version", "floating-tags",
+    "next-version", "branch-updates", "floating-tags",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -244,6 +254,18 @@ extension Configuration: Decodable {
         throw ReleaseError("Invalid \(Configuration.fileName): unknown next-version \"\(name)\". Use \(known).")
       }
       nextVersion = value
+    }
+    if let name = try container.decodeIfPresent(String.self, forKey: key("branch-updates")) {
+      guard let value = BranchUpdates(rawValue: name) else {
+        let known = BranchUpdates.allCases.map(\.rawValue).joined(separator: ", ")
+        throw ReleaseError("Invalid \(Configuration.fileName): unknown branch-updates \"\(name)\". Use \(known).")
+      }
+      branchUpdates = value
+      guard value != .none || (chosenNextVersion ?? .disabled) == .disabled else {
+        throw ReleaseError(
+          "Invalid \(Configuration.fileName): next-version must be \"disabled\" when branch-updates is \"none\", since such a release changes no branch."
+        )
+      }
     }
     if let names = try container.decodeIfPresent([String].self, forKey: key("floating-tags")) {
       floatingTags = names.compactMap(FloatingTag.init)

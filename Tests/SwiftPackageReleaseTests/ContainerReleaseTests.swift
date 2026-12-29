@@ -239,6 +239,31 @@ struct ContainerReleaseTests {
     #expect(thrownError { _ = try workflow(repository, registry: registry).run(bump: nil, date: "2026/12/15", dryRun: true) } != nil)
   }
 
+  @Test func fetchesTheCommitOfATagOnlyRelease() throws {
+    let repository = try repository(
+      Self.json(#", "branch-updates": "none""#), changelog: "# Changelog\n\n## 1.3.0 (2026/12/15)\n\n- Thing.\n")
+    defer { repository.remove() }
+    // A release commit on no branch, which a pull does not bring.
+    try repository.gitWork("switch", "--quiet", "--detach")
+    try repository.gitWork("commit", "--quiet", "--allow-empty", "-m", "Release 1.3.0\n\nBranch-Updates: none")
+    try repository.gitWork("push", "--quiet", "origin", "HEAD:refs/tags/1.3.0")
+    let clone = try repository.clone(named: "single")
+    try ProcessRunner().output("git", ["tag", "--delete", "1.3.0"], in: clone)
+    try ProcessRunner().output("git", ["reflog", "expire", "--expire=now", "--all"], in: clone)
+    try ProcessRunner().output("git", ["gc", "--quiet", "--prune=now"], in: clone)
+    let configuration = try Configuration.load(from: clone)
+    let workflow = ReleaseWorkflow(
+      root: clone, configuration: configuration, runner: ProcessRunner(), host: FakeHost(), fetcher: FakeFetcher(),
+      containers: ContainerPublisher(
+        targets: configuration.containers, runner: ProcessRunner(), registry: { _ in FakeRegistry() }, report: Capture().reporter),
+      report: Capture().reporter)
+
+    // It gets past the configuration of the release, to the assets, which there are none of.
+    #expect(
+      thrownError { try workflow.publishContainers(version: Version("1.3.0")!, dryRun: false) }?.message.contains("has no readable") == true
+    )
+  }
+
   @Test func publishesTheImagesOfAReleasedVersionThatTheInventoryLists() throws {
     let repository = try repository()
     defer { repository.remove() }

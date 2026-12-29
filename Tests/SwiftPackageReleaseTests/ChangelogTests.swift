@@ -303,4 +303,18 @@ import Testing
 
     #expect(try changelog.nextSection().entries == ["- One."])
   }
+
+  @Test func findsAReleasedSectionByItsVersion() throws {
+    let intridea = Changelog(
+      "# Changelog\n\n## 1.3.0 (Next)\n\n- New.\n\n## 1.2.10 (2026/02/01)\n\n- Ten.\n\n## 1.2.1 (2026/01/01)\n\n- One.\n")
+    #expect(try intridea.releasedSection(of: Version(major: 1, minor: 2, patch: 1))?.entries == ["- One."])
+    #expect(try intridea.releasedSection(of: Version(major: 1, minor: 2, patch: 10))?.entries == ["- Ten."])
+    #expect(try intridea.releasedSection(of: Version(major: 1, minor: 3, patch: 0)) == nil)
+    #expect(try intridea.releasedSection(of: Version(major: 1, minor: 2, patch: 0)) == nil)
+    let keep = Changelog(
+      "# Changelog\n\n## [Unreleased]\n\n## [1.2.0] - 2026-01-01\n\n### Added\n\n- One.\n\n[1.2.0]: https://example.com/1.2.0\n")
+    let section = try #require(try keep.releasedSection(of: Version(major: 1, minor: 2, patch: 0)))
+    #expect(Changelog.notes(for: section) == "### Added\n\n- One.")
+    #expect(try keep.releasedSection(of: Version(major: 1, minor: 3, patch: 0)) == nil)
+  }
 }

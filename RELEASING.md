@@ -60,7 +60,7 @@ Pin both the workflow and `tool-ref` to a release tag of this repository. The jo
 
 | Input | Default | Meaning |
 | ----- | ------- | ------- |
-| `version` | empty | `major`, `minor`, `patch`, a version, or a [channel](#prerelease-channels). Empty uses the changelog heading, or the commits with the semantic workflow. |
+| `version` | empty | `major`, `minor`, `patch`, a version, or a [channel](#prerelease-channels). Empty uses the changelog heading, or the commits with the semantic workflow. A [tag-only release](docs/configuration.md#tag-only-releases) without the semantic workflow needs the exact version. |
 | `root` | `.` | The directory that holds the package. |
 | `dry-run` | `false` | [Rehearse](docs/commands.md#dry-run) the release. |
 | `attestations` | empty | [Attest the assets and images](#attesting-release-assets-and-images), with `build-provenance`, `sbom`, or both. |

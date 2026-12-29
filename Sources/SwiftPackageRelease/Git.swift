@@ -182,6 +182,15 @@ public struct Git: Sendable {
   /// The first line of the message of a commit.
   public func subject(of commit: String) throws -> String { try run(["log", "-1", "--format=%s", commit, "--"]) }
 
+  /// The value of a trailer in the message of a commit, or nil when it has none.
+  func trailer(_ key: String, of commit: String) throws -> String? {
+    let value = try run(["log", "-1", "--format=%(trailers:key=\(key),valueonly)", commit, "--"])
+    return value.isEmpty ? nil : value
+  }
+
+  /// Whether a file of the root differs from `HEAD`, or is new.
+  func hasChanges(_ path: String) throws -> Bool { try !run(["status", "--porcelain", "--untracked-files=normal", "--", path]).isEmpty }
+
   /// Whether the commit is in this repository.
   public func hasCommit(_ commit: String) throws -> Bool {
     try runner.run("git", ["cat-file", "-e", "\(commit)^{commit}"], in: root).status == 0
