@@ -53,6 +53,6 @@ A build of a [prerelease channel](commands.md#prerelease-channels) runs `prepare
 
 ## Edits and Failures
 
-Files that hooks around `prepare` change go into the release commit, and files that hooks before `next` change go into the development commit. Other hooks must leave files unchanged. A hook may only change files in the directory of the package.
+Files that hooks around `prepare` change go into the release commit, and files that hooks before `next` change go into the development commit. With [`tag-updates`](configuration.md#tag-on-the-source-commit) set to `none`, a changed file stops the release. Other hooks must leave files unchanged. A hook may only change files in the directory of the package.
 
 A hook that throws stops the release as a failure of its step would. Before the push, `spr` removes the tag and the release commit, restores the files, and leaves a new file that a hook made. After the push, run the release again to finish it. A hook may then run a second time, so make it safe to repeat. When nothing of the release is missing, the error says so, and the hooks after the failed one do not run. A rerun starts the next development version only when there are version references or a changelog section to start, so do not let hooks before `next` be all that it changes.

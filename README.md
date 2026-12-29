@@ -79,7 +79,7 @@ For a complete project that releases this way from GitHub Actions, see [ARTiledI
 - [Version and Release References](docs/configuration.md#references) keep the version in other files current. From 0.4.0, a glob such as `**/package.json` can name many files.
 - [Markdown Section Editing](docs/markdown.md) changes one section of a Markdown file from Swift, and leaves the rest alone.
 - [Next Development Version](docs/changelog.md#what-changes-in-a-release) starts after a release, unless you [disable it](docs/configuration.md#other-options).
-- [Releases Through Tags and Pull Requests](docs/configuration.md#releases-through-pull-requests) do not push to the release branch. From 0.4.0, a release can open a pull request with its version and changelog, or push [only its tag](docs/configuration.md#tag-only-releases).
+- [Releases Through Tags and Pull Requests](docs/configuration.md#releases-through-pull-requests) do not push to the release branch. From 0.4.0, a release can open a pull request with its version and changelog, or push [only its tag](docs/configuration.md#tag-only-releases), also [on the source commit](docs/configuration.md#tag-on-the-source-commit).
 - [Floating Tags](docs/commands.md#floating-tags), such as `v1` and `v1.2`, follow the latest release.
 - [Semantic Releases](docs/configuration.md#semantic-workflow) choose versions from commit messages.
 - [Maintenance Branches](docs/configuration.md#maintenance-branches) release [patches of older versions](RELEASING.md#releasing-a-patch-from-a-maintenance-branch).

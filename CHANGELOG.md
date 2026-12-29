@@ -15,6 +15,8 @@
 - [#64](https://github.com/dblock/swift-package-release/pull/64): When a rule refuses a push to the branch, preflight says whether `"branch-updates": "pull-request"` helps, and offers `"none"` - [@dblock](https://github.com/dblock).
 - [#65](https://github.com/dblock/swift-package-release/pull/65): With `"branch-updates": "none"`, a channel build takes its version from the last stable release of the branch when the changelog has no higher one - [@dblock](https://github.com/dblock).
 - [#65](https://github.com/dblock/swift-package-release/pull/65): Building a channel again on the same commit finishes its build after a newer stable release too - [@dblock](https://github.com/dblock).
+- [#66](https://github.com/dblock/swift-package-release/pull/66): `"tag-updates": "none"` in `spr.json` puts the tag of a tag-only release or a channel build on the source commit, and stops a release that would change a file - [@dblock](https://github.com/dblock).
+- [#66](https://github.com/dblock/swift-package-release/pull/66): `validation` commands get the version in `SPR_RELEASE_VERSION` - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

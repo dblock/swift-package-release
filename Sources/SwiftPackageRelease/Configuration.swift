@@ -73,6 +73,14 @@ public struct Configuration: Equatable, Sendable {
     case none
   }
 
+  /// Which commit the tag of a release points at.
+  public enum TagUpdates: String, CaseIterable, Sendable {
+    /// A commit with the files that the release changes, or the source commit when it changes none.
+    case commit
+    /// The source commit. A release that would change a file stops.
+    case none
+  }
+
   /// Where the notes of a release come from.
   public enum ChangelogFormat: String, CaseIterable, Sendable {
     /// Detects `intridea` or `keep-a-changelog` from the release headings of the changelog file.
@@ -119,6 +127,8 @@ public struct Configuration: Equatable, Sendable {
   public var workflow = Workflow.numeric
   /// What a release pushes besides its tag.
   public var branchUpdates = BranchUpdates.push
+  /// Which commit the tag points at. `none` needs `branchUpdates` to be `none` too.
+  public var tagUpdates = TagUpdates.commit
   /// What follows a release: the next patch version by default, and nothing with the semantic workflow, which takes its versions
   /// from the commits, or for a tag-only release, which has no branch to put it on.
   public var nextVersion: NextVersion {
@@ -197,7 +207,8 @@ public struct Configuration: Equatable, Sendable {
       && lhs.workflow == rhs.workflow && lhs.channels == rhs.channels && lhs.containers == rhs.containers
       && lhs.verificationAttempts == rhs.verificationAttempts && lhs.verificationDelaySeconds == rhs.verificationDelaySeconds
       && lhs.timezone == rhs.timezone
-      && lhs.branchUpdates == rhs.branchUpdates && lhs.nextVersion == rhs.nextVersion && lhs.floatingTags == rhs.floatingTags
+      && lhs.branchUpdates == rhs.branchUpdates && lhs.tagUpdates == rhs.tagUpdates && lhs.nextVersion == rhs.nextVersion
+      && lhs.floatingTags == rhs.floatingTags
   }
 
   /// Reads `spr.json` from the root, or returns the defaults when there is none.
@@ -238,7 +249,7 @@ extension Configuration: Decodable {
     "destinations", "assets", "sbom", "package-command", "artifact-check-command", "download", "success-command", "failure-command",
     "workflow",
     "channels", "containers", "verification-attempts", "verification-delay-seconds", "timezone",
-    "next-version", "branch-updates", "floating-tags",
+    "next-version", "branch-updates", "tag-updates", "floating-tags",
   ]
 
   public init(from decoder: Decoder) throws {
@@ -266,6 +277,18 @@ extension Configuration: Decodable {
       guard value != .none || (chosenNextVersion ?? .disabled) == .disabled else {
         throw ReleaseError(
           "Invalid \(Configuration.fileName): next-version must be \"disabled\" when branch-updates is \"none\", since such a release changes no branch."
+        )
+      }
+    }
+    if let name = try container.decodeIfPresent(String.self, forKey: key("tag-updates")) {
+      guard let value = TagUpdates(rawValue: name) else {
+        let known = TagUpdates.allCases.map(\.rawValue).joined(separator: ", ")
+        throw ReleaseError("Invalid \(Configuration.fileName): unknown tag-updates \"\(name)\". Use \(known).")
+      }
+      tagUpdates = value
+      guard value != .none || branchUpdates == .none else {
+        throw ReleaseError(
+          "Invalid \(Configuration.fileName): branch-updates must be \"none\" when tag-updates is \"none\", since \"\(branchUpdates.rawValue)\" brings a release commit to the branch."
         )
       }
     }

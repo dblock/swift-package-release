@@ -272,8 +272,11 @@ import Testing
     }
   }
 
+  private func decode(_ json: String) throws -> Configuration {
+    try JSONDecoder().decode(Configuration.self, from: Data(json.utf8))
+  }
+
   @Test func readsHowTheBranchIsUpdated() throws {
-    func decode(_ json: String) throws -> Configuration { try JSONDecoder().decode(Configuration.self, from: Data(json.utf8)) }
     #expect(try decode("{}").branchUpdates == .push)
     #expect(try decode(#"{ "branch-updates": "push" }"#).nextVersion == .patch)
     #expect(try decode(#"{ "branch-updates": "pull-request" }"#).branchUpdates == .pullRequest)
@@ -287,5 +290,25 @@ import Testing
       throws: ReleaseError(
         "Invalid spr.json: next-version must be \"disabled\" when branch-updates is \"none\", since such a release changes no branch.")
     ) { try decode(#"{ "branch-updates": "none", "next-version": "patch" }"#) }
+  }
+
+  @Test func readsWhereTheTagPoints() throws {
+    #expect(try decode("{}").tagUpdates == .commit)
+    #expect(try decode(#"{ "tag-updates": "commit", "branch-updates": "pull-request" }"#).tagUpdates == .commit)
+    let configuration = try decode(#"{ "tag-updates": "none", "branch-updates": "none" }"#)
+    #expect(configuration.tagUpdates == .none)
+    #expect(try configuration != decode(#"{ "branch-updates": "none" }"#))
+    #expect(throws: ReleaseError("Invalid spr.json: unknown tag-updates \"no\". Use commit, none.")) {
+      try decode(#"{ "branch-updates": "none", "tag-updates": "no" }"#)
+    }
+  }
+
+  @Test(arguments: [("", "push"), (#""branch-updates": "push", "#, "push"), (#""branch-updates": "pull-request", "#, "pull-request")])
+  func theSourceCommitNeedsATagOnlyRelease(_ setting: String, _ value: String) {
+    #expect(
+      throws: ReleaseError(
+        "Invalid spr.json: branch-updates must be \"none\" when tag-updates is \"none\", since \"\(value)\" brings a release commit to the branch."
+      )
+    ) { try decode("{ \(setting)\"tag-updates\": \"none\" }") }
   }
 }

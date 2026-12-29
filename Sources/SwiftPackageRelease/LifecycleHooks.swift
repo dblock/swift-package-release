@@ -2,7 +2,7 @@ import Foundation
 
 /// An operation of a release that hooks surround, in the order they run.
 public enum ReleaseStep: String, CaseIterable, Sendable {
-  /// Dates the changelog and sets the version references. Files that these hooks change go into the release commit.
+  /// Dates the changelog and sets the version references. Files that these hooks change go into the release commit, or stop a release with `tag-updates` set to `none`.
   case prepare
   /// Runs the `validation` commands.
   case validate

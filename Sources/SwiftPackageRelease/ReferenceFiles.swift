@@ -12,7 +12,17 @@ private struct ReferenceEdit {
 extension ReleaseWorkflow {
   /// Checks that the references can be set to a version, without changing anything.
   func checkReferences(_ references: [Configuration.Reference], version: Version) throws {
-    for reference in references { _ = try referenceEdits(for: reference, version: version) }
+    let edits = try references.flatMap { try referenceEdits(for: $0, version: version).edits }
+    if configuration.tagUpdates == .none {
+      try refuseChanges(edits.filter { $0.updated != $0.text }.map(\.file), by: "the references would change")
+    }
+  }
+
+  /// Stops a release whose tag has to point at the source commit when something changes files.
+  func refuseChanges(_ files: [String], by cause: String) throws {
+    guard configuration.tagUpdates == .none, !files.isEmpty else { return }
+    let names = Set(files).sorted().joined(separator: ", ")
+    throw ReleaseError("\"tag-updates\" is \"none\", which releases the source commit as it is, but \(cause) \(names).")
   }
 
   /// Sets the references to a version, and adds their files to `changed` before writing them, so that a failure can put them back.

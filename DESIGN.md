@@ -29,7 +29,7 @@ Swift Package Manager resolves versions from Git tags and has no registry, so th
 This is the Swift form of the [release order](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#release-order). The tag is the publication, so there is no registry upload and no preserved workflow artifact.
 
 1. **Plan.** Run every check without side effects, including push access and repository rules. Generated notes are asked for here, once in each run. `spr preflight` is this step alone, plus a look for the version tag in each registry of the `container` destination.
-2. **Prepare and commit.** Date the changelog, set the references, run `validation`, and commit only the changed files. When nothing changed, the checked out commit is the release commit.
+2. **Prepare and commit.** Date the changelog, set the references, run `validation`, and commit only the changed files. When nothing changed, the checked out commit is the release commit. When `tag-updates` is `none`, it always is, and a change stops the release.
 3. **Assets.** Run `download`, then `package-command`, on the release commit. Copy the matching files with their inventory, check the copies, check the images against each registry, and attest the files and images when asked. A failure here undoes the release commit.
 4. **Tag and push.** The assets are checked and attested before the tag exists. The branch and tag go in one atomic push, or only the tag when `branch-updates` is `pull-request` or `none`. A push that sends nothing undoes both.
 5. **GitHub Release.** Create it, attach the assets with the inventory last, and move the floating tags.

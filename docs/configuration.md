@@ -23,6 +23,7 @@
 | [Publish builds of every commit](#prerelease-channels) | `channels` |
 | [Patch old versions](#maintenance-branches) | `branches` |
 | [Release through a pull request](#releases-through-pull-requests), or [push no release commit to the branch](#tag-only-releases) | `branch-updates` |
+| [Tag the commit that was tested](#tag-on-the-source-commit) | `tag-updates` |
 | [Everything else](#other-options) | `changelog`, `changelog-format`, `tag-prefix`, and more |
 
 ## References
@@ -56,9 +57,9 @@ Because files are skipped, a glob cannot tell that a file is missing. The output
 { "validation": [["swift", "build", "-c", "release"], ["swift", "test"]] }
 ```
 
-The commands run in order in the package directory, after the files are updated and before the commit. The first failure stops the release and restores the files.
+The commands run in order in the package directory, after the files are updated and before the commit. The first failure stops the release and restores the files. `SPR_RELEASE_VERSION` is the version of the release or the channel build.
 
-`validation`, `package-command`, and `artifact-check-command` run with `SOURCE_DATE_EPOCH` set to the committer time of the source commit, the one the release was made from, also on a rerun, so that builds can be reproducible. A rerun takes a release commit with the subject `Release X.Y.Z` to be the one `spr` made, and uses its parent's time. If you made a commit with that subject by hand, and it was released unchanged, a rerun uses the wrong time and rebuilt assets may differ from the attached ones, so give such a commit another subject.
+`validation`, `package-command`, and `artifact-check-command` run with `SOURCE_DATE_EPOCH` set to the committer time of the source commit, the one the release was made from, also on a rerun, so that builds can be reproducible. With `branch-updates` set to `push`, a rerun takes a release commit with the subject `Release X.Y.Z` to be the one `spr` made, and uses its parent's time. If you made a commit with that subject by hand, and it was released unchanged, a rerun uses the wrong time and rebuilt assets may differ from the attached ones, so give such a commit another subject.
 
 They must not change the checkout, including the files `spr` updated. Write build output to an ignored directory. Otherwise `spr` stops, restores its files, and lists the changes. For Swift Package Manager output, such as `.build/`, it also names the `.gitignore` lines, or suggests committing `Package.resolved`. The same applies to `package-command` and `artifact-check-command`.
 
@@ -314,6 +315,7 @@ The callbacks do not run when the release fails before `spr release` has read `s
 | `tag-prefix` | empty | Put before the version to make the tag, such as `v`. |
 | `floating-tags` | none | `["major"]`, `["minor"]`, or both. See [Floating Tags](commands.md#floating-tags). |
 | `branch-updates` | `push` | `push` pushes the release commit and the next version to the branch. `pull-request` brings them there with a [pull request](#releases-through-pull-requests). `none` pushes [only the tag](#tag-only-releases). |
+| `tag-updates` | `commit` | `commit` puts the tag on a commit with the files that the release changes. `none` puts it [on the source commit](#tag-on-the-source-commit), and needs `branch-updates` set to `none`. |
 | `next-version` | `patch`, or `disabled` with the [semantic workflow](#semantic-workflow) or [tag-only releases](#tag-only-releases) | `patch` starts the next development version. `disabled` leaves the version as released and adds no changelog section, so add one, such as `## 1.3.1 (Next)` or `## [Unreleased]`, with the next entries. |
 | `remote` | `origin` | The remote that is checked and pushed to. |
 | `default-branch` | the remote's default | The main release branch. |
@@ -360,6 +362,19 @@ A [tag-only release](https://github.com/dblock/releases-as-code/blob/master/DESI
 - A [channel build](commands.md#prerelease-channels) leads to the version on the branch when it is higher than the highest stable release of the branch, and otherwise to the next patch after that release. The version on the branch is the highest one in the changelog, in a `(Next)` heading or in a heading with a date, or the one that the semantic workflow chooses. So a `(Next)` heading can hold a placeholder, such as `0.0.0`.
 - When another branch has already released that version, the build stops. Release a higher version, or name one in the changelog heading if you have a changelog.
 - The release commit has a `Branch-Updates: none` trailer. With it, `spr` knows that the release belongs to the branch, also after you change the setting, so do not remove it.
+
+### Tag on the Source Commit
+
+```json
+{ "branch-updates": "none", "tag-updates": "none" }
+```
+
+With `tag-updates` set to `none`, [the tag points at the source commit](https://github.com/dblock/releases-as-code/blob/master/DESIGN.md#a-tag-on-the-source-commit), also for a [channel build](commands.md#prerelease-channels). `spr` commits nothing. It needs `branch-updates` set to `none`.
+
+- A [reference](#references) that would change a file stops the release before anything runs. One that has the version already is accepted.
+- A [hook](hooks.md) that changes a file, or adds one that Git does not ignore, stops the release before the tag. So does a command or a hook that makes a commit.
+- The [validation](#validation), package, and check commands get the version in `SPR_RELEASE_VERSION`. The GitHub Release and the SBOM have it too.
+- A command line tool that prints its version can take it from a file that Git ignores and `package-command` writes. A build of the tag without that file has no version to print, so give it a default, such as `development`.
 
 ## Prerelease Channels
 

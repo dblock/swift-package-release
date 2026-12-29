@@ -933,8 +933,9 @@ public struct ReleaseWorkflow: Sendable {
       if let before, hooks.surrounds(.prepare) { changed += try hookEdits(since: before, besides: changed) }
       // The files can have the version already, and then the source commit itself is the release.
       if offBranch { changed = try changed.filter { try git.hasChanges($0) } }
+      try checkSourceCommit(start, changed: changed, since: before)
       if !changed.isEmpty { report("Updated \(changed.joined(separator: ", ")).") }
-      try step(.validate, plan: plan, dryRun: dryRun, source: start) { try runValidate(changed: changed) }
+      try step(.validate, plan: plan, dryRun: dryRun, source: start) { try runValidate(changed: changed, version: plan.version) }
       if !changed.isEmpty { try runHooks(hooks.before(.commit), .commit, plan: plan, dryRun: dryRun, source: start) }
     } catch {
       // Nothing has been committed, so put the files back as they were.
@@ -956,24 +957,28 @@ public struct ReleaseWorkflow: Sendable {
       if !changed.isEmpty { try runHooks(hooks.after(.commit), .commit, plan: plan, dryRun: dryRun, source: start) }
       let builds = !configuration.assets.isEmpty
       if builds { try runHooks(hooks.before(.build), .build, plan: plan, dryRun: dryRun, source: start) }
+      try checkSourceCommit(start, since: before)
       retained = try buildAssets(plan: plan, releaseCommit: releaseCommit, source: start)
       if let retained { try checkAndAttest(retained, plan: plan, dryRun: dryRun) }
       if builds { try runHooks(hooks.after(.build), .build, plan: plan, dryRun: dryRun, source: start) }
       // The tag keeps the notes, so a release that stops after the push can be finished with the text it would have published.
       if !dryRun {
         try runHooks(hooks.before(.tag), .tag, plan: plan, dryRun: false)
+        try checkSourceCommit(start, since: before)
         try git.tag(plan.tag, message: Self.tagMessage(plan))
         tagged = true
         try runHooks(hooks.after(.tag), .tag, plan: plan, dryRun: false)
         try runHooks(hooks.before(.push), .push, plan: plan, dryRun: false)
       }
     } catch {
+      // There is no release commit to undo, only what a hook changed.
+      if configuration.tagUpdates == .none, before != nil { undoEdits([], since: before) }
       if let retained { try? FileManager.default.removeItem(at: retained.directory) }
       // Nothing is tagged or pushed, so undo the release commit and the checkout can release again.
       let failure = error as? ReleaseError ?? ReleaseError(error.localizedDescription)
       if tagged { try? git.deleteLocalTag(plan.tag) }
       // The worktree of a dry run is removed with its commit.
-      guard releaseCommit != start, !dryRun else { throw failure }
+      guard releaseCommit != start, !dryRun, configuration.tagUpdates == .commit else { throw failure }
       do {
         try git.undoCommits(to: start)
       } catch {
@@ -1290,16 +1295,27 @@ public struct ReleaseWorkflow: Sendable {
     }
   }
 
-  private func runValidate(changed: [String]) throws {
+  /// Checks that the tag can point at the source commit, when it has to: nothing changed a file or made a commit.
+  private func checkSourceCommit(_ source: String, changed: [String] = [], since before: [CheckoutChange]?) throws {
+    guard configuration.tagUpdates == .none else { return }
+    let edits = try before.map { try hookEdits(since: $0, besides: changed) } ?? []
+    try refuseChanges(changed + edits, by: "preparing the release changed")
+    guard try git.head() == source else {
+      throw ReleaseError("\"tag-updates\" is \"none\", which releases the source commit as it is, but a command or a hook made a commit.")
+    }
+  }
+
+  private func runValidate(changed: [String], version: Version) throws {
     guard !configuration.validation.isEmpty else { return }
     let before = try git.changes()
     // A hook may have deleted one.
     let edits = changed.map { try? read($0) }
+    // Nothing is committed yet, so HEAD is the source commit.
+    let environment = try sourceDate(of: "HEAD").merging(["SPR_RELEASE_VERSION": version.description]) { _, new in new }
     for command in configuration.validation {
       guard let executable = command.first else { throw ReleaseError("A validation command in \(Configuration.fileName) is empty.") }
       report("Running \(command.joined(separator: " ")).")
-      // Nothing is committed yet, so HEAD is the source commit.
-      try runner.output(executable, Array(command.dropFirst()), in: root, environment: try sourceDate(of: "HEAD"))
+      try runner.output(executable, Array(command.dropFirst()), in: root, environment: environment)
     }
     var unexpected = try git.changes().filter { !before.contains($0) }
     for (path, edit) in zip(changed, edits) where (try? read(path)) != edit {
@@ -2026,7 +2042,8 @@ extension ReleaseWorkflow {
       report("Its GitHub Release is marked as a prerelease, and not as the latest release.")
     }
     let builds = plan.earlierBuild == nil
-    var edits = builds && (!configuration.versionReferences.isEmpty || hooks.surrounds(.prepare))
+    // When the tag has to point at the source commit, a hook of any step or a command can be what changes a file or makes a commit.
+    var edits = builds && (configuration.tagUpdates == .none || !configuration.versionReferences.isEmpty || hooks.surrounds(.prepare))
     var changed: [String] = []
     // The build commit is on no branch, so checking out the branch again puts its files back as they were.
     var detached = false
@@ -2058,11 +2075,15 @@ extension ReleaseWorkflow {
           try setReferences(configuration.versionReferences, to: plan.version, changed: &changed)
         }
         if let before, hooks.surrounds(.prepare) { changed += try hookEdits(since: before, besides: changed) }
+        if configuration.tagUpdates == .none { changed = try changed.filter { try git.hasChanges($0) } }
+        try checkSourceCommit(source, changed: changed, since: before)
         edits = !changed.isEmpty
         if edits { report("Updated \(changed.joined(separator: ", ")).") }
       }
       if builds {
-        try step(.validate, plan: plan, dryRun: dryRun, source: source) { try runValidate(changed: edits ? changed : []) }
+        try step(.validate, plan: plan, dryRun: dryRun, source: source) {
+          try runValidate(changed: edits ? changed : [], version: plan.version)
+        }
         if edits {
           try step(.commit, plan: plan, dryRun: dryRun, source: source) {
             try commitRelease(changed, version: plan.version, dryRun: dryRun)
@@ -2071,11 +2092,13 @@ extension ReleaseWorkflow {
       }
       buildCommit = try git.head()
       if !configuration.assets.isEmpty { try runHooks(hooks.before(.build), .build, plan: plan, dryRun: dryRun, source: source) }
+      if builds { try checkSourceCommit(source, since: before) }
       retained = try buildAssets(plan: plan, releaseCommit: buildCommit, source: source)
       if let retained, !dryRun { try attest(retained) }
       if !configuration.assets.isEmpty { try runHooks(hooks.after(.build), .build, plan: plan, dryRun: dryRun, source: source) }
       if builds, !dryRun {
         try runHooks(hooks.before(.tag), .tag, plan: plan, dryRun: false)
+        try checkSourceCommit(source, since: before)
         try git.tag(plan.tag, message: Self.tagMessage(plan))
         tagged = true
         try runHooks(hooks.after(.tag), .tag, plan: plan, dryRun: false)
