@@ -311,6 +311,15 @@ import Testing
     #expect(!group.contains("inputs.version"))
   }
 
+  /// Without the fallback, an empty input would skip the environment and its reviewers.
+  @Test func runsInReleaseEnvironmentUnlessCallerChoosesAnother() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
+    let text = try String(contentsOf: root.appendingPathComponent(".github/workflows/release.yml"), encoding: .utf8)
+    let input = try #require(text.components(separatedBy: "\n      environment:\n").dropFirst().first)
+    #expect(input.components(separatedBy: "\n").prefix(3).contains("        default: release"))
+    #expect(text.contains("\n    environment: ${{ inputs.environment || 'release' }}\n"))
+  }
+
   private func step(_ name: String, of path: String) throws -> String {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
     let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)

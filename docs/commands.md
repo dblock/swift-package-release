@@ -76,7 +76,7 @@ A dry run does everything up to the tag in a temporary Git worktree of the check
 - The release commit in the worktree is not signed and runs no Git hooks.
 - An interrupted dry run leaves the worktree. Find it with `git worktree list` and remove it with `git worktree remove --force <path>`.
 
-With the reusable workflow or the action, set the `dry-run` input. With `publish-containers`, it checks the images without writing to a registry.
+With the reusable workflow or the action, set the `dry-run` input. With `publish-containers`, it checks the images without writing to a registry. Required reviewers of the `release` environment approve dry runs too, unless releases [use another environment](../RELEASING.md#require-approval-for-a-release).
 
 ```yaml
 with:

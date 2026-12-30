@@ -86,9 +86,58 @@ If your organization does not let Actions create pull requests, use a [tag-only 
 | `runs-on` | `macos-26` | The runner. |
 | `container` | empty | [Container image](#running-in-a-container) for the job. |
 | `system-setup-command` | empty | JSON argv run first, to set up a container. |
+| `environment` | `release` | The [GitHub environment](#require-approval-for-a-release) of the job, from 0.4.0. Empty is `release` too. |
 | `tool-repository`, `tool-ref` | this repository, `master` | What `spr` is built from. |
 
 The secrets `container-username` and `container-token` are for other registries. Releases queue and never cancel each other, and the job times out after 60 minutes.
+
+### Require Approval for a Release
+
+The job runs in the `release` environment. Required reviewers on it hold every run, including [dry runs](docs/commands.md#dry-run) and [channel builds](#prerelease-channels). From 0.4.0, the `environment` input chooses another environment. In this workflow, every run waits except a dry run. The example leaves out `permissions`, so keep the ones that your workflow already grants.
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Rehearse the release without publishing it.
+        type: boolean
+        default: false
+
+jobs:
+  release:
+    uses: dblock/swift-package-release/.github/workflows/release.yml@master
+    with:
+      tool-ref: master
+      dry-run: ${{ inputs.dry-run }}
+      environment: ${{ inputs.dry-run && 'release' || 'versioned-release' }}
+```
+
+**Create the environment before you name it.** GitHub creates a missing environment without any protection, and `spr` does not check it, so a release would run without approval. On the Free, Pro and Team plans, GitHub offers required reviewers only for public repositories.
+
+1. In **Settings > Environments**, which needs admin access, create `versioned-release`.
+2. Add the required reviewers, and turn on **Prevent self-review**.
+3. Turn off **Allow administrators to bypass configured protection rules**.
+4. Allow deployments from your release branches only, here and in `release`.
+5. Leave `release` without required reviewers.
+
+Check the settings, and check them again before a release if others can change them:
+
+```sh
+gh api repos/acme/widget/environments/versioned-release \
+  --jq '{can_admins_bypass, deployment_branch_policy, protection_rules}'
+```
+
+`can_admins_bypass` must be `false`, and `protection_rules` must have a `required_reviewers` rule with your reviewers and `prevent_self_review` set to `true`.
+
+The job waits before its first step, so nothing is built or checked before the approval. Do a dry run first.
+
+While a release waits:
+
+- Do not merge to its branch. The job checks out the branch after the approval, so it would release what you merged.
+- Other releases of the repository wait too, but not dry runs, or channel builds after CI.
+
+GitHub compares accounts, not people. The approval also guards only this job. Someone with write access can still push a tag, or run an edited workflow that names another environment.
 
 ### Using the Composite Action
 
@@ -263,7 +312,7 @@ To patch an older version, such as 1.2 after 2.0 is out, release from a maintena
 1. Create the branch from the last tag of that version, as in `git switch -c 1-2-stable 1.2.3`.
 2. On that branch, add its name to `branches` in `spr.json`, as in `{ "branches": ["master", "1-2-stable"] }`. See [Configuration](docs/configuration.md#maintenance-branches).
 3. Make the fixes on that branch, with their changelog entries under a heading such as `## 1.2.4 (Next)`, and push.
-4. Allow the branch in the `release` environment, next to the default branch.
+4. Allow the branch in the `release` environment, next to the default branch, and in [any other](#require-approval-for-a-release) that you release in.
 5. Dispatch the workflow on that branch, as in `gh workflow run release.yml --ref 1-2-stable`.
 
 See [Maintenance Branches](docs/configuration.md#maintenance-branches) for what differs.

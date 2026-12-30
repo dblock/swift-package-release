@@ -28,6 +28,7 @@
 - [#74](https://github.com/dblock/swift-package-release/pull/74): With `"branch-updates": "none"`, a new channel build of a commit older than the last stable release also stops when the commit names a higher version. Before, it got that version without the code of the release - [@dblock](https://github.com/dblock).
 - [#75](https://github.com/dblock/swift-package-release/pull/75): The exact version of a channel's build, such as `spr release 1.3.0-next.14`, releases that build with the settings of the channel. Before, it was an ordinary prerelease, which pushed to the branch. The release workflow and the action also take it after CI, and `spr channel` prints its channel - [@dblock](https://github.com/dblock).
 - [#76](https://github.com/dblock/swift-package-release/pull/76): Document that a rerun keeps the notes of a GitHub Release that exists, also when someone edited them - [@dblock](https://github.com/dblock).
+- [#78](https://github.com/dblock/swift-package-release/pull/78): Choose the GitHub environment of the release job with the `environment` input, for example to [require approval](RELEASING.md#require-approval-for-a-release) for releases but not for dry runs - [@dblock](https://github.com/dblock).
 - Your contribution here.
 
 ## 0.3.0 (2026/12/22)

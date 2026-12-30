@@ -19,6 +19,10 @@ on:
         description: JSON argv run first in the job, before checkout and without the token, such as to install the GitHub CLI in a container.
         type: string
         default: ''
+      environment:
+        description: GitHub environment that the release job runs in, such as one that requires reviewers; empty is release.
+        type: string
+        default: release
       tool-repository:
         description: Repository that spr is built from.
         type: string
@@ -85,7 +89,8 @@ jobs:
       && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository) }}
     runs-on: ${{ inputs.runs-on }}
     container: ${{ inputs.container }}
-    environment: release
+    # An empty name must not skip the environment and its rules.
+    environment: ${{ inputs.environment || 'release' }}
     timeout-minutes: 60
     outputs:
       pull-request: ${{ steps.release.outputs.pull-request || steps.start.outputs.pull-request || steps.finish.outputs.pull-request }}

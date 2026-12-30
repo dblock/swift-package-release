@@ -74,6 +74,7 @@ For a complete project that releases this way from GitHub Actions, see [ARTiledI
 
 - [Changelogs](docs/changelog.md) in Keep a Changelog, Intridea, or GitHub release notes format become the notes of the release.
 - [Dry Runs](docs/commands.md#dry-run) prepare, validate, and build a release without publishing it.
+- [Release Approval](RELEASING.md#require-approval-for-a-release) waits for a reviewer. From 0.4.0, it can hold releases but not dry runs.
 - [Preflight](docs/commands.md#preflight) runs only the checks of a release, including the [repository rules](docs/commands.md#repository-rules) that would reject its push.
 - [Recovery](RELEASING.md#recovery) finishes a release that stopped, and [creates only what is missing](docs/commands.md#safe-rerun).
 - [Version and Release References](docs/configuration.md#references) keep the version in other files current. From 0.4.0, a glob such as `**/package.json` can name many files.
