@@ -10,12 +10,13 @@ spr release next            # the next build of a prerelease channel
 spr release --dry-run       # rehearse, and publish nothing
 ```
 
-`spr release [major|minor|patch|X.Y.Z|CHANNEL] [--dry-run] [--date YYYY/MM/DD] [--root PATH] [--attestations KINDS --attestation-directory PATH [--attestation-signer OWNER/NAME]]`
+`spr release [major|minor|patch|X.Y.Z|CHANNEL] [--dry-run] [--date YYYY/MM/DD] [--commit SHA] [--root PATH] [--attestations KINDS --attestation-directory PATH [--attestation-signer OWNER/NAME]]`
 
 | Option | Meaning |
 | ------ | ------- |
 | `--dry-run` | [Rehearse](#dry-run) the release. |
 | `--date` | The date in the changelog. Default: today in the [`timezone`](configuration.md#other-options), UTC. |
+| `--commit` | From 0.4.0, the full SHA of the checked out commit, for a [tag-only release](configuration.md#tag-only-releases) or a [channel build](configuration.md#prerelease-channels) of an earlier commit. Any other release refuses it. The [`commit` input](../RELEASING.md#release-an-earlier-commit) sets it. |
 | `--root` | The package directory. Default: the current one. |
 | `--attestations` | [Attest the release assets and container images](#attestations). |
 
@@ -76,7 +77,7 @@ A dry run does everything up to the tag in a temporary Git worktree of the check
 - The release commit in the worktree is not signed and runs no Git hooks.
 - An interrupted dry run leaves the worktree. Find it with `git worktree list` and remove it with `git worktree remove --force <path>`.
 
-With the reusable workflow or the action, set the `dry-run` input. With `publish-containers`, it checks the images without writing to a registry. Required reviewers of the `release` environment approve dry runs too, unless releases [use another environment](../RELEASING.md#require-approval-for-a-release).
+With the reusable workflow or the action, set the `dry-run` input. To release the commit that it checked after the branch moved, use the [`commit` input](../RELEASING.md#release-an-earlier-commit). With `publish-containers`, it checks the images without writing to a registry. Required reviewers of the `release` environment approve dry runs too, unless releases [use another environment](../RELEASING.md#require-approval-for-a-release).
 
 ```yaml
 with:

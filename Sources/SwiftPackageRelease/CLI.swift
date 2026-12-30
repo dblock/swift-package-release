@@ -20,6 +20,8 @@ public enum CLI {
     Options:
       --dry-run          Validate and build the release without publishing it, or check the index status or the images.
       --date YYYY/MM/DD  The release date, by default today in the configured timezone, or UTC.
+      --commit SHA       With release, the full SHA of the checked out commit, to release an earlier commit of the branch. It needs a
+                         channel, or branch-updates set to none in spr.json.
       --root PATH        The package directory, the current directory by default.
       --phase preflight  With release, stop after the preflight checks, and run failure-command when one fails. The release
                          workflow and the action run this as their own step before the release.
@@ -53,6 +55,7 @@ public enum CLI {
     var dryRun = false
     var phase: String?
     var date: String?
+    var commit: String?
     let workingDirectory = directory
     var directory = directory
     var attestationDirectory: URL?
@@ -71,7 +74,7 @@ public enum CLI {
         return 0
       case "--dry-run":
         dryRun = true
-      case "--date", "--root", "--phase", "--attestations", "--attestation-directory", "--attestation-signer":
+      case "--date", "--commit", "--root", "--phase", "--attestations", "--attestation-directory", "--attestation-signer":
         guard !arguments.isEmpty else {
           errorOutput("\(argument) needs a value.")
           return 64
@@ -89,6 +92,8 @@ public enum CLI {
             return 64
           }
           date = value
+        } else if argument == "--commit" {
+          commit = value
         } else if argument == "--attestation-signer" {
           attestationSigner = value
         } else if argument == "--attestations" {
@@ -120,6 +125,9 @@ public enum CLI {
     let rest = Array(positional.dropFirst())
     if phase != nil, command != "release" {
       return usageError("--phase is an option of release.", errorOutput)
+    }
+    if commit != nil, command != "release" {
+      return usageError("--commit is an option of release.", errorOutput)
     }
     if phase != nil, attestations != nil {
       return usageError("--phase preflight attests nothing, so it takes no --attestations.", errorOutput)
@@ -243,6 +251,15 @@ public enum CLI {
               "\"\(argument)\" is not major, minor, patch, a version such as 1.2.3 or 1.3.0-rc.1, or a channel such as next.", errorOutput)
           }
         }
+        if let commit {
+          guard channel != nil || configuration.branchUpdates == .none else {
+            throw ReleaseError(
+              "An earlier commit needs a prerelease channel, or branch-updates set to none in \(Configuration.fileName). Any other release starts at the head of its branch."
+            )
+          }
+          let head = try Git(runner: runner, root: directory).head()
+          guard head == commit else { throw ReleaseError("The checkout is at \(head), not at commit \(commit).") }
+        }
         let destinations = channel.flatMap { configuration.channels[$0]?.destinations } ?? configuration.destinations
         // The last release can have a pull request that is not merged yet, also after the setting changes.
         let host = GitHubCLIHost(runner: runner, root: directory)
@@ -274,6 +291,7 @@ public enum CLI {
           root: directory, configuration: configuration, runner: runner, host: host, index: index, releaseNotes: releaseNotes,
           fetcher: fetcher, attester: attester, containers: destinations.contains(.container) ? publisher() : nil, rules: rules,
           hooks: hooks, report: output)
+        workflow.requiresSource = commit != nil
         if !dryRun, let path = environment["GITHUB_OUTPUT"], !path.isEmpty {
           workflow.pullRequestReporter = { url in
             do {

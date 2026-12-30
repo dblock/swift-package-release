@@ -48,6 +48,8 @@ public struct ReleaseWorkflow: Sendable {
   public let hooks: LifecycleHooks
   /// Gets the URL of the pull request of a release as soon as it is known, since the run can still fail after it.
   var pullRequestReporter: Reporter = { _ in }
+  /// Whether the source commit was chosen, so that a tag-only release made from another commit is refused instead of finished.
+  var requiresSource = false
 
   public init(
     root: URL, configuration: Configuration, runner: CommandRunner, host: ReleaseHost?, index: PackageIndex? = nil,
@@ -1162,7 +1164,7 @@ public struct ReleaseWorkflow: Sendable {
     }
   }
 
-  private func releasedConfiguration(_ commit: String) throws -> Configuration {
+  func releasedConfiguration(_ commit: String) throws -> Configuration {
     let text = try git.run(["show", "\(commit):./\(Configuration.fileName)"])
     return try JSONDecoder().decode(Configuration.self, from: Data(text.utf8))
   }

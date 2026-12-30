@@ -78,6 +78,7 @@ If your organization does not let Actions create pull requests, use a [tag-only 
 | Input | Default | Meaning |
 | ----- | ------- | ------- |
 | `version` | empty | `major`, `minor`, `patch`, a version, or a [channel](#prerelease-channels). The exact version of a channel's build releases that build. Empty uses the changelog heading, or the commits with the semantic workflow. A [tag-only release](docs/configuration.md#tag-only-releases) without the semantic workflow needs the exact version. |
+| `commit` | empty | An [earlier commit](#release-an-earlier-commit) of the branch to release, from 0.4.0. Empty releases the head of the branch. |
 | `root` | `.` | The directory that holds the package. |
 | `dry-run` | `false` | [Rehearse](docs/commands.md#dry-run) the release. |
 | `attestations` | empty | [Attest the assets and images](#attesting-release-assets-and-images), with `build-provenance`, `sbom`, or both. |
@@ -134,10 +135,47 @@ The job waits before its first step, so nothing is built or checked before the a
 
 While a release waits:
 
-- Do not merge to its branch. The job checks out the branch after the approval, so it would release what you merged.
+- Do not merge to its branch. The job checks out the branch after the approval, so it would release what you merged. A tag-only release or a channel build can name [the commit](#release-an-earlier-commit) instead.
 - Other releases of the repository wait too, but not dry runs, or channel builds after CI.
 
 GitHub compares accounts, not people. The approval also guards only this job. Someone with write access can still push a tag, or run an edited workflow that names another environment.
+
+### Release an Earlier Commit
+
+From 0.4.0, the `commit` input releases an earlier commit of the branch, such as the one of your last [dry run](docs/commands.md#dry-run), after the branch moved. This example leaves out `permissions`, so keep the ones that your workflow already grants.
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version or channel to release.
+        type: string
+        required: true
+      commit:
+        description: Full SHA of an earlier commit to release. Empty releases the newest.
+        type: string
+        default: ''
+
+jobs:
+  release:
+    uses: dblock/swift-package-release/.github/workflows/release.yml@master
+    with:
+      version: ${{ inputs.version }}
+      commit: ${{ inputs.commit }}
+```
+
+- Give the full 40-character SHA of a commit in the history of the branch that you dispatch. For any other value, the release stops before it runs code of your project, and `failure-command` does not run.
+- The release needs [`branch-updates`](docs/configuration.md#tag-only-releases) set to `none`, or a [channel](#prerelease-channels) as its version. Any other release starts at the head of its branch, so `spr` refuses the commit.
+- A version that is already released from another commit is refused. To finish a tag-only release, give the commit that it was made from, or no commit. If `branch-updates` had another value at that commit, give no commit.
+- A channel build of a commit older than the latest stable release of the branch stops, unless the commit leads to a higher version. With `branch-updates` set to `none`, it stops even then. [Prerelease Channels](docs/commands.md#prerelease-channels) has the details.
+- A commit older than the newest build gets the next build number. A commit that already has a build of the channel finishes that build.
+- The workflow files come from the head of the branch. `spr.json` and the project come from the commit.
+- Jobs that [build the release files](#releasing-files-built-by-other-jobs) must check out the same commit.
+- Jobs and steps that you add before the release run before this check. Check there that the commit is in the history of the branch before you run its code. Do it at the root of the checkout, because in a subdirectory the files of the commit could pose as the repository.
+- `GITHUB_SHA` is still the head of the branch, and so is the commit that [attestations](#attesting-release-assets-and-images) name. The tag is on the released commit, or on the release commit that `spr` adds on top of it.
+- Only a manual dispatch of a branch takes `commit`. A build after CI already releases the tested commit.
+- `publish-containers` takes no `commit`, because it publishes the images of a version that is already released.
 
 ### Using the Composite Action
 
@@ -163,7 +201,7 @@ jobs:
           version: ${{ inputs.version }}
 ```
 
-Its inputs are `version`, `root`, `attestations`, `publish-containers`, `dry-run`, `git-user-name`, `git-user-email`, `container-username`, `container-token`, and `github-token`, which defaults to the job's token. After `workflow_run`, it runs only a channel build, by name or exact version, of a successful push to the repository, and your job must check out the tested commit on a branch of its name. Your workflow signs the attestations, so `gh attestation verify` needs no `--signer-repo`. Pin a release tag of this repository.
+Its inputs are `version`, `commit`, `root`, `attestations`, `publish-containers`, `dry-run`, `git-user-name`, `git-user-email`, `container-username`, `container-token`, and `github-token`, which defaults to the job's token. After `workflow_run`, it runs only a channel build, by name or exact version, of a successful push to the repository, and your job must check out the tested commit on a branch of its name. To [release an earlier commit](#release-an-earlier-commit), give the same SHA to the checkout as `ref` and to the action as `commit`. Your workflow signs the attestations, so `gh attestation verify` needs no `--signer-repo`. Pin a release tag of this repository.
 
 ### Publishing Container Images
 
@@ -228,7 +266,7 @@ jobs:
 - The workflow checks with `--signer-repo` set to `tool-repository`, so keep that the repository of the reusable workflow.
 - It needs `assets` in `spr.json`. Swift Package Manager builds from the tag, so the source is not attested.
 - Attestations need a public repository, or GitHub Enterprise Cloud for a private one.
-- Provenance says which workflow run made a file, not how. For files [built by other jobs](#releasing-files-built-by-other-jobs), it names the release run, not the job that built them.
+- Provenance says which workflow run made a file, not how. For files [built by other jobs](#releasing-files-built-by-other-jobs), it names the release run, not the job that built them. It names the head of the branch as the commit, also when you [release an earlier one](#release-an-earlier-commit).
 - An image is attested by the digest of its index, which the registry reports too. Prereleases and channel builds publish no image, so they attest none.
 - With `publish-containers`, `attestations` signs nothing. It publishes only images that the release attested, and it checks the inventory of the release too, so leave it empty for a release made without attestations.
 - Attestations are stored on GitHub, not in the registry.
@@ -303,7 +341,7 @@ jobs:
 - Every artifact is extracted into the same `into`, and assets need distinct names, so name the files after the platform.
 - Upload with `overwrite: true`, so that re-running all jobs keeps one artifact per name instead of failing on two.
 - Artifacts are ZIP files and drop executable bits. Restore them in a `package-command`, or archive the binaries with `tar` before uploading them.
-- The earlier jobs build the dispatched commit, before `spr`'s release commit, so their files must not depend on what `spr` edits, such as the changelog. `spr` checks and attaches the files, but cannot prove which source an earlier job built them from.
+- The earlier jobs build the dispatched commit, or must check out the [`commit` input](#release-an-earlier-commit), before `spr`'s release commit, so their files must not depend on what `spr` edits, such as the changelog. `spr` checks and attaches the files, but cannot prove which source an earlier job built them from.
 
 ## Releasing a Patch From a Maintenance Branch
 
@@ -355,7 +393,7 @@ Read the last line `spr` printed, fix the cause, and run it again. [Safe Rerun](
 
 - **No tag on the remote.** Nothing was published, so run the release again. A killed process can leave a local tag and release commit: delete the tag and reset to the branch on the remote, such as `origin/master`.
 - **Tag pushed, release not finished.** Run `spr release`, or the workflow with the same inputs.
-- **Commits landed after the failed release.** Run `spr release <version>` with the tag's version, or the workflow with it as `version`.
+- **Commits landed after the failed release.** Run `spr release <version>` with the tag's version, or the workflow with it as `version`. This also finishes a [tag-only release](docs/configuration.md#tag-only-releases). If its first run gave a [`commit`](#release-an-earlier-commit), give the same one, or none.
 - **An asset differs.** A package command that does not give the same bytes each time cannot complete a release with some assets attached. Compare `gh release view <tag> --json assets` to the inventory in the directory named after "The retained assets are in". In CI that directory is gone with the job, so run the command on a machine to get it. Upload only missing files with `gh release upload <tag> <file>...`, without `--clobber`, and the inventory last. Never replace an asset that differs, since someone may have downloaded it.
 - **Released, but container publication failed.** Read the registry tags it names, fix the cause, and run `spr containers <version>`, or the workflow with `publish-containers`. This also works if the release stopped after all assets were attached but before the images.
 - **Released, but its pull request cannot be opened.** Change the [permission or setting](#releasing-through-a-pull-request) that the error names, then run the release again with the same version. A `release/<tag>` branch with exactly the commits of the release is reused. `spr` stops if it has anything else, so look at the branch, delete it, and run again.

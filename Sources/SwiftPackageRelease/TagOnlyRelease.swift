@@ -81,6 +81,25 @@ extension ReleaseWorkflow {
       guard let commit = remoteTags[tag], let release = release(tag: tag, commit: commit) else { return nil }
       try fetchTags([release])
       if try wasReleased(release, from: source) { return release }
+      if requiresSource {
+        // Only a release that spr made from this branch can be finished from its commit.
+        guard try releaseTagNotes(tag: tag, version: version) != nil, try belongs(release, to: tip) else {
+          throw ReleaseError(
+            "The tag \(tag) already exists at commit \(commit), and spr cannot finish it as a release of \(branch). Release another version."
+          )
+        }
+        let other = try offBranchSource(of: release) ?? commit
+        // A run at that commit reads its settings, which can differ from the ones here.
+        let advice: String
+        if isTagOnly(at: other) {
+          advice = "Give that commit to finish its release, or release another version."
+        } else if try missing((version, tag, commit), head: source, maintenance: maintenance, branch: branch) != nil {
+          advice = "Give no commit to finish its release, or release another version."
+        } else {
+          advice = "Release another version."
+        }
+        throw ReleaseError("Version \(version) is already released from commit \(other), not from \(source). \(advice)")
+      }
       // From another commit, a release is finished only when it lacks something. Otherwise this commit needs another version.
       guard try belongs(release, to: tip),
         try missing((version, tag, commit), head: source, maintenance: maintenance, branch: branch) != nil
@@ -92,6 +111,12 @@ extension ReleaseWorkflow {
     let releases = remoteTags.compactMap { release(tag: $0.key, commit: $0.value) }.filter { prereleases || !$0.version.isPrerelease }
     try fetchTags(releases)
     return try releases.sorted { $0.version > $1.version }.first { try wasReleased($0, from: source) }
+  }
+
+  /// Whether a run at another commit makes a tag-only release with the same tags. Without readable settings there, it makes none.
+  private func isTagOnly(at commit: String) -> Bool {
+    guard let settings = try? releasedConfiguration(commit) else { return false }
+    return settings.branchUpdates == .none && settings.tagPrefix == configuration.tagPrefix
   }
 
   /// Whether a release was made from this commit.

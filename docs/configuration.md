@@ -367,7 +367,7 @@ A release that stops in [`spr release --phase preflight`](commands.md#preflight)
 
 A variable that is not known yet is set but empty. Other `SPR_` variables may be set, such as those of the reusable workflow.
 
-The callbacks do not run when the release fails before `spr release` has read `spr.json` and started, such as a workflow that cannot build `spr`, an invalid `spr.json`, or `github-release-notes` or `download` without a GitHub remote.
+The callbacks do not run when the release fails before `spr release` has read `spr.json` and started, such as a workflow that cannot build `spr`, an invalid `spr.json`, `github-release-notes` or `download` without a GitHub remote, or a [`commit`](../RELEASING.md#release-an-earlier-commit) that it refuses.
 
 ## Other Options
 
@@ -420,7 +420,7 @@ A [tag-only release](https://github.com/dblock/releases-as-code/blob/master/DESI
 - The changelog must already have a section with the version and a date, such as `## 1.3.0 (2026/12/15)`. [GitHub Release Notes](changelog.md#github-release-notes) and the semantic workflow need none.
 - `spr` commits the [references](#references) it sets on top of the checked out commit, and only the tag points at that commit. When no file changes, the tag points at the checked out commit itself.
 - The branch keeps its files, and no next version starts. `next-version` can only be `disabled`.
-- The checked out commit only has to be in the history of the branch, which can move on before and during the release. You can release several versions from one commit.
+- The checked out commit only has to be in the history of the branch, which can move on before and during the release. On GitHub Actions, the [`commit` input](../RELEASING.md#release-an-earlier-commit) selects an earlier one. You can release several versions from one commit.
 - A reference to a file in `.github/workflows` is accepted when the file already has the version.
 - A [channel build](commands.md#prerelease-channels) leads to the version on the branch when it is higher than the highest stable release of the branch, and otherwise to the next patch after that release. The version on the branch is the highest one in the changelog, in a `(Next)` heading or in a heading with a date, or the one that the semantic workflow chooses. Either way, a new build needs a commit with that release in its history, so a build of an older commit stops, also when the commit names a higher version. A `(Next)` heading can hold a placeholder, such as `0.0.0`.
 - When another branch has already released that version, the build stops. Release a higher version, or name one in the changelog heading if you have a changelog.
