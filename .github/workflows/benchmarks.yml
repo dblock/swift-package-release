@@ -16,7 +16,7 @@ jobs:
       SPR_BENCHMARK_QUICK: '1'
     steps:
       - name: Check Out
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
       - name: Install Git
         run: apt-get update && apt-get install --yes --no-install-recommends git ca-certificates
       - name: Run Benchmarks

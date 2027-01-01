@@ -181,13 +181,18 @@ import Testing
     for condition in ["always()", "failure()", "cancelled()", "continue-on-error"] { #expect(!steps.contains(condition)) }
   }
 
+  /// The lockfile locks the tag in the workflow. The composite action names the same commit, because a project that runs it may have no lockfile.
+  private static func attest(in path: String) -> String {
+    path == "action.yml" ? "uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2" : "uses: actions/attest@v4.2.2"
+  }
+
   /// One step attests every file and image that `spr` hands over, and `publish-containers` checks what the release attested.
   @Test(arguments: [".github/workflows/release.yml", "action.yml"])
   func attestsTheChecksumsThatTheReleaseHandsOver(_ path: String) throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../..").standardized
     let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
 
-    #expect(text.contains("uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2"))
+    #expect(text.contains(Self.attest(in: path)))
     #expect(text.contains("subject-checksums: ${{ steps.start.outputs.subjects }}"))
     #expect(text.contains(#"echo "subjects=$handoff/subjects""#))
     #expect(!text.contains("subject-path:"))
@@ -202,7 +207,7 @@ import Testing
     let step = try step("Attest SBOM", of: path)
     #expect(step.contains("id: attest-sbom"))
     #expect(step.contains("if: steps.start.outputs.sbom != ''"))
-    #expect(step.contains("uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2"))
+    #expect(step.contains(Self.attest(in: path)))
     #expect(step.contains("subject-checksums: ${{ steps.start.outputs.subjects }}"))
     #expect(step.contains("sbom-path: ${{ steps.start.outputs.sbom }}"))
     #expect(try self.step("Attest Release Assets and Images", of: path).contains("if: steps.start.outputs.build-provenance == 'true'"))

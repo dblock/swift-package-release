@@ -14,7 +14,7 @@ jobs:
     name: Composite Action
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - name: Create a Package to Release
         run: |
           git init --quiet --bare --initial-branch=master "$RUNNER_TEMP/remote.git"
@@ -30,7 +30,7 @@ jobs:
           git branch --quiet --set-upstream-to=origin/master
           git remote set-head origin master
       - name: Release With the Action
-        uses: ./
+        uses: $/
         with:
           root: ${{ runner.temp }}/package
       - name: Check the Release
@@ -47,5 +47,5 @@ jobs:
           - { name: macOS, os: macos-26 }
           - { name: Linux Swift 6.4, os: ubuntu-latest, swift: '6.4' }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - run: scripts/validate-package

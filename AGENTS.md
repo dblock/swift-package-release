@@ -27,6 +27,7 @@ README holds installation and the smallest working release. The pages in `docs/`
 - Git and the GitHub CLI are called through the injectable command runner, never directly with `Process` elsewhere.
 - Tests never leave the machine or touch the real GitHub, a registry, or the checkout under test. Use temporary repositories, a local bare remote, and the loopback HTTP server in the tests.
 - Never tag, push a tag, create a GitHub Release, or change the version of this repository without the maintainer's authorization.
+- Follow the [GitHub Actions](https://github.com/dblock/releases-as-code/blob/master/CONVENTIONS.md#github-actions) convention: workflows name each action by its full version tag, and `.github/workflows/actions.lock` locks it to a commit. `action.yml` keeps a full commit SHA with a trailing version comment. A workflow runs this repository's action as `$/`, never `./`, so the lockfile covers the actions it uses. Run `gh actions-lock` after adding a workflow or an action, and never edit the lockfile by hand.
 
 ## Releases
 

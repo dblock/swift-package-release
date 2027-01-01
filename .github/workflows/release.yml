@@ -108,7 +108,7 @@ jobs:
         run: echo "$PATH" >> "$GITHUB_PATH"
       - name: Set Up System
         if: inputs.system-setup-command != ''
-        uses: actions/github-script@v9
+        uses: actions/github-script@v9.0.0
         env:
           SPR_SYSTEM_SETUP_COMMAND: ${{ inputs.system-setup-command }}
         with:
@@ -130,7 +130,7 @@ jobs:
             if (result.error) throw result.error;
             if (result.status !== 0) throw new Error(`system-setup-command exited with ${result.status ?? result.signal}.`);
       - name: Check Out Release Branch
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           # After CI, the commit it tested, which the branch may have moved past.
           ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.ref }}
@@ -256,14 +256,14 @@ jobs:
       - name: Attest Release Assets and Images
         id: attest
         if: steps.start.outputs.build-provenance == 'true'
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        uses: actions/attest@v4.2.2
         with:
           subject-checksums: ${{ steps.start.outputs.subjects }}
       # actions/attest signs one kind in a step, and build provenance when sbom-path is empty.
       - name: Attest SBOM
         id: attest-sbom
         if: steps.start.outputs.sbom != ''
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        uses: actions/attest@v4.2.2
         with:
           subject-checksums: ${{ steps.start.outputs.subjects }}
           sbom-path: ${{ steps.start.outputs.sbom }}
